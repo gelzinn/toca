@@ -2,7 +2,8 @@
 //! is taken gets a new one, and what a move leaves behind on another drive goes to the trash.
 
 use std::{
-    fs, io,
+    fs,
+    io::{self, Read, Write},
     os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
@@ -10,7 +11,7 @@ use std::{
 
 use jiff::Zoned;
 
-use crate::trash::{Trash, Trashed};
+use crate::trash::{self, Trash, Trashed};
 
 /// Why `name` can't name a file, in words for the user; `None` when it can.
 pub fn check_name(name: &str) -> Option<&'static str> {
@@ -124,6 +125,19 @@ pub struct Done {
     pub trashed: Vec<Trashed>,
     /// Sockets, pipes and devices: not files that can be copied.
     pub skipped: usize,
+    /// The unfinished copy an error or a stop left, moved to the trash so the folder doesn't
+    /// keep half of it; still at its place when even that failed.
+    pub partial: Option<Partial>,
+}
+
+#[derive(Clone, Debug)]
+pub enum Partial {
+    Trashed(Trashed),
+    LeftAt(PathBuf),
+}
+
+fn stopped() -> io::Error {
+    io::Error::new(io::ErrorKind::Interrupted, "Stopped")
 }
 
 /// Copies or moves `sources` into `dest`. Stops at the first error or when `cancel` is set, and
@@ -142,9 +156,11 @@ pub fn transfer(
     progress(&state);
     for source in sources {
         if cancel.load(Ordering::Relaxed) {
-            return (done, Some(io::Error::new(io::ErrorKind::Interrupted, "Stopped")));
+            return (done, Some(stopped()));
         }
-        let Some(name) = source.file_name().map(|n| n.to_string_lossy().into_owned()) else { continue };
+        let Some(name) = source.file_name().map(|n| n.to_string_lossy().into_owned()) else {
+            continue;
+        };
         if dest.starts_with(source) {
             return (done, Some(invalid("A folder can't go inside itself")));
         }
@@ -152,35 +168,119 @@ pub fn transfer(
             continue;
         }
         let target = free_name(dest, &name);
-        let result = match mode {
+        let copied = match mode {
             Mode::Copy => copy_tree(source, &target, &mut state, &mut done, cancel, progress),
             Mode::Move => match rename_no_replace(source, &target) {
                 Ok(()) => {
                     state.done += tree_size(&target);
                     progress(&state);
-                    Ok(())
+                    done.placed.push((source.clone(), target));
+                    continue;
                 }
                 Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {
-                    copy_tree(source, &target, &mut state, &mut done, cancel, progress).and_then(|()| {
-                        let trash = Trash::for_path(source, home_trash)?;
-                        done.trashed.push(trash.put(source, now)?);
-                        Ok(())
-                    })
+                    copy_tree(source, &target, &mut state, &mut done, cancel, progress)
                 }
-                Err(e) => Err(e),
+                Err(e) => return (done, Some(e)),
             },
         };
-        match result {
-            Ok(()) => done.placed.push((source.clone(), target)),
-            Err(e) => return (done, Some(e)),
+        if let Err(error) = copied {
+            if target.symlink_metadata().is_ok() {
+                let cleaned = Trash::for_path(&target, home_trash).and_then(|t| t.put(&target, now));
+                done.partial = Some(cleaned.map_or(Partial::LeftAt(target), Partial::Trashed));
+            }
+            return (done, Some(error));
+        }
+        // The copy is whole: a move then sends the original to the trash. If that fails the
+        // file is in both places, which is reported but loses nothing.
+        done.placed.push((source.clone(), target));
+        if mode == Mode::Move {
+            match Trash::for_path(source, home_trash).and_then(|t| t.put(source, now)) {
+                Ok(trashed) => done.trashed.push(trashed),
+                Err(e) => {
+                    let message = format!("Copied, but couldn't move the original to the trash: {e}");
+                    return (done, Some(io::Error::new(e.kind(), message)));
+                }
+            }
         }
     }
     (done, None)
 }
 
+/// One change toca made, and how to take it back.
+#[derive(Clone, Debug)]
+pub enum Undo {
+    Trashed(Vec<Trashed>),
+    Renamed { from: PathBuf, to: PathBuf },
+    Created(PathBuf),
+    Transferred { mode: Mode, done: Done },
+}
+
+impl Undo {
+    /// Takes the change back. Nothing is deleted doing it: what a copy or a new folder made
+    /// goes to the trash, and nothing that has appeared since is replaced.
+    pub fn run(&self, home_trash: &Trash, now: &Zoned) -> io::Result<()> {
+        let to_trash = |path: &Path| Trash::for_path(path, home_trash).and_then(|t| t.put(path, now)).map(drop);
+        let mut first_error = None;
+        let mut keep = |result: io::Result<()>| {
+            if let Err(e) = result {
+                first_error.get_or_insert(e);
+            }
+        };
+        match self {
+            Undo::Trashed(items) => items.iter().for_each(|t| keep(trash::restore(t))),
+            Undo::Renamed { from, to } => keep(rename_no_replace(to, from)),
+            Undo::Created(path) => keep(to_trash(path)),
+            Undo::Transferred { mode: Mode::Copy, done } => {
+                done.placed.iter().for_each(|(_, copy)| keep(to_trash(copy)))
+            }
+            Undo::Transferred { mode: Mode::Move, done } => {
+                for (source, target) in &done.placed {
+                    let original = std::path::absolute(source).unwrap_or_else(|_| source.clone());
+                    if let Some(trashed) = done.trashed.iter().find(|t| t.original == original) {
+                        keep(trash::restore(trashed).and_then(|()| to_trash(target)));
+                    } else if source.symlink_metadata().is_ok() {
+                        keep(to_trash(target));
+                    } else {
+                        keep(rename_no_replace(target, source));
+                    }
+                }
+            }
+        }
+        first_error.map_or(Ok(()), Err)
+    }
+
+    /// What taking it back does, for the status bar: "Restored notes.txt".
+    pub fn describe(&self) -> String {
+        let name =
+            |p: &Path| p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned());
+        let count = |n: usize, first: &Path| {
+            if n == 1 { name(first) } else { format!("{n} items") }
+        };
+        match self {
+            Undo::Trashed(items) => match items.first() {
+                Some(first) => format!("Restored {}", count(items.len(), &first.original)),
+                None => "Nothing to restore".into(),
+            },
+            Undo::Renamed { from, .. } => format!("Renamed back to {}", name(from)),
+            Undo::Created(path) => format!("Moved {} to the trash", name(path)),
+            Undo::Transferred { mode, done } => match (mode, done.placed.first()) {
+                (_, None) => "Nothing to undo".into(),
+                (Mode::Copy, Some((_, first))) => {
+                    format!("Moved the copy of {} to the trash", count(done.placed.len(), first))
+                }
+                (Mode::Move, Some((first, _))) => {
+                    format!("Moved {} back", count(done.placed.len(), first))
+                }
+            },
+        }
+    }
+}
+
 /// Bytes of the files under `path`, not following links.
 fn tree_size(path: &Path) -> u64 {
-    let Ok(meta) = fs::symlink_metadata(path) else { return 0 };
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return 0;
+    };
     if !meta.is_dir() {
         return if meta.is_file() { meta.len() } else { 0 };
     }
@@ -212,22 +312,62 @@ fn copy_tree(
         }
         fs::set_permissions(dst, meta.permissions())?;
     } else if kind.is_file() {
-        let mut from = fs::File::open(src)?;
+        let from = fs::File::open(src)?;
         // create_new: even a race can't make this write over an existing file.
-        let mut to = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(meta.permissions().mode() & 0o7777)
-            .open(dst)?;
-        // Between files, io::copy is copy_file_range, which btrfs turns into a reflink.
-        io::copy(&mut from, &mut to)?;
+        let to =
+            fs::OpenOptions::new().write(true).create_new(true).mode(meta.permissions().mode() & 0o7777).open(dst)?;
+        copy_contents(&from, &to, state, cancel, progress)?;
         to.set_modified(meta.modified()?)?;
-        state.done += meta.len();
-        progress(state);
     } else {
         done.skipped += 1;
     }
     Ok(())
+}
+
+/// Copies a file's bytes a chunk at a time, so a stop is noticed and the progress moves inside
+/// a large file too. copy_file_range lets the kernel do it, and btrfs share the blocks instead;
+/// across filesystems that can't, plain reads and writes take over.
+fn copy_contents(
+    from: &fs::File,
+    to: &fs::File,
+    state: &mut Progress,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(&Progress),
+) -> io::Result<()> {
+    use rustix::io::Errno;
+    const CHUNK: usize = 8 << 20;
+    let mut fast = true;
+    let mut buffer = Vec::new();
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(stopped());
+        }
+        let n = if fast {
+            match rustix::fs::copy_file_range(from, None, to, None, CHUNK) {
+                Ok(n) => n,
+                Err(Errno::XDEV | Errno::INVAL | Errno::NOSYS | Errno::OPNOTSUPP | Errno::PERM) => {
+                    fast = false;
+                    continue;
+                }
+                Err(Errno::INTR) => continue,
+                Err(e) => return Err(e.into()),
+            }
+        } else {
+            buffer.resize(CHUNK, 0);
+            let n = match (&mut &*from).read(&mut buffer) {
+                Ok(n) => n,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e),
+            };
+            (&mut &*to).write_all(&buffer[..n])?;
+            n
+        };
+        if n == 0 {
+            return Ok(());
+        }
+        state.done += n as u64;
+        progress(state);
+    }
 }
 
 #[cfg(test)]
@@ -337,7 +477,9 @@ mod tests {
     #[test]
     fn moves_across_drives_trash_the_original() {
         // /dev/shm and the temp folder are separate mounts where both exist.
-        let Ok(other) = tempfile::tempdir_in("/dev/shm") else { return };
+        let Ok(other) = tempfile::tempdir_in("/dev/shm") else {
+            return;
+        };
         let here = tempfile::tempdir().unwrap();
         use std::os::unix::fs::MetadataExt;
         if fs::metadata(other.path()).unwrap().dev() == fs::metadata(here.path()).unwrap().dev() {
@@ -355,6 +497,85 @@ mod tests {
     }
 
     #[test]
+    fn a_stop_halfway_trashes_the_unfinished_copy() {
+        let root = tempfile::tempdir().unwrap();
+        let trash = Trash::at(&root.path().join("Trash"));
+        let project = root.path().join("projeto");
+        fs::create_dir(&project).unwrap();
+        for name in ["a", "b", "c"] {
+            fs::write(project.join(name), name).unwrap();
+        }
+        let dest = root.path().join("d");
+        fs::create_dir(&dest).unwrap();
+        let cancel = AtomicBool::new(false);
+        // Stop once the first file is in.
+        let (done, error) =
+            transfer(Mode::Copy, std::slice::from_ref(&project), &dest, &trash, &now(), &cancel, &mut |p| {
+                if p.done > 0 {
+                    cancel.store(true, Ordering::Relaxed);
+                }
+            });
+        assert_eq!(error.unwrap().kind(), io::ErrorKind::Interrupted);
+        assert!(done.placed.is_empty());
+        assert!(!dest.join("projeto").exists(), "no half folder is left in the destination");
+        let Some(Partial::Trashed(partial)) = done.partial else { panic!("the partial copy wasn't trashed") };
+        assert!(partial.in_trash.is_dir());
+        assert!(project.join("c").exists(), "the original is untouched");
+    }
+
+    #[test]
+    fn large_files_report_progress_as_they_go() {
+        let root = tempfile::tempdir().unwrap();
+        let trash = Trash::at(&root.path().join("Trash"));
+        let file = root.path().join("big.bin");
+        fs::write(&file, vec![7u8; 20 << 20]).unwrap();
+        let dest = root.path().join("d");
+        fs::create_dir(&dest).unwrap();
+        let mut steps = 0;
+        let (_, error) =
+            transfer(Mode::Copy, &[file], &dest, &trash, &now(), &AtomicBool::new(false), &mut |_| steps += 1);
+        assert!(error.is_none());
+        assert!(steps >= 3, "only {steps} progress updates for 20 MB");
+        assert_eq!(fs::metadata(dest.join("big.bin")).unwrap().len(), 20 << 20);
+    }
+
+    #[test]
+    fn undo_takes_each_change_back() {
+        let root = tempfile::tempdir().unwrap();
+        let home = Trash::at(&root.path().join("Trash"));
+        let work = root.path().join("w");
+        fs::create_dir(&work).unwrap();
+        let file = work.join("a.txt");
+        fs::write(&file, "a").unwrap();
+
+        let renamed = rename(&file, "b.txt").unwrap();
+        Undo::Renamed { from: file.clone(), to: renamed }.run(&home, &now()).unwrap();
+        assert!(file.exists());
+
+        let trashed = Trash::for_path(&file, &home).unwrap().put(&file, &now()).unwrap();
+        let undo = Undo::Trashed(vec![trashed]);
+        assert_eq!(undo.describe(), "Restored a.txt");
+        undo.run(&home, &now()).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "a");
+
+        let folder = new_folder(&work, "nova").unwrap();
+        Undo::Created(folder.clone()).run(&home, &now()).unwrap();
+        assert!(!folder.exists());
+
+        let dest = work.join("dest");
+        fs::create_dir(&dest).unwrap();
+        let (done, _) = run(Mode::Copy, std::slice::from_ref(&file), &dest, &home);
+        Undo::Transferred { mode: Mode::Copy, done }.run(&home, &now()).unwrap();
+        assert!(!dest.join("a.txt").exists() && file.exists());
+
+        let (done, _) = run(Mode::Move, std::slice::from_ref(&file), &dest, &home);
+        assert!(!file.exists());
+        Undo::Transferred { mode: Mode::Move, done }.run(&home, &now()).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "a");
+        assert!(!dest.join("a.txt").exists());
+    }
+
+    #[test]
     fn cancel_stops_before_starting() {
         let root = tempfile::tempdir().unwrap();
         let trash = Trash::at(&root.path().join("Trash"));
@@ -362,8 +583,7 @@ mod tests {
         fs::write(&file, "a").unwrap();
         let dest = root.path().join("d");
         fs::create_dir(&dest).unwrap();
-        let (done, error) =
-            transfer(Mode::Copy, &[file], &dest, &trash, &now(), &AtomicBool::new(true), &mut |_| {});
+        let (done, error) = transfer(Mode::Copy, &[file], &dest, &trash, &now(), &AtomicBool::new(true), &mut |_| {});
         assert!(done.placed.is_empty());
         assert_eq!(error.unwrap().kind(), io::ErrorKind::Interrupted);
     }

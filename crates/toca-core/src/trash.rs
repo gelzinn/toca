@@ -15,6 +15,9 @@ use jiff::Zoned;
 pub struct Trash {
     pub files: PathBuf,
     pub info: PathBuf,
+    /// The top of the drive, for a trash kept there: its notes give paths from it, so the
+    /// drive's trash still makes sense when the drive is mounted somewhere else.
+    pub top: Option<PathBuf>,
 }
 
 /// Something put in the trash, with what's needed to take it back out.
@@ -28,7 +31,7 @@ pub struct Trashed {
 impl Trash {
     /// The trash in `dir`, as `$XDG_DATA_HOME/Trash` and the per-drive trashes are laid out.
     pub fn at(dir: &Path) -> Self {
-        Self { files: dir.join("files"), info: dir.join("info") }
+        Self { files: dir.join("files"), info: dir.join("info"), top: None }
     }
 
     /// The user's own trash, in their data folder.
@@ -58,12 +61,12 @@ impl Trash {
             && meta.is_dir()
             && meta.permissions().mode() & 0o1000 != 0
         {
-            let trash = Self::at(&shared.join(uid.to_string()));
+            let trash = Self { top: Some(top.clone()), ..Self::at(&shared.join(uid.to_string())) };
             if trash.create().is_ok() {
                 return Ok(trash);
             }
         }
-        let trash = Self::at(&top.join(format!(".Trash-{uid}")));
+        let trash = Self { top: Some(top.clone()), ..Self::at(&top.join(format!(".Trash-{uid}"))) };
         trash.create()?;
         Ok(trash)
     }
@@ -84,11 +87,12 @@ impl Trash {
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "nothing to trash at the root"))?
             .to_string_lossy()
             .into_owned();
-        let note = format!(
-            "[Trash Info]\nPath={}\nDeletionDate={}\n",
-            escape(&original),
-            now.strftime("%Y-%m-%dT%H:%M:%S")
-        );
+        let shown = match &self.top {
+            Some(top) => original.strip_prefix(top).unwrap_or(&original),
+            None => &original,
+        };
+        let note =
+            format!("[Trash Info]\nPath={}\nDeletionDate={}\n", escape(shown), now.strftime("%Y-%m-%dT%H:%M:%S"));
         for n in 1.. {
             let candidate = if n == 1 { name.clone() } else { format!("{name}.{n}") };
             let info = self.info.join(format!("{candidate}.trashinfo"));
@@ -106,7 +110,9 @@ impl Trash {
                 fs::rename(&original, &in_trash)
             });
             match moved {
-                Ok(()) => return Ok(Trashed { original, in_trash, info }),
+                Ok(()) => {
+                    return Ok(Trashed { original, in_trash, info });
+                }
                 Err(e) => {
                     let _ = fs::remove_file(&info);
                     if e.kind() == io::ErrorKind::AlreadyExists {
@@ -146,6 +152,19 @@ fn mount_top(path: &Path, device: u64) -> PathBuf {
         }
     }
     top
+}
+
+/// Whether `path` is inside a trash can, where deleting again would only nest the trash.
+pub fn is_in_trash(path: &Path) -> bool {
+    path.ancestors().any(|dir| {
+        dir.file_name().is_some_and(|n| n == "files")
+            && dir.parent().and_then(Path::file_name).is_some_and(|n| {
+                let n = n.to_string_lossy();
+                n == "Trash"
+                    || n.starts_with(".Trash-")
+                    || dir.parent().and_then(Path::parent).and_then(Path::file_name).is_some_and(|p| p == ".Trash")
+            })
+    })
 }
 
 /// The path as the trash's notes write it: escaped like a URI, without the scheme.
@@ -226,6 +245,28 @@ mod tests {
         assert!(restore(&trashed).is_err());
         assert_eq!(fs::read_to_string(&file).unwrap(), "new");
         assert!(trashed.in_trash.exists());
+    }
+
+    #[test]
+    fn drive_trashes_note_paths_from_the_top() {
+        let top = tempfile::tempdir().unwrap();
+        let trash = Trash { top: Some(top.path().to_path_buf()), ..Trash::at(&top.path().join(".Trash-1000")) };
+        trash.create().unwrap();
+        fs::create_dir(top.path().join("fotos")).unwrap();
+        let file = top.path().join("fotos/praia.jpg");
+        fs::write(&file, "").unwrap();
+        let trashed = trash.put(&file, &now()).unwrap();
+        assert!(fs::read_to_string(&trashed.info).unwrap().contains("\nPath=fotos/praia.jpg\n"));
+        assert_eq!(trashed.original, file);
+    }
+
+    #[test]
+    fn knows_trash_folders() {
+        assert!(is_in_trash(Path::new("/home/u/.local/share/Trash/files/a.txt")));
+        assert!(is_in_trash(Path::new("/run/media/u/HD/.Trash-1000/files")));
+        assert!(is_in_trash(Path::new("/mnt/x/.Trash/1000/files/b")));
+        assert!(!is_in_trash(Path::new("/home/u/files/a.txt")));
+        assert!(!is_in_trash(Path::new("/home/u/.local/share/Trash")));
     }
 
     #[test]
