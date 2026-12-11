@@ -32,6 +32,11 @@ sidebar of places, driven from the keyboard, following the desktop's theme as it
 - **Careful with files.** Deleting goes to the trash other file managers restore from. A
   copy never replaces a file, a stopped copy leaves nothing half-written behind, and Ctrl+Z
   takes back a trash, rename, new folder, copy or move.
+- **The desktop's open and save dialogs.** Through xdg-desktop-portal, toca can be the dialog
+  every program opens to pick a file or choose where to save one: the same folder view and
+  sidebar, showing only what the program can take, with its file types to choose between. In
+  a save dialog the name field has the keyboard; Enter saves, and a name that's taken asks
+  first. Ctrl+Enter takes what's selected without opening it, and Esc cancels.
 
 ## Shortcuts
 
@@ -82,6 +87,22 @@ app launcher. It doesn't take over from your file manager; to open folders in to
 xdg-mime default toca.desktop inode/directory
 ```
 
+To have programs open toca for their file dialogs, put it first in the portal's FileChooser
+line, in `~/.config/xdg-desktop-portal/<desktop>-portals.conf` (`hyprland-portals.conf` on
+Hyprland), then restart the portal:
+
+```ini
+[preferred]
+org.freedesktop.impl.portal.FileChooser=toca;gtk
+```
+
+```sh
+systemctl --user restart xdg-desktop-portal
+```
+
+Restarting the portal also ends screen shares and anything else it's serving. Programs that
+draw their own dialogs, rather than asking the portal, aren't affected.
+
 `scripts/install --remove` takes it out again.
 
 ## Working on it
@@ -104,6 +125,10 @@ scripts/look -k "@300,447 rclick" -o target/menu.png -- target/fixture/projeto
 Anything it deletes goes to `target/look-data/Trash`, and the terminal and editors it would
 open are stand-ins that only log their arguments. `-c` swaps your bookmarks for made-up ones,
 for screenshots to share.
+
+`scripts/portal-check` checks the file chooser end to end: it starts `toca --portal` on a
+private D-Bus and sway, asks it for open and save dialogs as the portal would, types into the
+windows that open, and checks each answer.
 
 The code is two crates: `toca-core` does the work and is tested without a window, and `toca`
 is the window, built on [GPUI](https://www.gpui.rs).

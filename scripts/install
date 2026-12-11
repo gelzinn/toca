@@ -3,6 +3,10 @@
 # in ~/.local/share, so it shows in the app launcher. It leaves the default file manager alone;
 # `xdg-mime default toca.desktop inode/directory` makes toca the one folders open in.
 #
+# It also registers toca as a file chooser xdg-desktop-portal can use, which changes nothing
+# until the portal is told to prefer it (see the README); D-Bus starts `toca --portal` when the
+# portal first asks.
+#
 #   scripts/install            install, or update after a pull
 #   scripts/install --remove   take it all out again
 set -euo pipefail
@@ -11,8 +15,12 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 bin=$HOME/.local/bin
 data=${XDG_DATA_HOME:-$HOME/.local/share}
 
+portal=$data/xdg-desktop-portal/portals/toca.portal
+service=$data/dbus-1/services/org.freedesktop.impl.portal.desktop.toca.service
+
 if [[ ${1:-} == --remove ]]; then
-  rm -f "$bin/toca" "$data/applications/toca.desktop" "$data/icons/hicolor/scalable/apps/toca.svg"
+  rm -f "$bin/toca" "$data/applications/toca.desktop" "$data/icons/hicolor/scalable/apps/toca.svg" \
+    "$portal" "$service"
   exit
 fi
 
@@ -22,4 +30,7 @@ install -Dm755 "$root/target/release/toca" "$bin/toca"
 mkdir -p "$data/applications"
 sed "s|^Exec=toca |Exec=$bin/toca |" "$root/share/toca.desktop" >"$data/applications/toca.desktop"
 install -Dm644 "$root/share/toca.svg" "$data/icons/hicolor/scalable/apps/toca.svg"
+install -Dm644 "$root/share/toca.portal" "$portal"
+mkdir -p "$(dirname "$service")"
+printf '[D-BUS Service]\nName=org.freedesktop.impl.portal.desktop.toca\nExec=%s --portal\n' "$bin/toca" >"$service"
 echo "Installed $bin/toca; it's in the app launcher as toca."
