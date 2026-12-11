@@ -69,8 +69,7 @@ impl Theme {
 /// Reads `decoration:rounding` from Hyprland. Outside Hyprland the corners stay square, which
 /// is also Omarchy's default.
 fn hyprland_rounding() -> f32 {
-    let Ok(output) = Command::new("hyprctl").args(["getoption", "decoration:rounding", "-j"]).output()
-    else {
+    let Ok(output) = Command::new("hyprctl").args(["getoption", "decoration:rounding", "-j"]).output() else {
         return 0.;
     };
     let text = String::from_utf8_lossy(&output.stdout);

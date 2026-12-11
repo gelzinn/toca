@@ -1,8 +1,7 @@
 //! A right-click menu: a short list of commands at the pointer, for the mouse or the keys.
 
 use gpui::{
-    App, Context, EventEmitter, FocusHandle, Focusable, KeyBinding, SharedString, Window, actions, div,
-    prelude::*, px,
+    App, Context, EventEmitter, FocusHandle, Focusable, KeyBinding, SharedString, Window, actions, div, prelude::*, px,
 };
 
 use crate::theme::Theme;

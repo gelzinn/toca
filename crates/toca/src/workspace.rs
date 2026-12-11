@@ -3,8 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use gpui::{
-    AnyElement, Context, Div, Entity, Focusable, MouseButton, Subscription, Window, actions, div,
-    prelude::*, px,
+    AnyElement, Context, Div, Entity, Focusable, MouseButton, Subscription, Window, actions, div, prelude::*, px,
 };
 use toca_core::places::{self, Place, Places};
 
@@ -160,11 +159,11 @@ impl Workspace {
                         MouseButton::Middle,
                         cx.listener(move |this, _, window, cx| this.close_tab(ix, window, cx)),
                     )
-                    .child(
-                        div()
-                            .text_color(if active { theme.accent } else { theme.muted })
-                            .child(if computer { icons::COMPUTER } else { icons::FOLDER }),
-                    )
+                    .child(div().text_color(if active { theme.accent } else { theme.muted }).child(if computer {
+                        icons::COMPUTER
+                    } else {
+                        icons::FOLDER
+                    }))
                     .child(div().flex_1().min_w_0().truncate().child(name))
                     .child(
                         div()
@@ -193,30 +192,30 @@ impl Workspace {
     fn render_computer_row(&self, active: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<Theme>().clone();
         div()
-                .id("computer")
-                .h(px(28.))
-                .mx_1p5()
-                .px_2()
-                .gap_2()
-                .flex()
-                .items_center()
-                .rounded(theme.small_radius())
-                .cursor_pointer()
-                .when(active, |row| row.bg(theme.selection))
-                .when(!active, |row| row.hover(|row| row.bg(theme.hover)))
-                .on_click(cx.listener(|this, _, window, cx| {
-                    let browser = this.active_browser().clone();
-                    browser.update(cx, |browser, cx| browser.show_computer(cx));
-                    browser.read(cx).focus_handle(cx).focus(window, cx);
-                }))
-                .child(
-                    div()
-                        .w(px(16.))
-                        .flex_shrink_0()
-                        .text_color(if active { theme.accent } else { theme.muted })
-                        .child(icons::COMPUTER),
-                )
-                .child("Computer")
+            .id("computer")
+            .h(px(28.))
+            .mx_1p5()
+            .px_2()
+            .gap_2()
+            .flex()
+            .items_center()
+            .rounded(theme.small_radius())
+            .cursor_pointer()
+            .when(active, |row| row.bg(theme.selection))
+            .when(!active, |row| row.hover(|row| row.bg(theme.hover)))
+            .on_click(cx.listener(|this, _, window, cx| {
+                let browser = this.active_browser().clone();
+                browser.update(cx, |browser, cx| browser.show_computer(cx));
+                browser.read(cx).focus_handle(cx).focus(window, cx);
+            }))
+            .child(
+                div()
+                    .w(px(16.))
+                    .flex_shrink_0()
+                    .text_color(if active { theme.accent } else { theme.muted })
+                    .child(icons::COMPUTER),
+            )
+            .child("Computer")
     }
 
     fn render_section(
@@ -233,15 +232,7 @@ impl Workspace {
             .flex_col()
             .gap_0p5()
             .when(!items.is_empty() || first.is_some(), |section| {
-                section.child(
-                    div()
-                        .px_3()
-                        .pt_3()
-                        .pb_1()
-                        .text_size(px(11.))
-                        .text_color(theme.muted)
-                        .child(title),
-                )
+                section.child(div().px_3().pt_3().pb_1().text_size(px(11.)).text_color(theme.muted).child(title))
             })
             .children(first)
             .children(items.iter().enumerate().map(|(i, place)| {
@@ -330,9 +321,7 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|this, _: &CloseTab, window, cx| this.close_tab(this.active, window, cx)))
             .on_action(cx.listener(|this, _: &NextTab, _, cx| this.activate(this.active + 1, cx)))
-            .on_action(cx.listener(|this, _: &PrevTab, _, cx| {
-                this.activate(this.active + this.tabs.len() - 1, cx)
-            }))
+            .on_action(cx.listener(|this, _: &PrevTab, _, cx| this.activate(this.active + this.tabs.len() - 1, cx)))
             .on_action(cx.listener(|this, _: &ShowShortcuts, window, cx| this.toggle_shortcuts(window, cx)))
             .relative()
             .size_full()

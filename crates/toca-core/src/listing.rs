@@ -60,10 +60,8 @@ impl Entry {
     }
 
     fn build(path: PathBuf, symlink: bool, metadata: Option<fs::Metadata>) -> io::Result<Self> {
-        let name = path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| path.display().to_string());
+        let name =
+            path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
         // A symlink shows what it points to: a link to a folder opens like a folder. A broken
         // link falls back to the link itself, so it still lists and can be deleted.
         let metadata = match metadata {

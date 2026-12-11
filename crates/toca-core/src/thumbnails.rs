@@ -188,10 +188,7 @@ fn make(source: Source, uri: &str, size: Size, thumbnailers: &Thumbnailers) -> i
 }
 
 fn decode(path: &Path) -> io::Result<DynamicImage> {
-    ImageReader::open(path)?
-        .with_guessed_format()?
-        .decode()
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+    ImageReader::open(path)?.with_guessed_format()?.decode().map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
 }
 
 /// Writes the PNG next to its final name and renames it into place, so a reader never sees half
@@ -260,8 +257,7 @@ const THUMBNAILER_TIMEOUT: Duration = Duration::from_secs(20);
 impl Thumbnailer {
     pub fn parse(text: &str) -> Option<Self> {
         let field = |key: &str| {
-            text.lines()
-                .find_map(|line| line.strip_prefix(key)?.trim_start().strip_prefix('=').map(str::trim))
+            text.lines().find_map(|line| line.strip_prefix(key)?.trim_start().strip_prefix('=').map(str::trim))
         };
         let exec: Vec<String> = field("Exec")?.split_whitespace().map(str::to_string).collect();
         let mimes = field("MimeType")?.split(';').filter(|m| !m.is_empty()).map(str::to_string).collect();
@@ -453,7 +449,10 @@ mod tests {
         let cache = tempfile::tempdir().unwrap();
         // Stands in for a video thumbnailer: "renders" a frame by copying a picture.
         let frame = photo(files.path(), "frame.png", 640, 360);
-        let fake = Thumbnailer { exec: vec!["cp".into(), frame.display().to_string(), "%o".into()], mimes: vec!["video/mp4".into()] };
+        let fake = Thumbnailer {
+            exec: vec!["cp".into(), frame.display().to_string(), "%o".into()],
+            mimes: vec!["video/mp4".into()],
+        };
         let video = files.path().join("ferias.mp4");
         fs::write(&video, b"\0\0\0 ftypisom").unwrap();
         let src = source(&video, "video/mp4");

@@ -219,14 +219,7 @@ impl FileOps {
             let (done, error) = work.await;
             this.update(cx, |this, cx| this.finish(mode, done, error, cx)).ok();
         });
-        self.job = Some(Job {
-            mode,
-            label,
-            progress: Progress::default(),
-            cancel,
-            _progress: progress,
-            _work: finish,
-        });
+        self.job = Some(Job { mode, label, progress: Progress::default(), cancel, _progress: progress, _work: finish });
         cx.notify();
     }
 

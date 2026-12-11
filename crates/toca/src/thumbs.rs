@@ -67,11 +67,8 @@ pub struct ThumbStore(pub Entity<Thumbs>);
 impl Global for ThumbStore {}
 
 pub fn init(cx: &mut App) {
-    let shared = Arc::new(Shared {
-        mime: MimeDb::load(),
-        thumbnailers: Thumbnailers::load(),
-        root: thumbnails::cache_root(),
-    });
+    let shared =
+        Arc::new(Shared { mime: MimeDb::load(), thumbnailers: Thumbnailers::load(), root: thumbnails::cache_root() });
     let thumbs = cx.new(|_| Thumbs {
         shared,
         ready: HashMap::new(),

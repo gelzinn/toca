@@ -1,8 +1,6 @@
 //! Every shortcut on one sheet, on `?` or F1, as Omarchy's apps do.
 
-use gpui::{
-    App, Context, EventEmitter, FocusHandle, Focusable, KeyBinding, Window, actions, div, prelude::*, px,
-};
+use gpui::{App, Context, EventEmitter, FocusHandle, Focusable, KeyBinding, Window, actions, div, prelude::*, px};
 
 use crate::theme::Theme;
 
@@ -46,12 +44,7 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
     ),
     (
         "Tabs",
-        &[
-            ("Ctrl+T", "New tab"),
-            ("Ctrl+W", "Close tab"),
-            ("Ctrl+Tab", "Next tab"),
-            ("Ctrl+Shift+Tab", "Previous tab"),
-        ],
+        &[("Ctrl+T", "New tab"), ("Ctrl+W", "Close tab"), ("Ctrl+Tab", "Next tab"), ("Ctrl+Shift+Tab", "Previous tab")],
     ),
     (
         "Developer",

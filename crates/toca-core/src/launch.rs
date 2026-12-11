@@ -33,12 +33,8 @@ pub struct Editor {
 
 /// Window editors a developer opens a project in, in order of preference: the first one
 /// installed is the one the keyboard shortcut uses.
-const EDITORS: &[(&str, &[&str])] = &[
-    ("Cursor", &["cursor"]),
-    ("Zed", &["zed", "zeditor"]),
-    ("VS Code", &["code"]),
-    ("VSCodium", &["codium"]),
-];
+const EDITORS: &[(&str, &[&str])] =
+    &[("Cursor", &["cursor"]), ("Zed", &["zed", "zeditor"]), ("VS Code", &["code"]), ("VSCodium", &["codium"])];
 
 /// The editors from [`EDITORS`] found on `$PATH`.
 pub fn editors() -> Vec<Editor> {
@@ -87,12 +83,8 @@ pub fn omarchy_editor() -> Option<String> {
 /// terminal that launched toca doesn't reach it, and no inherited stdio. A thread waits for it,
 /// or every program opened would stay a zombie until toca exits.
 fn spawn_detached(command: &mut Command) -> io::Result<()> {
-    let mut child = command
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .process_group(0)
-        .spawn()?;
+    let mut child =
+        command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0).spawn()?;
     thread::spawn(move || {
         let _ = child.wait();
     });

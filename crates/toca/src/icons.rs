@@ -47,9 +47,9 @@ pub fn entry(entry: &Entry, theme: &Theme) -> (&'static str, Hsla) {
         }
         Some("pdf") => (PDF, theme.hue(Hue::Red)),
         Some(
-            "rs" | "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "py" | "go" | "c" | "h" | "cpp" | "hpp"
-            | "java" | "kt" | "swift" | "rb" | "php" | "lua" | "zig" | "dart" | "sql" | "html" | "css"
-            | "scss" | "vue" | "svelte" | "json" | "toml" | "yaml" | "yml" | "xml" | "qml" | "nix",
+            "rs" | "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "py" | "go" | "c" | "h" | "cpp" | "hpp" | "java"
+            | "kt" | "swift" | "rb" | "php" | "lua" | "zig" | "dart" | "sql" | "html" | "css" | "scss" | "vue"
+            | "svelte" | "json" | "toml" | "yaml" | "yml" | "xml" | "qml" | "nix",
         ) => (CODE, theme.hue(Hue::Blue)),
         Some("sh" | "bash" | "zsh" | "fish") => (EXEC, theme.hue(Hue::Green)),
         Some("md" | "txt" | "rst" | "org" | "log" | "csv" | "ini" | "conf" | "env") => (TEXT, theme.muted),

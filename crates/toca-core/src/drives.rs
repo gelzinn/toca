@@ -2,8 +2,7 @@
 
 use std::{
     collections::HashMap,
-    fs,
-    io,
+    fs, io,
     os::fd::AsFd,
     path::{Path, PathBuf},
 };

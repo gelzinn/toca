@@ -14,10 +14,10 @@ use std::{
 
 use futures::StreamExt;
 use gpui::{
-    App, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent, MouseButton,
-    ScrollStrategy, SharedString, Stateful, Subscription, Task, UniformListScrollHandle, Window,
-    ClipboardItem, Hsla, MouseDownEvent, ObjectFit, Pixels, Point, StyledImage, actions, anchored, deferred,
-    div, img, prelude::*, px, relative, uniform_list,
+    App, ClickEvent, ClipboardItem, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, Hsla, KeyDownEvent,
+    MouseButton, MouseDownEvent, ObjectFit, Pixels, Point, ScrollStrategy, SharedString, Stateful, StyledImage,
+    Subscription, Task, UniformListScrollHandle, Window, actions, anchored, deferred, div, img, prelude::*, px,
+    relative, uniform_list,
 };
 use jiff::Zoned;
 use notify::{EventKind, RecursiveMode, Watcher};
@@ -26,8 +26,8 @@ use toca_core::{
     fmt,
     git::{self, FileState, RepoStatus},
     launch,
-    ops::{self, Mode},
     listing::{self, Entry, Sort, SortKey},
+    ops::{self, Mode},
     places,
     search::{self, Hit, Query},
     theme::Hue,
@@ -190,7 +190,10 @@ enum Focus {
     Name(String),
     /// A re-read of the same folder: the same entry, or the row it was on if it's gone, so
     /// deleting a file leaves the selection on its neighbour rather than at the top.
-    Keep { name: String, index: usize },
+    Keep {
+        name: String,
+        index: usize,
+    },
 }
 
 /// An entry's name being edited in its row.
@@ -344,7 +347,8 @@ impl Browser {
             Location::Folder(dir) => {
                 self.computer = None;
                 self.thumbs.update(cx, |thumbs, _| thumbs.forget_pending());
-                let focus = focus.unwrap_or_else(|| self.remembered.get(&dir).cloned().map_or(Focus::First, Focus::Name));
+                let focus =
+                    focus.unwrap_or_else(|| self.remembered.get(&dir).cloned().map_or(Focus::First, Focus::Name));
                 self.dir = dir.clone();
                 self.load(dir, focus, cx);
             }
@@ -418,13 +422,7 @@ impl Browser {
         }));
     }
 
-    fn finish_load(
-        &mut self,
-        dir: PathBuf,
-        result: std::io::Result<Vec<Entry>>,
-        focus: Focus,
-        cx: &mut Context<Self>,
-    ) {
+    fn finish_load(&mut self, dir: PathBuf, result: std::io::Result<Vec<Entry>>, focus: Focus, cx: &mut Context<Self>) {
         let watched = self._watch.as_ref().is_some_and(|(watched, ..)| *watched == dir);
         self.dir = dir;
         self.loading = false;
@@ -488,10 +486,8 @@ impl Browser {
         }
         match event {
             OpsEvent::Placed(paths) if self.search.is_none() => {
-                if let Some(name) = paths
-                    .iter()
-                    .find(|p| p.parent() == Some(self.dir.as_path()))
-                    .and_then(|p| p.file_name())
+                if let Some(name) =
+                    paths.iter().find(|p| p.parent() == Some(self.dir.as_path())).and_then(|p| p.file_name())
                 {
                     self.load(self.dir.clone(), Focus::Name(name.to_string_lossy().into_owned()), cx);
                 }
@@ -712,7 +708,11 @@ impl Browser {
                     menu.entry("Show in Folder", Some("Alt+Enter"), |this, _, cx| this.reveal_selected(cx));
                 }
                 menu.separator();
-                let dir = if entry.is_dir() { entry.path.clone() } else { entry.path.parent().unwrap_or(&self.dir).to_path_buf() };
+                let dir = if entry.is_dir() {
+                    entry.path.clone()
+                } else {
+                    entry.path.parent().unwrap_or(&self.dir).to_path_buf()
+                };
                 menu.entry("Open Terminal Here", None, move |this, _, cx| this.open_terminal(dir.clone(), cx));
                 for editor in editors {
                     let path = entry.path.clone();
@@ -735,7 +735,9 @@ impl Browser {
                     });
                 }
                 let path = entry.path.clone();
-                menu.entry("Copy", Some("Ctrl+C"), move |this, _, cx| this.put_on_clipboard(Mode::Copy, vec![path.clone()], cx));
+                menu.entry("Copy", Some("Ctrl+C"), move |this, _, cx| {
+                    this.put_on_clipboard(Mode::Copy, vec![path.clone()], cx)
+                });
                 if entry.is_dir() && has_clipboard && changeable {
                     let dir = entry.path.clone();
                     menu.entry("Paste Into Folder", None, move |this, _, cx| this.paste_into(dir.clone(), cx));
@@ -743,7 +745,9 @@ impl Browser {
                 if changeable {
                     menu.separator();
                     let path = entry.path.clone();
-                    menu.entry("Rename…", Some("F2"), move |this, window, cx| this.start_rename(path.clone(), window, cx));
+                    menu.entry("Rename…", Some("F2"), move |this, window, cx| {
+                        this.start_rename(path.clone(), window, cx)
+                    });
                     let path = entry.path.clone();
                     menu.entry("Move to Trash", Some("Delete"), move |this, _, cx| this.trash(vec![path.clone()], cx));
                 }
@@ -774,9 +778,11 @@ impl Browser {
                 });
                 for (i, editor) in editors.into_iter().enumerate() {
                     let dir = dir.clone();
-                    menu.entry(format!("Open Folder in {}", editor.name), (i == 0).then_some("Ctrl+Alt+E"), move |this, _, cx| {
-                        this.report(launch::open_with(&editor.program, &dir), editor.name, cx)
-                    });
+                    menu.entry(
+                        format!("Open Folder in {}", editor.name),
+                        (i == 0).then_some("Ctrl+Alt+E"),
+                        move |this, _, cx| this.report(launch::open_with(&editor.program, &dir), editor.name, cx),
+                    );
                 }
                 if let Some(name) = omarchy_editor {
                     let dir = dir.clone();
@@ -850,9 +856,7 @@ impl Browser {
     }
 
     fn refilter(&mut self, focus: Focus) {
-        self.visible = (0..self.entries.len())
-            .filter(|&i| self.show_hidden || !self.entries[i].hidden)
-            .collect();
+        self.visible = (0..self.entries.len()).filter(|&i| self.show_hidden || !self.entries[i].hidden).collect();
         let named = |name: &String| self.visible.iter().position(|&i| &self.entries[i].name == name);
         let found = match &focus {
             Focus::Name(name) => named(name),
@@ -866,7 +870,8 @@ impl Browser {
         if let Some(ix) = self.selected
             && self.search.is_none()
         {
-            let strategy = if matches!(focus, Focus::Keep { .. }) { ScrollStrategy::Nearest } else { ScrollStrategy::Center };
+            let strategy =
+                if matches!(focus, Focus::Keep { .. }) { ScrollStrategy::Nearest } else { ScrollStrategy::Center };
             self.scroll.scroll_to_item(ix, strategy);
         }
     }
@@ -1104,7 +1109,11 @@ impl Browser {
         let Some(target) = target else { return };
         self.leave();
         let current = self.location();
-        if backwards { self.forward.push(current) } else { self.back.push(current) }
+        if backwards {
+            self.forward.push(current)
+        } else {
+            self.back.push(current)
+        }
         self.enter(target, None, cx);
     }
 
@@ -1144,10 +1153,8 @@ impl Browser {
         self.typeahead_at = Some(now);
         self.typeahead.push_str(&text.to_lowercase());
         let prefix = &self.typeahead;
-        if let Some(ix) = self
-            .visible
-            .iter()
-            .position(|&i| self.entries[i].name.to_lowercase().starts_with(prefix.as_str()))
+        if let Some(ix) =
+            self.visible.iter().position(|&i| self.entries[i].name.to_lowercase().starts_with(prefix.as_str()))
         {
             self.select(ix, cx);
         }
@@ -1255,8 +1262,8 @@ impl Browser {
     fn render_header(&self, cx: &mut Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
         let column = |id: &'static str, label: &'static str, key: SortKey| {
-            let arrow = (self.sort.key == key)
-                .then_some(if self.sort.descending { icons::SORT_DOWN } else { icons::SORT_UP });
+            let arrow =
+                (self.sort.key == key).then_some(if self.sort.descending { icons::SORT_DOWN } else { icons::SORT_UP });
             div()
                 .id(id)
                 .flex()
@@ -1381,7 +1388,9 @@ impl Browser {
                         .text_size(px(12.))
                         .child(div().text_color(theme.hue(Hue::Magenta)).child(icons::BRANCH))
                         .child(git.branch.clone().unwrap_or_else(|| "detached".into()))
-                        .when(!counts.is_empty(), |chip| chip.child(div().text_color(theme.muted).child(counts.join(" "))))
+                        .when(!counts.is_empty(), |chip| {
+                            chip.child(div().text_color(theme.muted).child(counts.join(" ")))
+                        })
                         .when(changed > 0, |chip| {
                             chip.child(div().text_color(theme.hue(Hue::Yellow)).child(format!("● {changed}")))
                         }),
@@ -1478,24 +1487,29 @@ impl Browser {
         if let Some(folder) = entry.path.parent().filter(|p| *p != self.dir) {
             facts.push(("Folder", folder.display().to_string()));
         }
-        pane.child(visual)
-            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(entry.name.clone()))
-            .child(div().flex().flex_col().gap_1p5().text_size(px(12.)).children(facts.into_iter().map(
-                |(label, value)| {
-                    div()
-                        .flex()
-                        .gap_3()
-                        .child(div().w(px(76.)).flex_shrink_0().text_color(theme.muted).child(label))
-                        .child(div().flex_1().min_w_0().child(value))
-                },
-            )))
+        pane.child(visual).child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(entry.name.clone())).child(
+            div().flex().flex_col().gap_1p5().text_size(px(12.)).children(facts.into_iter().map(|(label, value)| {
+                div()
+                    .flex()
+                    .gap_3()
+                    .child(div().w(px(76.)).flex_shrink_0().text_color(theme.muted).child(label))
+                    .child(div().flex_1().min_w_0().child(value))
+            })),
+        )
     }
 
     fn render_computer(&self, computer: &Computer, cx: &mut Context<Self>) -> gpui::AnyElement {
         let theme = cx.global::<Theme>().clone();
         if computer.drives.is_empty() {
             let text = if computer.loading { "" } else { "No drives are mounted" };
-            return div().flex_1().flex().items_center().justify_center().text_color(theme.muted).child(text).into_any_element();
+            return div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(theme.muted)
+                .child(text)
+                .into_any_element();
         }
         let tiles = computer.drives.iter().enumerate().map(|(ix, drive)| {
             let selected = computer.selected == Some(ix);
@@ -1521,7 +1535,9 @@ impl Browser {
                 .border_1()
                 .cursor_pointer()
                 .when(selected, |tile| tile.bg(theme.selection).border_color(theme.accent))
-                .when(!selected, |tile| tile.bg(theme.surface).border_color(theme.border).hover(|tile| tile.bg(theme.hover)))
+                .when(!selected, |tile| {
+                    tile.bg(theme.surface).border_color(theme.border).hover(|tile| tile.bg(theme.hover))
+                })
                 .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                     this.focus.focus(window, cx);
                     this.select(ix, cx);
@@ -1554,8 +1570,20 @@ impl Browser {
                                 .items_baseline()
                                 .justify_between()
                                 .gap_2()
-                                .child(div().min_w_0().truncate().font_weight(gpui::FontWeight::SEMIBOLD).child(drive.name.clone()))
-                                .child(div().flex_shrink_0().text_size(px(11.)).text_color(theme.muted).child(details.join(" · "))),
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .child(drive.name.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .text_size(px(11.))
+                                        .text_color(theme.muted)
+                                        .child(details.join(" · ")),
+                                ),
                         )
                         .child(
                             div()
@@ -1651,11 +1679,7 @@ impl Browser {
         let drive = self.selected_drive().map(|drive| {
             let place = drive.mount.display().to_string();
             match drive.space {
-                Some(space) => format!(
-                    "{place}  ·  {} used ({:.0}%)",
-                    fmt::size(space.used),
-                    space.fraction() * 100.
-                ),
+                Some(space) => format!("{place}  ·  {} used ({:.0}%)", fmt::size(space.used), space.fraction() * 100.),
                 None => place,
             }
         });
@@ -1676,25 +1700,21 @@ impl Browser {
                 .on_click(cx.listener(|this, _, _, cx| this.ops.update(cx, |ops, _| ops.stop())))
                 .child("Stop  Esc")
         });
-        let right = job.as_ref().map(|(line, _)| line.clone().into()).or(notice).or(drive.map(Into::into)).unwrap_or_else(|| {
-            self.selected_entry()
-                .map(|e| match &self.search {
-                    Some(_) => e.path.strip_prefix(&self.dir).unwrap_or(&e.path).display().to_string(),
-                    None if e.is_dir() => e.name.clone(),
-                    None => format!("{}  ·  {}", e.name, fmt::size(e.size)),
-                })
-                .unwrap_or_default()
-                .into()
-        });
-        let bar = job.map(|(_, fraction)| {
-            div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .h(px(2.))
-                .w(relative(fraction))
-                .bg(theme.accent)
-        });
+        let right =
+            job.as_ref().map(|(line, _)| line.clone().into()).or(notice).or(drive.map(Into::into)).unwrap_or_else(
+                || {
+                    self.selected_entry()
+                        .map(|e| match &self.search {
+                            Some(_) => e.path.strip_prefix(&self.dir).unwrap_or(&e.path).display().to_string(),
+                            None if e.is_dir() => e.name.clone(),
+                            None => format!("{}  ·  {}", e.name, fmt::size(e.size)),
+                        })
+                        .unwrap_or_default()
+                        .into()
+                },
+            );
+        let bar =
+            job.map(|(_, fraction)| div().absolute().top_0().left_0().h(px(2.)).w(relative(fraction)).bg(theme.accent));
         div()
             .relative()
             .h(px(28.))
@@ -1708,7 +1728,15 @@ impl Browser {
             .text_color(theme.muted)
             .children(bar)
             .child(div().flex_shrink_0().child(left))
-            .child(div().min_w_0().flex().items_center().gap_2().child(div().min_w_0().truncate().child(right)).children(stop))
+            .child(
+                div()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().min_w_0().truncate().child(right))
+                    .children(stop),
+            )
     }
 }
 
@@ -1731,7 +1759,15 @@ impl Render for Browser {
             self.sync_preview(cx);
         }
         let placeholder = |text: String, color| {
-            div().flex_1().flex().items_center().justify_center().text_center().text_color(color).child(text).into_any_element()
+            div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_center()
+                .text_color(color)
+                .child(text)
+                .into_any_element()
         };
         let body = if let Some(computer) = &self.computer {
             self.render_computer(computer, cx)
@@ -1786,11 +1822,11 @@ impl Render for Browser {
                 self.visible.len(),
                 cx.processor(|this, range: Range<usize>, window, cx| this.render_rows(range, window, cx)),
             )
-                .track_scroll(&self.scroll)
-                .flex_1()
-                .px_1()
-                .pb_1()
-                .into_any_element()
+            .track_scroll(&self.scroll)
+            .flex_1()
+            .px_1()
+            .pb_1()
+            .into_any_element()
         };
 
         div()
@@ -1819,9 +1855,11 @@ impl Render for Browser {
             .on_action(cx.listener(|this, _: &GoBack, _, cx| this.go_history(true, cx)))
             .on_action(cx.listener(|this, _: &GoForward, _, cx| this.go_history(false, cx)))
             .on_action(cx.listener(|this, _: &GoHome, _, cx| this.navigate(places::home(), cx)))
-            .on_action(cx.listener(|this, _: &Reload, _, cx| {
-                if this.computer.is_some() { this.load_drives(cx) } else { this.reload(cx) }
-            }))
+            .on_action(cx.listener(
+                |this, _: &Reload, _, cx| {
+                    if this.computer.is_some() { this.load_drives(cx) } else { this.reload(cx) }
+                },
+            ))
             .on_action(cx.listener(|this, _: &ToggleHidden, _, cx| this.toggle_hidden(cx)))
             .on_action(cx.listener(|this, _: &OpenTerminal, _, cx| this.open_terminal(this.dir.clone(), cx)))
             .on_action(cx.listener(|this, _: &OpenInEditor, _, cx| this.open_in_editor(cx)))
@@ -1899,8 +1937,10 @@ impl Render for Browser {
             .child(self.render_status(cx))
             .when_some(self.menu.as_ref(), |this, menu| {
                 this.child(
-                    deferred(anchored().position(menu.position).snap_to_window_with_margin(px(8.)).child(menu.view.clone()))
-                        .with_priority(1),
+                    deferred(
+                        anchored().position(menu.position).snap_to_window_with_margin(px(8.)).child(menu.view.clone()),
+                    )
+                    .with_priority(1),
                 )
             })
     }
@@ -1978,21 +2018,14 @@ fn read_text(path: &Path) -> Option<Vec<String>> {
         Err(error) if error.error_len().is_none() => std::str::from_utf8(&bytes[..error.valid_up_to()]).ok()?,
         Err(_) => return None,
     };
-    Some(
-        text.lines()
-            .take(PREVIEW_LINES)
-            .map(|line| line.replace('\t', "    ").chars().take(200).collect())
-            .collect(),
-    )
+    Some(text.lines().take(PREVIEW_LINES).map(|line| line.replace('\t', "    ").chars().take(200).collect()).collect())
 }
 
 pub fn folder_name(dir: &Path) -> String {
     if dir == places::home() {
         return "Home".into();
     }
-    dir.file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| dir.display().to_string())
+    dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| dir.display().to_string())
 }
 
 fn git_color(state: FileState, theme: &Theme) -> Hsla {

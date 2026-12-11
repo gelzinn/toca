@@ -15,8 +15,7 @@ impl Global for DevTools {}
 
 pub fn init(cx: &mut App) {
     let editors = launch::editors();
-    let omarchy_editor = launch::omarchy_editor().filter(|name| {
-        !editors.iter().any(|e| e.program.file_name().is_some_and(|f| f.to_string_lossy() == *name))
-    });
+    let omarchy_editor = launch::omarchy_editor()
+        .filter(|name| !editors.iter().any(|e| e.program.file_name().is_some_and(|f| f.to_string_lossy() == *name)));
     cx.set_global(DevTools { editors, omarchy_editor });
 }

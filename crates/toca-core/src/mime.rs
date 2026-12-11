@@ -92,9 +92,7 @@ pub fn data_dirs() -> Vec<PathBuf> {
         .ok()
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "/usr/local/share:/usr/share".into());
-    std::iter::once(home)
-        .chain(system.split(':').map(PathBuf::from).filter(|p| p.is_absolute()))
-        .collect()
+    std::iter::once(home).chain(system.split(':').map(PathBuf::from).filter(|p| p.is_absolute())).collect()
 }
 
 #[cfg(test)]

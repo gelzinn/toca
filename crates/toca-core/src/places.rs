@@ -66,10 +66,8 @@ pub fn load() -> Places {
     folders.push(Place { label: "Trash".into(), path: trash, kind: PlaceKind::Trash });
 
     // A bookmark that repeats a folder above would only list it twice.
-    let bookmarks = parse_bookmarks(&bookmarks)
-        .into_iter()
-        .filter(|b| !folders.iter().any(|f| f.path == b.path))
-        .collect();
+    let bookmarks =
+        parse_bookmarks(&bookmarks).into_iter().filter(|b| !folders.iter().any(|f| f.path == b.path)).collect();
 
     let mut drives = parse_mounts(&mountinfo, &user);
     drives.insert(0, Place { label: "File System".into(), path: "/".into(), kind: PlaceKind::Root });
@@ -153,9 +151,9 @@ pub(crate) fn decode_escapes(s: &str, marker: u8, digits: usize, radix: u32) -> 
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] == marker && i + digits < bytes.len() {
-            let value = bytes[i + 1..=i + digits].iter().try_fold(0u32, |acc, &b| {
-                (b as char).to_digit(radix).map(|d| acc * radix + d)
-            });
+            let value = bytes[i + 1..=i + digits]
+                .iter()
+                .try_fold(0u32, |acc, &b| (b as char).to_digit(radix).map(|d| acc * radix + d));
             if let Some(byte) = value.and_then(|v| u8::try_from(v).ok()) {
                 out.push(byte);
                 i += digits + 1;

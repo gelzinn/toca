@@ -183,7 +183,14 @@ mod tests {
         fs::create_dir_all(root.join("src/ui")).unwrap();
         fs::create_dir_all(root.join("node_modules/pkg")).unwrap();
         fs::create_dir_all(root.join(".cache")).unwrap();
-        for file in ["main.rs", "src/main.rs", "src/ui/button.rs", "src/domain.rs", "node_modules/pkg/main.js", ".cache/main.bin"] {
+        for file in [
+            "main.rs",
+            "src/main.rs",
+            "src/ui/button.rs",
+            "src/domain.rs",
+            "node_modules/pkg/main.js",
+            ".cache/main.bin",
+        ] {
             fs::write(root.join(file), "").unwrap();
         }
         fs::write(root.join(".gitignore"), "node_modules\n").unwrap();

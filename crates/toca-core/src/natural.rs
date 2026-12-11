@@ -69,10 +69,7 @@ mod tests {
 
     #[test]
     fn numbers_sort_by_value() {
-        assert_eq!(
-            sorted(vec!["img10.png", "img2.png", "img1.png"]),
-            ["img1.png", "img2.png", "img10.png"]
-        );
+        assert_eq!(sorted(vec!["img10.png", "img2.png", "img1.png"]), ["img1.png", "img2.png", "img10.png"]);
     }
 
     #[test]
@@ -83,10 +80,7 @@ mod tests {
     #[test]
     fn leading_zeros_and_huge_numbers() {
         assert_eq!(natural_cmp("a007", "a7"), "a007".cmp("a7"));
-        assert_eq!(
-            natural_cmp("x99999999999999999999999", "x100000000000000000000000"),
-            Ordering::Less
-        );
+        assert_eq!(natural_cmp("x99999999999999999999999", "x100000000000000000000000"), Ordering::Less);
     }
 
     #[test]
