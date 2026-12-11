@@ -2,6 +2,7 @@
 //! the Omarchy theme, and handing files to other programs. The GUI crate draws on top of this,
 //! and every piece here is tested without a display.
 
+pub mod drives;
 pub mod fmt;
 pub mod launch;
 pub mod listing;

@@ -3,13 +3,15 @@
 use std::path::{Path, PathBuf};
 
 use gpui::{
-    Context, Entity, Focusable, MouseButton, Subscription, Window, actions, div, prelude::*, px,
+    AnyElement, Context, Div, Entity, Focusable, MouseButton, Subscription, Window, actions, div,
+    prelude::*, px,
 };
 use toca_core::places::{self, Place, Places};
 
 use crate::{
     browser::{Browser, BrowserEvent},
     icons,
+    mount_watch::Mounts,
     theme::Theme,
 };
 
@@ -27,11 +29,18 @@ pub struct Workspace {
     /// the actions that switch tabs don't all have the window at hand.
     focus_active: bool,
     places: Places,
+    _mounts: Subscription,
 }
 
 impl Workspace {
     pub fn new(dir: PathBuf, select: Option<String>, cx: &mut Context<Self>) -> Self {
-        let mut this = Self { tabs: Vec::new(), active: 0, focus_active: false, places: places::load() };
+        // A drive plugged in or taken out shows up in the sidebar without a restart.
+        let mounts = cx.observe_global::<Mounts>(|this, cx| {
+            this.places = places::load();
+            cx.notify();
+        });
+        let mut this =
+            Self { tabs: Vec::new(), active: 0, focus_active: false, places: places::load(), _mounts: mounts };
         let browser = cx.new(|cx| Browser::new(dir, select, cx));
         this.push_tab(browser, cx);
         this
@@ -106,7 +115,8 @@ impl Workspace {
             .border_color(theme.border)
             .children(self.tabs.iter().enumerate().map(|(ix, tab)| {
                 let active = ix == self.active;
-                let name = folder_name(tab.browser.read(cx).dir());
+                let browser = tab.browser.read(cx);
+                let (name, computer) = (browser.title(), browser.showing_computer());
                 div()
                     .id(("tab", ix))
                     .group("tab")
@@ -128,7 +138,11 @@ impl Workspace {
                         MouseButton::Middle,
                         cx.listener(move |this, _, window, cx| this.close_tab(ix, window, cx)),
                     )
-                    .child(div().text_color(if active { theme.accent } else { theme.muted }).child(icons::FOLDER))
+                    .child(
+                        div()
+                            .text_color(if active { theme.accent } else { theme.muted })
+                            .child(if computer { icons::COMPUTER } else { icons::FOLDER }),
+                    )
                     .child(div().flex_1().min_w_0().truncate().child(name))
                     .child(
                         div()
@@ -152,19 +166,51 @@ impl Workspace {
             }))
     }
 
+    /// Above the drives, the way into the Computer view, which lists them with how full each
+    /// one is.
+    fn render_computer_row(&self, active: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.global::<Theme>().clone();
+        div()
+                .id("computer")
+                .h(px(28.))
+                .mx_1p5()
+                .px_2()
+                .gap_2()
+                .flex()
+                .items_center()
+                .rounded(theme.small_radius())
+                .cursor_pointer()
+                .when(active, |row| row.bg(theme.selection))
+                .when(!active, |row| row.hover(|row| row.bg(theme.hover)))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    let browser = this.active_browser().clone();
+                    browser.update(cx, |browser, cx| browser.show_computer(cx));
+                    browser.read(cx).focus_handle(cx).focus(window, cx);
+                }))
+                .child(
+                    div()
+                        .w(px(16.))
+                        .flex_shrink_0()
+                        .text_color(if active { theme.accent } else { theme.muted })
+                        .child(icons::COMPUTER),
+                )
+                .child("Computer")
+    }
+
     fn render_section(
         &self,
         title: &'static str,
         items: &[Place],
-        current: &Path,
+        current: Option<&Path>,
+        first: Option<AnyElement>,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> Div {
         let theme = cx.global::<Theme>().clone();
         div()
             .flex()
             .flex_col()
             .gap_0p5()
-            .when(!items.is_empty(), |section| {
+            .when(!items.is_empty() || first.is_some(), |section| {
                 section.child(
                     div()
                         .px_3()
@@ -175,8 +221,9 @@ impl Workspace {
                         .child(title),
                 )
             })
+            .children(first)
             .children(items.iter().enumerate().map(|(i, place)| {
-                let active = place.path == current;
+                let active = current == Some(place.path.as_path());
                 let path = place.path.clone();
                 let middle_path = place.path.clone();
                 div()
@@ -221,8 +268,9 @@ impl Render for Workspace {
         if std::mem::take(&mut self.focus_active) {
             browser.read(cx).focus_handle(cx).focus(window, cx);
         }
-        let current = browser.read(cx).dir().to_path_buf();
-        window.set_window_title(&folder_name(&current));
+        let computer = browser.read(cx).showing_computer();
+        let current = (!computer).then(|| browser.read(cx).dir().to_path_buf());
+        window.set_window_title(&browser.read(cx).title());
 
         let sidebar = div()
             .id("sidebar")
@@ -236,9 +284,12 @@ impl Render for Workspace {
             .border_r_1()
             .border_color(theme.border)
             .overflow_y_scroll()
-            .child(self.render_section("Places", &self.places.folders.clone(), &current, cx))
-            .child(self.render_section("Bookmarks", &self.places.bookmarks.clone(), &current, cx))
-            .child(self.render_section("Drives", &self.places.drives.clone(), &current, cx));
+            .child(self.render_section("Places", &self.places.folders.clone(), current.as_deref(), None, cx))
+            .child(self.render_section("Bookmarks", &self.places.bookmarks.clone(), current.as_deref(), None, cx))
+            .child({
+                let computer_row = self.render_computer_row(computer, cx).into_any_element();
+                self.render_section("Drives", &self.places.drives.clone(), current.as_deref(), Some(computer_row), cx)
+            });
 
         let content = div()
             .flex_1()
@@ -269,13 +320,4 @@ impl Render for Workspace {
             .child(sidebar)
             .child(content)
     }
-}
-
-fn folder_name(dir: &Path) -> String {
-    if dir == places::home() {
-        return "Home".into();
-    }
-    dir.file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| dir.display().to_string())
 }

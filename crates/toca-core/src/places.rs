@@ -147,7 +147,7 @@ fn parse_mounts(mountinfo: &str, user: &str) -> Vec<Place> {
 /// Decodes `marker` followed by exactly `digits` digits in `radix` into one byte, the way both
 /// URIs (`%20`) and mountinfo (`\040`) escape a path. Works on bytes, so a path that isn't UTF-8
 /// decodes to its exact bytes and a stray marker is kept as it is.
-fn decode_escapes(s: &str, marker: u8, digits: usize, radix: u32) -> Vec<u8> {
+pub(crate) fn decode_escapes(s: &str, marker: u8, digits: usize, radix: u32) -> Vec<u8> {
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -168,7 +168,7 @@ fn decode_escapes(s: &str, marker: u8, digits: usize, radix: u32) -> Vec<u8> {
     out
 }
 
-fn path_from_bytes(bytes: Vec<u8>) -> PathBuf {
+pub(crate) fn path_from_bytes(bytes: Vec<u8>) -> PathBuf {
     use std::os::unix::ffi::OsStringExt;
     PathBuf::from(std::ffi::OsString::from_vec(bytes))
 }

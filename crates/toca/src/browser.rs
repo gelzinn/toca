@@ -15,11 +15,12 @@ use futures::StreamExt;
 use gpui::{
     App, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent, MouseButton,
     ScrollStrategy, SharedString, Stateful, Subscription, Task, UniformListScrollHandle, Window,
-    actions, div, prelude::*, px, uniform_list,
+    actions, div, prelude::*, px, relative, uniform_list,
 };
 use jiff::Zoned;
 use notify::{EventKind, RecursiveMode, Watcher};
 use toca_core::{
+    drives::{self, Drive},
     fmt, launch,
     listing::{self, Entry, Sort, SortKey},
     places,
@@ -28,6 +29,7 @@ use toca_core::{
 
 use crate::{
     icons,
+    mount_watch::Mounts,
     text_input::{InputEvent, TextInput},
     theme::Theme,
 };
@@ -90,6 +92,21 @@ impl Drop for Search {
     }
 }
 
+/// Where a view can be: a folder, or the Computer view listing the drives.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Location {
+    Folder(PathBuf),
+    Computer,
+}
+
+/// The drives, the way Windows shows "This PC": each one with how full it is.
+struct Computer {
+    drives: Vec<Drive>,
+    selected: Option<usize>,
+    loading: bool,
+    _load: Option<Task<()>>,
+}
+
 /// Which row to select once a folder has been read.
 enum Focus {
     First,
@@ -106,8 +123,8 @@ pub struct Browser {
     selected: Option<usize>,
     sort: Sort,
     show_hidden: bool,
-    back: Vec<PathBuf>,
-    forward: Vec<PathBuf>,
+    back: Vec<Location>,
+    forward: Vec<Location>,
     /// The row each folder had selected when it was left, so going back lands on it again.
     remembered: HashMap<PathBuf, String>,
     error: Option<SharedString>,
@@ -118,12 +135,16 @@ pub struct Browser {
     typeahead: String,
     typeahead_at: Option<Instant>,
     search: Option<Search>,
+    /// Shown instead of the folder while the view is on the Computer view; `dir` keeps the
+    /// folder it came from.
+    computer: Option<Computer>,
     /// Set when the list should take keyboard focus back at the next render, as when a search
     /// closes from code that has no window at hand.
     refocus_list: bool,
     _load: Option<Task<()>>,
     /// The folder being watched, with the watcher and the task that reloads on its events.
     _watch: Option<(PathBuf, notify::RecommendedWatcher, Task<()>)>,
+    _mounts: gpui::Subscription,
 }
 
 impl Browser {
@@ -147,9 +168,15 @@ impl Browser {
             typeahead: String::new(),
             typeahead_at: None,
             search: None,
+            computer: None,
             refocus_list: false,
             _load: None,
             _watch: None,
+            _mounts: cx.observe_global::<Mounts>(|this, cx| {
+                if this.computer.is_some() {
+                    this.load_drives(cx);
+                }
+            }),
         };
         this.load(dir, select.map_or(Focus::First, Focus::Name), cx);
         this
@@ -159,25 +186,95 @@ impl Browser {
         &self.dir
     }
 
+    pub fn showing_computer(&self) -> bool {
+        self.computer.is_some()
+    }
+
+    /// What the tab and the window are called while this view is in front.
+    pub fn title(&self) -> String {
+        if self.computer.is_some() { "Computer".into() } else { folder_name(&self.dir) }
+    }
+
+    fn location(&self) -> Location {
+        if self.computer.is_some() { Location::Computer } else { Location::Folder(self.dir.clone()) }
+    }
+
     /// Opens `dir` in this view, recording where it came from.
     pub fn navigate(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
-        if dir == self.dir {
+        self.visit(Location::Folder(dir), None, cx);
+    }
+
+    pub fn show_computer(&mut self, cx: &mut Context<Self>) {
+        self.visit(Location::Computer, None, cx);
+    }
+
+    /// Goes to `target`, recording where it came from. `focus` picks the row to land on;
+    /// without one, a folder opens on the row it had when it was last left.
+    fn visit(&mut self, target: Location, focus: Option<Focus>, cx: &mut Context<Self>) {
+        if target == self.location() {
             return;
         }
         self.leave();
-        self.back.push(std::mem::replace(&mut self.dir, dir.clone()));
+        self.back.push(self.location());
         self.forward.clear();
-        let focus = self.remembered.get(&dir).cloned().map_or(Focus::First, Focus::Name);
-        self.load(dir, focus, cx);
+        self.enter(target, focus, cx);
+    }
+
+    /// Shows `target` without touching the history.
+    fn enter(&mut self, target: Location, focus: Option<Focus>, cx: &mut Context<Self>) {
+        match target {
+            Location::Folder(dir) => {
+                self.computer = None;
+                let focus = focus.unwrap_or_else(|| self.remembered.get(&dir).cloned().map_or(Focus::First, Focus::Name));
+                self.dir = dir.clone();
+                self.load(dir, focus, cx);
+            }
+            Location::Computer => {
+                self.computer = Some(Computer { drives: Vec::new(), selected: None, loading: true, _load: None });
+                self.load_drives(cx);
+                cx.notify();
+            }
+        }
     }
 
     fn leave(&mut self) {
-        if let Some(entry) = self.folder_entry() {
+        if self.computer.is_none()
+            && let Some(entry) = self.folder_entry()
+        {
             self.remembered.insert(self.dir.clone(), entry.name.clone());
         }
         if self.search.take().is_some() {
             self.refocus_list = true;
         }
+    }
+
+    /// Reads the drives again, keeping the selected one. With nothing selected yet, it lands on
+    /// the drive the view came from, so going up from `/` selects the system drive.
+    fn load_drives(&mut self, cx: &mut Context<Self>) {
+        let Some(computer) = &mut self.computer else { return };
+        let read = cx.background_spawn(async { drives::load() });
+        computer._load = Some(cx.spawn(async move |this, cx| {
+            let drives = read.await;
+            this.update(cx, |this, cx| {
+                let dir = this.dir.clone();
+                let Some(computer) = &mut this.computer else { return };
+                let kept = computer.selected.and_then(|ix| computer.drives.get(ix)).map(|d| d.mount.clone());
+                let from = drives
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, d)| dir.starts_with(&d.mount))
+                    .max_by_key(|(_, d)| d.mount.components().count())
+                    .map(|(ix, _)| ix);
+                computer.selected = kept
+                    .and_then(|mount| drives.iter().position(|d| d.mount == mount))
+                    .or(from)
+                    .or((!drives.is_empty()).then_some(0));
+                computer.drives = drives;
+                computer.loading = false;
+                cx.notify();
+            })
+            .ok();
+        }));
     }
 
     fn load(&mut self, dir: PathBuf, focus: Focus, cx: &mut Context<Self>) {
@@ -295,17 +392,24 @@ impl Browser {
     }
 
     fn row_count(&self) -> usize {
-        match &self.search {
-            Some(search) => search.hits.len(),
-            None => self.visible.len(),
+        match (&self.computer, &self.search) {
+            (Some(computer), _) => computer.drives.len(),
+            (None, Some(search)) => search.hits.len(),
+            (None, None) => self.visible.len(),
         }
     }
 
     fn selected_row(&self) -> Option<usize> {
-        match &self.search {
-            Some(search) => search.selected,
-            None => self.selected,
+        match (&self.computer, &self.search) {
+            (Some(computer), _) => computer.selected,
+            (None, Some(search)) => search.selected,
+            (None, None) => self.selected,
         }
+    }
+
+    fn selected_drive(&self) -> Option<&Drive> {
+        let computer = self.computer.as_ref()?;
+        computer.selected.and_then(|ix| computer.drives.get(ix))
     }
 
     fn select(&mut self, ix: usize, cx: &mut Context<Self>) {
@@ -314,12 +418,13 @@ impl Browser {
             return;
         }
         let ix = ix.min(count - 1);
-        match &mut self.search {
-            Some(search) => {
+        match (&mut self.computer, &mut self.search) {
+            (Some(computer), _) => computer.selected = Some(ix),
+            (None, Some(search)) => {
                 search.selected = Some(ix);
                 search.moved = true;
             }
-            None => self.selected = Some(ix),
+            (None, None) => self.selected = Some(ix),
         }
         self.scroll.scroll_to_item(ix, ScrollStrategy::Nearest);
         cx.notify();
@@ -332,6 +437,11 @@ impl Browser {
     }
 
     fn open_selected(&mut self, cx: &mut Context<Self>) {
+        if let Some(drive) = self.selected_drive() {
+            let mount = drive.mount.clone();
+            self.navigate(mount, cx);
+            return;
+        }
         let Some(entry) = self.selected_entry().cloned() else { return };
         if entry.is_dir() {
             self.navigate(entry.path, cx);
@@ -344,6 +454,10 @@ impl Browser {
     /// Opens the selected folder in a new tab; a file has nowhere else to open, so it opens as
     /// usual.
     fn open_selected_in_new_tab(&mut self, cx: &mut Context<Self>) {
+        if let Some(drive) = self.selected_drive() {
+            cx.emit(BrowserEvent::OpenInNewTab(drive.mount.clone()));
+            return;
+        }
         match self.selected_entry() {
             Some(entry) if entry.is_dir() => cx.emit(BrowserEvent::OpenInNewTab(entry.path.clone())),
             _ => self.open_selected(cx),
@@ -355,15 +469,19 @@ impl Browser {
     fn reveal_selected(&mut self, cx: &mut Context<Self>) {
         let Some(entry) = self.selected_entry().cloned() else { return };
         let Some(parent) = entry.path.parent().map(Path::to_path_buf) else { return };
-        self.leave();
-        if parent != self.dir {
-            self.back.push(std::mem::replace(&mut self.dir, parent.clone()));
-            self.forward.clear();
+        if Location::Folder(parent.clone()) == self.location() {
+            self.leave();
+            self.load(parent, Focus::Name(entry.name), cx);
+        } else {
+            self.visit(Location::Folder(parent), Some(Focus::Name(entry.name)), cx);
         }
-        self.load(parent, Focus::Name(entry.name), cx);
     }
 
     fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A search runs under a folder, and the Computer view isn't one.
+        if self.computer.is_some() {
+            return;
+        }
         if let Some(search) = &self.search {
             let input = search.input.clone();
             input.update(cx, |input, cx| input.select_everything(cx));
@@ -466,23 +584,28 @@ impl Browser {
         cx.notify();
     }
 
+    /// Up one folder, landing on the one it came from. Up from `/` is the Computer view, as up
+    /// from a drive's root is "This PC" on Windows.
     fn go_parent(&mut self, cx: &mut Context<Self>) {
-        let Some(parent) = self.dir.parent().map(Path::to_path_buf) else { return };
-        let child = self.dir.file_name().map(|n| n.to_string_lossy().into_owned());
-        self.leave();
-        self.back.push(std::mem::replace(&mut self.dir, parent.clone()));
-        self.forward.clear();
-        self.load(parent, child.map_or(Focus::First, Focus::Name), cx);
+        if self.computer.is_some() {
+            return;
+        }
+        match self.dir.parent().map(Path::to_path_buf) {
+            Some(parent) => {
+                let child = self.dir.file_name().map(|n| n.to_string_lossy().into_owned());
+                self.visit(Location::Folder(parent), child.map(Focus::Name), cx);
+            }
+            None => self.show_computer(cx),
+        }
     }
 
     fn go_history(&mut self, backwards: bool, cx: &mut Context<Self>) {
         let target = if backwards { self.back.pop() } else { self.forward.pop() };
         let Some(target) = target else { return };
         self.leave();
-        let current = std::mem::replace(&mut self.dir, target.clone());
+        let current = self.location();
         if backwards { self.forward.push(current) } else { self.back.push(current) }
-        let focus = self.remembered.get(&target).cloned().map_or(Focus::First, Focus::Name);
-        self.load(target, focus, cx);
+        self.enter(target, None, cx);
     }
 
     fn set_sort(&mut self, key: SortKey, cx: &mut Context<Self>) {
@@ -502,7 +625,7 @@ impl Browser {
     /// Typing a name jumps to it, as in most file managers; a pause starts a new name.
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         // Keys typed into the search field come through here too, on their way up.
-        if self.search.is_some() || !self.focus.is_focused(window) {
+        if self.search.is_some() || self.computer.is_some() || !self.focus.is_focused(window) {
             return;
         }
         let keystroke = &event.keystroke;
@@ -639,7 +762,18 @@ impl Browser {
                 .child(glyph)
         };
         let mut crumbs = Vec::new();
-        for (i, (label, path)) in breadcrumbs(&self.dir).into_iter().enumerate() {
+        if self.computer.is_some() {
+            crumbs.push(
+                div()
+                    .px_1p5()
+                    .text_color(theme.fg)
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child("Computer")
+                    .into_any_element(),
+            );
+        }
+        let trail = if self.computer.is_some() { Vec::new() } else { breadcrumbs(&self.dir) };
+        for (i, (label, path)) in trail.into_iter().enumerate() {
             let last = path == self.dir;
             if i > 0 {
                 crumbs.push(div().text_color(theme.muted).child(icons::CHEVRON).into_any_element());
@@ -675,10 +809,100 @@ impl Browser {
                     .on_click(cx.listener(|this, _, _, cx| this.go_history(false, cx))),
             )
             .child(
-                button("up", icons::UP, self.dir.parent().is_some())
+                button("up", icons::UP, self.computer.is_none())
                     .on_click(cx.listener(|this, _, _, cx| this.go_parent(cx))),
             )
             .child(div().ml_2().flex().items_center().gap_0p5().overflow_hidden().children(crumbs))
+    }
+
+    fn render_computer(&self, computer: &Computer, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let theme = cx.global::<Theme>().clone();
+        if computer.drives.is_empty() {
+            let text = if computer.loading { "" } else { "No drives are mounted" };
+            return div().flex_1().flex().items_center().justify_center().text_color(theme.muted).child(text).into_any_element();
+        }
+        let tiles = computer.drives.iter().enumerate().map(|(ix, drive)| {
+            let selected = computer.selected == Some(ix);
+            let fraction = drive.space.map_or(0., |s| s.fraction());
+            // Nearly full is worth noticing from across the room, as on Windows.
+            let bar = if fraction >= 0.9 { theme.error } else { theme.accent };
+            let usage = match drive.space {
+                Some(space) => format!("{} free of {}", fmt::size(space.free), fmt::size(space.total)),
+                None => "Size unknown".to_string(),
+            };
+            let mut details = vec![drives::describe_fs(&drive.fs_type)];
+            if let Some(label) = drive.label.as_ref().filter(|l| **l != drive.name) {
+                details.insert(0, label.clone());
+            }
+            div()
+                .id(("drive", ix))
+                .w(px(320.))
+                .p_3()
+                .gap_3()
+                .flex()
+                .items_center()
+                .rounded(theme.radius.max(px(4.)))
+                .border_1()
+                .cursor_pointer()
+                .when(selected, |tile| tile.bg(theme.selection).border_color(theme.accent))
+                .when(!selected, |tile| tile.bg(theme.surface).border_color(theme.border).hover(|tile| tile.bg(theme.hover)))
+                .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                    this.focus.focus(window, cx);
+                    this.select(ix, cx);
+                    if event.modifiers().control {
+                        this.open_selected_in_new_tab(cx);
+                    } else if event.click_count() >= 2 {
+                        this.open_selected(cx);
+                    }
+                }))
+                .child(
+                    div()
+                        .w(px(36.))
+                        .flex_shrink_0()
+                        .flex()
+                        .justify_center()
+                        .text_size(px(30.))
+                        .text_color(if selected { theme.accent } else { theme.muted })
+                        .child(icons::drive(drive)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap_1p5()
+                        .child(
+                            div()
+                                .flex()
+                                .items_baseline()
+                                .justify_between()
+                                .gap_2()
+                                .child(div().min_w_0().truncate().font_weight(gpui::FontWeight::SEMIBOLD).child(drive.name.clone()))
+                                .child(div().flex_shrink_0().text_size(px(11.)).text_color(theme.muted).child(details.join(" · "))),
+                        )
+                        .child(
+                            div()
+                                .h(px(6.))
+                                .w_full()
+                                .rounded_full()
+                                .bg(theme.border)
+                                .child(div().h_full().w(relative(fraction)).rounded_full().bg(bar)),
+                        )
+                        .child(div().text_size(px(12.)).text_color(theme.muted).child(usage)),
+                )
+        });
+        div()
+            .id("drives")
+            .flex_1()
+            .overflow_y_scroll()
+            .p_4()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(div().text_size(px(12.)).text_color(theme.muted).child("Drives"))
+            .child(div().flex().flex_wrap().gap_3().children(tiles))
+            .into_any_element()
     }
 
     fn render_search_bar(&self, search: &Search, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -717,6 +941,11 @@ impl Browser {
     fn render_status(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<Theme>();
         let left = match &self.search {
+            _ if let Some(computer) = &self.computer => match computer.drives.len() {
+                _ if computer.loading => "Loading…".to_string(),
+                1 => "1 drive".to_string(),
+                n => format!("{n} drives"),
+            },
             Some(search) => {
                 let mut left = match search.hits.len() {
                     1 => "1 result".to_string(),
@@ -743,7 +972,18 @@ impl Browser {
                 left
             }
         };
-        let right = self.status.clone().unwrap_or_else(|| {
+        let drive = self.selected_drive().map(|drive| {
+            let place = drive.mount.display().to_string();
+            match drive.space {
+                Some(space) => format!(
+                    "{place}  ·  {} used ({:.0}%)",
+                    fmt::size(space.used),
+                    space.fraction() * 100.
+                ),
+                None => place,
+            }
+        });
+        let right = self.status.clone().or(drive.map(Into::into)).unwrap_or_else(|| {
             self.selected_entry()
                 .map(|e| match &self.search {
                     Some(_) => e.path.strip_prefix(&self.dir).unwrap_or(&e.path).display().to_string(),
@@ -785,7 +1025,9 @@ impl Render for Browser {
         let placeholder = |text: String, color| {
             div().flex_1().flex().items_center().justify_center().text_color(color).child(text).into_any_element()
         };
-        let body = if let Some(search) = &self.search {
+        let body = if let Some(computer) = &self.computer {
+            self.render_computer(computer, cx)
+        } else if let Some(search) = &self.search {
             if search.hits.is_empty() {
                 let typed = !search.input.read(cx).text().trim().is_empty();
                 let place = breadcrumbs(&self.dir).pop().map_or_else(String::new, |(label, _)| label);
@@ -854,7 +1096,9 @@ impl Render for Browser {
             .on_action(cx.listener(|this, _: &GoBack, _, cx| this.go_history(true, cx)))
             .on_action(cx.listener(|this, _: &GoForward, _, cx| this.go_history(false, cx)))
             .on_action(cx.listener(|this, _: &GoHome, _, cx| this.navigate(places::home(), cx)))
-            .on_action(cx.listener(|this, _: &Reload, _, cx| this.reload(cx)))
+            .on_action(cx.listener(|this, _: &Reload, _, cx| {
+                if this.computer.is_some() { this.load_drives(cx) } else { this.reload(cx) }
+            }))
             .on_action(cx.listener(|this, _: &ToggleHidden, _, cx| {
                 this.show_hidden = !this.show_hidden;
                 let focus = this.folder_entry().map_or(Focus::First, |e| Focus::Name(e.name.clone()));
@@ -870,7 +1114,7 @@ impl Render for Browser {
             .flex_col()
             .child(self.render_toolbar(cx))
             .when_some(self.search.as_ref(), |this, search| this.child(self.render_search_bar(search, window, cx)))
-            .child(self.render_header(cx))
+            .when(self.computer.is_none(), |this| this.child(self.render_header(cx)))
             .child(body)
             .child(self.render_status(cx))
     }
@@ -890,6 +1134,15 @@ fn breadcrumbs(dir: &Path) -> Vec<(String, PathBuf)> {
         crumbs.push((part.as_os_str().to_string_lossy().into_owned(), path.clone()));
     }
     crumbs
+}
+
+pub fn folder_name(dir: &Path) -> String {
+    if dir == places::home() {
+        return "Home".into();
+    }
+    dir.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| dir.display().to_string())
 }
 
 fn describe_io_error(error: &std::io::Error) -> String {

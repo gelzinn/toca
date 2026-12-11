@@ -15,6 +15,9 @@ pub const SORT_DOWN: &str = "\u{f0dd}";
 pub const CLOSE: &str = "\u{f00d}";
 pub const SEARCH: &str = "\u{f002}";
 pub const FOLDER: &str = "\u{f07b}";
+pub const COMPUTER: &str = "\u{f108}";
+const HARDDISK: &str = "\u{f02ca}";
+const USB_DRIVE: &str = "\u{f287}";
 const FOLDER_LINK: &str = "\u{f482}";
 const FILE: &str = "\u{f15b}";
 const TEXT: &str = "\u{f15c}";
@@ -55,6 +58,11 @@ pub fn entry(entry: &Entry, theme: &Theme) -> (&'static str, Hsla) {
     }
 }
 
+/// A drive in the Computer view: plugged-in drives look like one.
+pub fn drive(drive: &toca_core::drives::Drive) -> &'static str {
+    if drive.external { USB_DRIVE } else { HARDDISK }
+}
+
 pub fn place(kind: PlaceKind) -> &'static str {
     match kind {
         PlaceKind::Home => "\u{f015}",
@@ -65,7 +73,7 @@ pub fn place(kind: PlaceKind) -> &'static str {
         PlaceKind::Music => "\u{f001}",
         PlaceKind::Bookmark => "\u{f07b}",
         PlaceKind::Drive => "\u{f0a0}",
-        PlaceKind::Root => "\u{f0c9}",
+        PlaceKind::Root => "\u{f0a0}",
         PlaceKind::Trash => "\u{f1f8}",
     }
 }

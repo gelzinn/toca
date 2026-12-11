@@ -5024,6 +5024,7 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "jiff 0.2.46",
+ "log",
  "notify",
  "toca-core",
  "unicode-segmentation",
@@ -5035,6 +5036,7 @@ version = "0.1.0"
 dependencies = [
  "ignore",
  "jiff 0.2.46",
+ "rustix",
  "tempfile",
 ]
 
