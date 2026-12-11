@@ -3,7 +3,10 @@
 # directory, and the app connected only to it.
 #
 #   scripts/look [-o out.png] [-w seconds] [-s WxH] [-k "Down Down Return"] [-x "command"]
-#                [-- app args...]
+#                [-c] [-- app args...]
+#
+# -c reads the config scripts/fixture writes instead of the user's, so the sidebar's folders
+# and bookmarks are made-up ones: for screenshots that will be shared.
 #
 # -k presses keys in the window before the screenshot, through wtype on the private sway only:
 # a word is an XKB key name (Down, Return, BackSpace), `ctrl+h` holds a modifier, and `:text`
@@ -27,6 +30,7 @@ wait_s=3
 res=1200x800
 keys=
 exec_cmd=
+config=
 while (($#)); do
   case $1 in
     -o) out=$2; shift 2 ;;
@@ -34,6 +38,7 @@ while (($#)); do
     -s) res=$2; shift 2 ;;
     -k) keys=$2; shift 2 ;;
     -x) exec_cmd=$2; shift 2 ;;
+    -c) config=$root/target/fixture/config; shift ;;
     --) shift; break ;;
     *) break ;;
   esac
@@ -102,6 +107,7 @@ for program in zed zeditor xdg-terminal-exec omarchy-launch-editor xdg-open; do
 done
 env -u DISPLAY -u HYPRLAND_INSTANCE_SIGNATURE WAYLAND_DISPLAY="$sock" XDG_CURRENT_DESKTOP=sway \
   XDG_CACHE_HOME="$run/cache" XDG_DATA_HOME="$root/target/look-data" PATH="$run/bin:$PATH" \
+  ${config:+XDG_CONFIG_HOME=$config} \
   TOCA_EXIT_AFTER=$((wait_s + 3 + $(wc -w <<<"$keys"))) "$bin" "$@" >"$app_log" 2>&1 &
 app_pid=$!
 
