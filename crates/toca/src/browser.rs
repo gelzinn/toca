@@ -1396,7 +1396,16 @@ impl Browser {
                         row.child(div().flex_1().min_w_0().truncate().text_color(theme.muted).child(folder))
                     })
                     .child(div().w(px(84.)).flex_shrink_0().text_right().text_color(theme.muted).child(size))
-                    .child(div().w(px(150.)).flex_shrink_0().pl_4().text_color(theme.muted).truncate().child(modified))
+                    .child(
+                        div()
+                            .w(px(150.))
+                            .flex_shrink_0()
+                            .pl_4()
+                            .text_right()
+                            .text_color(theme.muted)
+                            .truncate()
+                            .child(modified),
+                    )
             })
             .collect()
     }
@@ -1638,11 +1647,15 @@ impl Browser {
                 .child(div().flex_1().child("Name"))
                 .child(div().flex_1().child("Folder"))
                 .child(div().w(px(84.)).text_right().child("Size"))
-                .child(div().w(px(150.)).pl_4().child("Modified"));
+                .child(div().w(px(150.)).pl_4().text_right().child("Modified"));
         }
         row.child(div().flex_1().child(column("sort-name", "Name", SortKey::Name)))
             .child(div().w(px(84.)).flex().justify_end().child(column("sort-size", "Size", SortKey::Size)))
-            .child(div().w(px(150.)).pl_4().child(column("sort-modified", "Modified", SortKey::Modified)))
+            .child(div().w(px(150.)).pl_4().flex().justify_end().child(column(
+                "sort-modified",
+                "Modified",
+                SortKey::Modified,
+            )))
     }
 
     fn render_toolbar(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -2288,24 +2301,6 @@ impl Browser {
                         .into()
                 },
             );
-        let shown = layout::get(cx).preview;
-        // The Computer view has nothing to preview, so it has no switch for it either.
-        let toggle = self.computer.is_none().then(|| {
-            div()
-                .id("toggle-preview")
-                .flex_shrink_0()
-                .size(px(22.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(theme.small_radius())
-                .text_size(px(15.))
-                .text_color(if shown { theme.fg } else { theme.muted })
-                .cursor_pointer()
-                .hover(|s| s.bg(theme.hover).text_color(theme.fg))
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_preview(cx)))
-                .child(icons::PREVIEW_PANE)
-        });
         let bar =
             job.map(|(_, fraction)| div().absolute().top_0().left_0().h(px(2.)).w(relative(fraction)).bg(theme.accent));
         div()
@@ -2328,8 +2323,7 @@ impl Browser {
                     .items_center()
                     .gap_2()
                     .child(div().min_w_0().truncate().child(right))
-                    .children(stop)
-                    .children(toggle),
+                    .children(stop),
             )
     }
 }

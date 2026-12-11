@@ -9,8 +9,8 @@ sidebar of places, driven from the keyboard, following the desktop's theme as it
 - **Thumbnails and preview.** Pictures, videos and PDFs show thumbnails, shared with other
   file managers through the freedesktop cache. A pane beside the list previews the selection
   (the picture, the start of a text file, what a folder holds), in a sidebar on the right that
-  mirrors the places on the left. It starts closed: Space or the button in the bottom right
-  corner opens it, for every tab of the window. Both sidebars resize by dragging their inner
+  mirrors the places on the left. It starts closed: Space or its button in the toolbar opens
+  it, for every tab of the window. Both sidebars resize by dragging their inner
   edge and keep their widths; a double-click on the edge puts one back as it was.
 - **Three views.** Details is a table whose columns sort, List gives each entry a larger icon
   and a line about it, and Grid lays out large thumbnails. The buttons on the right of the
