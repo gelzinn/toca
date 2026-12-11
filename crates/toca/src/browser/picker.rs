@@ -79,11 +79,14 @@ impl Browser {
         self.picking.as_ref().is_some_and(|picking| entry.is_dir() == picking.folders) && self.pickable(entry)
     }
 
-    /// Ctrl and a click: row `ix` joins what's picked, or leaves it. The first one keeps the row
-    /// selected before it among those picked.
+    /// Ctrl and a click: row `ix` joins what's picked, or leaves it. The first one keeps the file
+    /// selected before it among those picked; a dialog that picks folders starts on the first
+    /// row by itself, which nobody chose.
     pub(super) fn toggle_chosen(&mut self, ix: usize, cx: &mut Context<Self>) {
         let Some(path) = self.row_entry(ix).filter(|e| self.choosable(e)).map(|e| e.path.clone()) else { return };
+        let folders = self.picking.as_ref().is_some_and(|picking| picking.folders);
         if self.chosen.is_empty()
+            && !folders
             && let Some(before) = self.selected_entry().filter(|e| self.choosable(e)).map(|e| e.path.clone())
         {
             self.chosen.push(before);
