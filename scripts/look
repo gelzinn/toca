@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+# Screenshot toca without touching the user's desktop: a private headless sway, its own socket
+# directory, and the app connected only to it.
+#
+#   scripts/look [-o out.png] [-w seconds] [-s WxH] [-k "Down Down Return"] [-- app args...]
+#
+# -k presses keys in the window before the screenshot, through wtype on the private sway only:
+# a word is an XKB key name (Down, Return, BackSpace), `ctrl+h` holds a modifier, and `:text`
+# types text.
+#
+# DISPLAY and the Hyprland signature are removed so the app can't fall back to the user's
+# Xwayland or talk to their compositor. dbus-run-session is avoided on purpose: a private bus
+# activates its own portals, and xdg-desktop-portal-hyprland crashes when that bus goes away.
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+out=$root/target/look.png
+wait_s=3
+res=1200x800
+keys=
+while (($#)); do
+  case $1 in
+    -o) out=$2; shift 2 ;;
+    -w) wait_s=$2; shift 2 ;;
+    -s) res=$2; shift 2 ;;
+    -k) keys=$2; shift 2 ;;
+    --) shift; break ;;
+    *) break ;;
+  esac
+done
+bin=${TOCA_BIN:-$root/target/debug/toca}
+
+run=$(mktemp -d -t toca-look-XXXXXX)
+chmod 700 "$run"
+sway_pid=
+kbd_pid=
+cleanup() {
+  [[ -n $kbd_pid ]] && kill "$kbd_pid" 2>/dev/null
+  [[ -n $sway_pid ]] && kill "$sway_pid" 2>/dev/null && wait "$sway_pid" 2>/dev/null
+  rm -rf "$run"
+}
+trap cleanup EXIT
+
+cat >"$run/sway.conf" <<EOF
+output HEADLESS-1 resolution $res scale 1
+xwayland disable
+default_border none
+default_floating_border none
+EOF
+
+env -i HOME="$HOME" PATH="$PATH" USER="$USER" XDG_RUNTIME_DIR="$run" \
+  WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 ${WLR_RENDER_DRM_DEVICE:+WLR_RENDER_DRM_DEVICE=$WLR_RENDER_DRM_DEVICE} \
+  sway -c "$run/sway.conf" >"$run/sway.log" 2>&1 &
+sway_pid=$!
+
+for _ in $(seq 50); do
+  sock=$(find "$run" -maxdepth 1 -name 'wayland-*' -type s -print -quit)
+  [[ -n $sock ]] && break
+  sleep 0.1
+done
+if [[ -z ${sock:-} ]]; then
+  echo "look: headless sway did not start" >&2
+  tail -20 "$run/sway.log" >&2
+  exit 1
+fi
+
+# A headless seat has no keyboard, and a window that starts without one never gets key events
+# from the short-lived virtual keyboards wtype makes. This one sleeps for the whole session, so
+# the seat has a keyboard before the app connects.
+WAYLAND_DISPLAY=$sock wtype -s 3600000 -k Shift_L >/dev/null 2>&1 &
+kbd_pid=$!
+sleep 0.3
+
+mkdir -p "$(dirname "$out")"
+app_log=$root/target/look-app.log
+env -u DISPLAY -u HYPRLAND_INSTANCE_SIGNATURE WAYLAND_DISPLAY="$sock" XDG_CURRENT_DESKTOP=sway \
+  TOCA_EXIT_AFTER=$((wait_s + 3)) "$bin" "$@" >"$app_log" 2>&1 &
+app_pid=$!
+
+sleep "$wait_s"
+if [[ -n $keys ]]; then
+  for key in $keys; do
+    case $key in
+      :*) WAYLAND_DISPLAY=$sock wtype -- "${key#:}" ;;
+      *+*)
+        mods=() k=$key
+        while [[ $k == *+* ]]; do mods+=(-M "${k%%+*}"); k=${k#*+}; done
+        WAYLAND_DISPLAY=$sock wtype "${mods[@]}" -k "$k" ;;
+      *) WAYLAND_DISPLAY=$sock wtype -k "$key" ;;
+    esac
+    sleep 0.25
+  done
+  sleep 0.5
+fi
+if ! kill -0 "$app_pid" 2>/dev/null; then
+  echo "look: the app exited early; its log:" >&2
+  tail -30 "$app_log" >&2
+  exit 1
+fi
+WAYLAND_DISPLAY=$sock grim "$out"
+kill "$app_pid" 2>/dev/null || true
+wait "$app_pid" 2>/dev/null || true
+echo "$out"
+echo "app log: $app_log"
