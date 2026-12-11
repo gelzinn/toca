@@ -1,0 +1,113 @@
+//! What every view shares about an entry: the mouse on it, its icon, and the field that renames it.
+
+use super::*;
+
+impl Browser {
+    /// What the mouse does to an entry, in every view: a click selects it, a double click opens
+    /// it, the middle button or Ctrl opens a folder in a new tab, the right one shows its menu.
+    pub(super) fn item_events(item: Stateful<Div>, ix: usize, cx: &mut Context<Self>) -> Stateful<Div> {
+        item.on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+            // The list around the entry would take the click as one on its empty space.
+            cx.stop_propagation();
+            // While searching, the field keeps the keyboard, so typing goes on.
+            if this.search.is_none() {
+                this.focus.focus(window, cx);
+            }
+            this.select(ix, cx);
+            if event.modifiers().control {
+                this.open_selected_in_new_tab(cx);
+            } else if event.click_count() >= 2 {
+                this.open_selected(cx);
+            }
+        }))
+        .on_mouse_down(
+            MouseButton::Middle,
+            cx.listener(move |this, _, _, cx| {
+                this.select(ix, cx);
+                this.open_selected_in_new_tab(cx);
+            }),
+        )
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                this.select(ix, cx);
+                this.open_menu(event.position, true, window, cx);
+            }),
+        )
+    }
+
+    /// An entry's thumbnail, or the glyph for its type in the middle of the same square.
+    pub(super) fn render_icon(
+        &self,
+        entry: &Entry,
+        side: f32,
+        size: Size,
+        thumbnails: bool,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let frame =
+            div().w(icon_column(side, theme)).h(px(side)).flex().flex_shrink_0().items_center().justify_center();
+        let thumb = if thumbnails { self.thumbs.update(cx, |thumbs, cx| thumbs.get(entry, size, cx)) } else { None };
+        match thumb {
+            // A small thumbnail fills its square; a large one keeps the picture's shape.
+            Some(image) if side <= 20. => {
+                frame.child(img(image).size(px(side)).object_fit(ObjectFit::Cover).rounded(px(3.)))
+            }
+            Some(image) => frame.child(img(image).size(px(side)).object_fit(ObjectFit::Contain).rounded(px(4.))),
+            None => {
+                let (glyph, tint) = icons::entry_in(entry, theme, cx);
+                frame.text_color(tint).child(icons::glyph(glyph, icon_text(side, theme), theme))
+            }
+        }
+    }
+
+    /// The list around the entries: a click on its empty space lets go of the selection.
+    pub(super) fn list_space(&self, list: UniformList, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .id("list-space")
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .on_click(cx.listener(|this, _, _, cx| this.deselect(cx)))
+            .child(list.track_scroll(&self.scroll).flex_1().px_1().pb_1())
+            .into_any_element()
+    }
+
+    /// The name field when this entry is being renamed.
+    pub(super) fn rename_field(&self, entry: &Entry, theme: &Theme) -> Option<gpui::AnyElement> {
+        let renaming = self.renaming.as_ref().filter(|r| r.path == entry.path)?;
+        Some(
+            div()
+                .w_full()
+                .min_w_0()
+                .h(px(22.))
+                .px_1()
+                .flex()
+                .items_center()
+                .rounded(theme.small_radius())
+                .border_1()
+                .border_color(theme.accent)
+                .bg(theme.bg)
+                .text_size(theme.text_size)
+                // A click in the field places the caret; it isn't a click on the entry.
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(renaming.input.clone())
+                .into_any_element(),
+        )
+    }
+}
+
+/// The size an entry's icon is drawn at in a square of this side.
+pub(super) fn icon_text(side: f32, theme: &Theme) -> Pixels {
+    if side > 24. { px(side * 0.6) } else { theme.text_size }
+}
+
+/// The column for icons in squares of this side: the square, or wider where the font draws one
+/// of the icons wider, so every icon in it is centred in the same place.
+pub(super) fn icon_column(side: f32, theme: &Theme) -> Pixels {
+    px(side).max(icons::entry_column(icon_text(side, theme), theme))
+}

@@ -1,0 +1,175 @@
+//! The toolbar: back and forward, the address bar, git's branch, and the buttons for the view.
+
+use super::*;
+
+impl Browser {
+    pub(super) fn render_toolbar(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.global::<Theme>().clone();
+        let button = |id: &'static str, glyph: &'static str, enabled: bool| {
+            div()
+                .id(id)
+                .size(px(28.))
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .justify_center()
+                .rounded(theme.small_radius())
+                .text_color(if enabled { theme.fg } else { theme.muted.opacity(0.5) })
+                .when(enabled, |b| b.cursor_pointer().hover(|s| s.bg(theme.hover)))
+                .child(glyph)
+        };
+        let location = match &self.location_edit {
+            Some(edit) => div()
+                .flex_1()
+                .min_w_0()
+                .px_1()
+                // Clicks in the field place the caret; anywhere else ends editing.
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(edit.input.clone())
+                .into_any_element(),
+            None => self.render_crumbs(window, cx).into_any_element(),
+        };
+        let editing = self.location_edit.is_some();
+        div()
+            .h(px(44.))
+            .px_2()
+            .gap_1()
+            .flex()
+            .items_center()
+            .flex_shrink_0()
+            .child(
+                button("back", icons::BACK, !self.back.is_empty())
+                    .on_click(cx.listener(|this, _, _, cx| this.go_history(true, cx))),
+            )
+            .child(
+                button("forward", icons::FORWARD, !self.forward.is_empty())
+                    .on_click(cx.listener(|this, _, _, cx| this.go_history(false, cx))),
+            )
+            // The address bar: the path as buttons, and the whole strip a field to type a path
+            // into, or to copy this one from, when clicked between them.
+            .child(
+                div()
+                    .id("location")
+                    .ml_1()
+                    .flex_1()
+                    .min_w_0()
+                    .h(px(30.))
+                    .px_1()
+                    .flex()
+                    .items_center()
+                    .rounded(theme.small_radius())
+                    .bg(theme.surface)
+                    .border_1()
+                    .border_color(if editing { theme.accent } else { theme.border })
+                    .when(!editing, |bar| {
+                        bar.cursor_text().on_click(cx.listener(|this, _, window, cx| this.edit_location(window, cx)))
+                    })
+                    .child(location),
+            )
+            .when_some(self.git.as_ref().filter(|_| self.computer.is_none()), |bar, git| {
+                let mut counts = Vec::new();
+                if git.ahead > 0 {
+                    counts.push(format!("↑{}", git.ahead));
+                }
+                if git.behind > 0 {
+                    counts.push(format!("↓{}", git.behind));
+                }
+                let changed = git.changed();
+                bar.child(
+                    // Framed like the address bar beside it, and as tall.
+                    div()
+                        .ml_1()
+                        .h(px(30.))
+                        .px_2p5()
+                        .gap_1p5()
+                        .flex()
+                        .flex_shrink_0()
+                        .items_center()
+                        .rounded(theme.small_radius())
+                        .bg(theme.surface)
+                        .border_1()
+                        .border_color(theme.border)
+                        .text_size(px(12.))
+                        .child(div().text_color(theme.hue(Hue::Magenta)).child(icons::BRANCH))
+                        .child(git.branch.clone().unwrap_or_else(|| "detached".into()))
+                        .when(!counts.is_empty(), |chip| {
+                            chip.child(div().text_color(theme.muted).child(counts.join(" ")))
+                        })
+                        .when(changed > 0, |chip| {
+                            chip.child(div().text_color(theme.hue(Hue::Yellow)).child(format!("● {changed}")))
+                        }),
+                )
+            })
+            .when(self.computer.is_none(), |bar| bar.child(self.render_view_buttons(cx)))
+    }
+
+    /// The buttons for how the list shows the folder: filter and order, the three views, the
+    /// preview, and the options for icons.
+    pub(super) fn render_view_buttons(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.global::<Theme>().clone();
+        let window_layout = layout::get(cx);
+        let (saved, preview) = (window_layout.saved, window_layout.preview);
+        let button = |id: &'static str, on: bool| {
+            div()
+                .id(id)
+                .size(px(28.))
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .justify_center()
+                .rounded(theme.small_radius())
+                .cursor_pointer()
+                .text_color(if on { theme.fg } else { theme.muted })
+                .when(on, |b| b.bg(theme.hover))
+                .hover(|s| s.bg(theme.hover).text_color(theme.fg))
+        };
+        let divider = || div().w(px(1.)).h(px(16.)).mx_1().flex_shrink_0().bg(theme.border);
+        let icon = |glyph| icons::glyph(glyph, theme.text_size, &theme);
+        let view_button = |id: &'static str, glyph: &'static str, view: View| {
+            button(id, saved.view == view)
+                .on_click(cx.listener(move |this, _, _, cx| this.set_view(view, cx)))
+                .child(icon(glyph))
+        };
+        let filtered = self.filter != Filter::All;
+        div()
+            .ml_1()
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .gap_0p5()
+            .child(
+                button("filter", filtered)
+                    .when(filtered, |b| b.text_color(theme.accent))
+                    .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
+                        this.open_filter_menu(event.position(), window, cx)
+                    }))
+                    .child(icon(icons::FILTER)),
+            )
+            .child({
+                let glyph = if saved.sort.descending { icons::SORTED_DOWN } else { icons::SORTED_UP };
+                button("sort", false)
+                    .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
+                        this.open_sort_menu(event.position(), window, cx)
+                    }))
+                    .child(icon(glyph))
+            })
+            .child(divider())
+            .child(view_button("view-list", icons::VIEW_LIST, View::List))
+            .child(view_button("view-details", icons::VIEW_DETAILS, View::Details))
+            .child(view_button("view-grid", icons::VIEW_GRID, View::Grid))
+            .child(divider())
+            .child(
+                button("view-options", false)
+                    .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
+                        this.open_options_menu(event.position(), window, cx)
+                    }))
+                    .child(icon(icons::OPTIONS)),
+            )
+            // Last, over the pane it opens.
+            .child(
+                button("toolbar-preview", preview)
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_preview(cx)))
+                    .child(icon(icons::PREVIEW_PANE)),
+            )
+    }
+}

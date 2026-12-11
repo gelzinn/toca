@@ -1,0 +1,297 @@
+//! The menus: the one for an entry or the folder, and those the toolbar and the preferences open.
+
+use super::*;
+
+/// A command in the open context menu: what it does to the view it was opened on.
+pub(super) type MenuAction = Rc<dyn Fn(&mut Browser, &mut Window, &mut Context<Browser>)>;
+
+pub(super) struct Menu {
+    pub(super) view: Entity<ContextMenu>,
+    pub(super) position: Point<Pixels>,
+    /// The corner of the menu at `position`: menus at the foot of the window open upwards.
+    pub(super) corner: Anchor,
+    /// One per item, `None` for separators.
+    actions: Vec<Option<MenuAction>>,
+    _events: gpui::Subscription,
+}
+
+#[derive(Default)]
+pub(super) struct MenuBuilder {
+    items: Vec<MenuItem>,
+    actions: Vec<Option<MenuAction>>,
+}
+
+impl MenuBuilder {
+    pub(super) fn entry(
+        &mut self,
+        label: impl Into<SharedString>,
+        hint: Option<&'static str>,
+        action: impl Fn(&mut Browser, &mut Window, &mut Context<Browser>) + 'static,
+    ) {
+        self.items.push(MenuItem::Entry { label: label.into(), hint: hint.map(Into::into), checked: None });
+        self.actions.push(Some(Rc::new(action)));
+    }
+
+    /// A choice, marked when it's the one in effect.
+    pub(super) fn check(
+        &mut self,
+        label: impl Into<SharedString>,
+        checked: bool,
+        hint: Option<&'static str>,
+        action: impl Fn(&mut Browser, &mut Window, &mut Context<Browser>) + 'static,
+    ) {
+        self.items.push(MenuItem::Entry { label: label.into(), hint: hint.map(Into::into), checked: Some(checked) });
+        self.actions.push(Some(Rc::new(action)));
+    }
+
+    pub(super) fn separator(&mut self) {
+        if self.items.last().is_some_and(|i| matches!(i, MenuItem::Entry { .. })) {
+            self.items.push(MenuItem::Separator);
+            self.actions.push(None);
+        }
+    }
+}
+
+impl Browser {
+    /// The menu from the keyboard (Shift+F10 or the Menu key): under the selected row, or at
+    /// the top of the list when nothing is selected.
+    pub(super) fn open_menu_from_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.computer.is_some() {
+            return;
+        }
+        let (bounds, offset) = {
+            let state = self.scroll.0.borrow();
+            (state.base_handle.bounds(), state.base_handle.offset())
+        };
+        let row = self.selected_row();
+        let columns = self.columns.max(1);
+        let tile = f32::from(bounds.size.width) / columns as f32;
+        let y = match row {
+            Some(ix) => bounds.origin.y + offset.y + px(self.item_height(cx) * ((ix / columns) as f32 + 1.)),
+            None => bounds.origin.y + px(8.),
+        };
+        let x = bounds.origin.x + px(48. + row.map_or(0., |ix| (ix % columns) as f32 * tile));
+        let position = gpui::point(x, y.clamp(bounds.top(), bounds.bottom()));
+        self.open_menu(position, row.is_some(), window, cx);
+    }
+
+    /// The menu for the selected entry when `on_entry`, and for the folder itself otherwise.
+    pub(super) fn open_menu(
+        &mut self,
+        position: Point<Pixels>,
+        on_entry: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut menu = MenuBuilder::default();
+        let (has_clipboard, can_undo, copying) = {
+            let ops = self.ops.read(cx);
+            (ops.has_clipboard(), ops.can_undo(), ops.job.as_ref().map(|job| job.mode))
+        };
+        let tools = cx.global::<DevTools>();
+        let editors = tools.editors.clone();
+        let omarchy_editor = tools.omarchy_editor.clone();
+        let in_trash = trash::is_in_trash(&self.dir);
+        if let Some(mode) = copying {
+            let label = if mode == Mode::Move { "Stop Moving" } else { "Stop Copying" };
+            menu.entry(label, Some("Esc"), |this, _, cx| this.ops.update(cx, |ops, _| ops.stop()));
+            menu.separator();
+        }
+        let entry = if on_entry { self.selected_entry().cloned() } else { None };
+        match entry {
+            Some(entry) => {
+                menu.entry("Open", Some("Enter"), |this, _, cx| this.open_selected(cx));
+                if entry.is_dir() {
+                    menu.entry("Open in New Tab", Some("Ctrl+Enter"), |this, _, cx| this.open_selected_in_new_tab(cx));
+                }
+                if self.search.is_some() {
+                    menu.entry("Show in Folder", Some("Alt+Enter"), |this, _, cx| this.reveal_selected(cx));
+                }
+                menu.separator();
+                let dir = if entry.is_dir() {
+                    entry.path.clone()
+                } else {
+                    entry.path.parent().unwrap_or(&self.dir).to_path_buf()
+                };
+                menu.entry("Open Terminal Here", None, move |this, _, cx| this.open_terminal(dir.clone(), cx));
+                for editor in editors {
+                    let path = entry.path.clone();
+                    menu.entry(format!("Open in {}", editor.name), None, move |this, _, cx| {
+                        this.report(launch::open_with(&editor.program, &path), editor.name, cx)
+                    });
+                }
+                if let Some(name) = omarchy_editor {
+                    let path = entry.path.clone();
+                    menu.entry(format!("Open in {name}"), None, move |this, _, cx| {
+                        this.report(launch::open_in_omarchy_editor(&path), "the editor", cx)
+                    });
+                }
+                menu.separator();
+                let changeable = !trash::is_in_trash(&entry.path);
+                if changeable {
+                    let path = entry.path.clone();
+                    menu.entry("Cut", Some("Ctrl+X"), move |this, _, cx| {
+                        this.put_on_clipboard(Mode::Move, vec![path.clone()], cx)
+                    });
+                }
+                let path = entry.path.clone();
+                menu.entry("Copy", Some("Ctrl+C"), move |this, _, cx| {
+                    this.put_on_clipboard(Mode::Copy, vec![path.clone()], cx)
+                });
+                if entry.is_dir() && has_clipboard && changeable {
+                    let dir = entry.path.clone();
+                    menu.entry("Paste Into Folder", None, move |this, _, cx| this.paste_into(dir.clone(), cx));
+                }
+                if changeable {
+                    menu.separator();
+                    let path = entry.path.clone();
+                    menu.entry("Rename…", Some("F2"), move |this, window, cx| {
+                        this.start_rename(path.clone(), window, cx)
+                    });
+                    let path = entry.path.clone();
+                    menu.entry("Move to Trash", Some("Delete"), move |this, _, cx| this.trash(vec![path.clone()], cx));
+                }
+                menu.separator();
+                let path = entry.path.display().to_string();
+                menu.entry("Copy Path", Some("Ctrl+Shift+C"), move |this, _, cx| {
+                    this.copy_text(path.clone(), "Copied the path", cx)
+                });
+                let name = entry.name.clone();
+                menu.entry("Copy Name", None, move |this, _, cx| this.copy_text(name.clone(), "Copied the name", cx));
+            }
+            None => {
+                let dir = self.dir.clone();
+                if !in_trash {
+                    menu.entry("New Folder", Some("Ctrl+Shift+N"), |this, window, cx| this.new_folder(window, cx));
+                    if has_clipboard {
+                        let dir = dir.clone();
+                        menu.entry("Paste", Some("Ctrl+V"), move |this, _, cx| this.paste_into(dir.clone(), cx));
+                    }
+                }
+                if can_undo {
+                    menu.entry("Undo", Some("Ctrl+Z"), |this, _, cx| this.undo(cx));
+                }
+                menu.separator();
+                menu.entry("Open Terminal Here", Some("Ctrl+Alt+T"), {
+                    let dir = dir.clone();
+                    move |this, _, cx| this.open_terminal(dir.clone(), cx)
+                });
+                for (i, editor) in editors.into_iter().enumerate() {
+                    let dir = dir.clone();
+                    menu.entry(
+                        format!("Open Folder in {}", editor.name),
+                        (i == 0).then_some("Ctrl+Alt+E"),
+                        move |this, _, cx| this.report(launch::open_with(&editor.program, &dir), editor.name, cx),
+                    );
+                }
+                if let Some(name) = omarchy_editor {
+                    let dir = dir.clone();
+                    menu.entry(format!("Open Folder in {name}"), None, move |this, _, cx| {
+                        this.report(launch::open_in_omarchy_editor(&dir), "the editor", cx)
+                    });
+                }
+                menu.separator();
+                let path = dir.display().to_string();
+                menu.entry("Copy Folder Path", None, move |this, _, cx| {
+                    this.copy_text(path.clone(), "Copied the folder's path", cx)
+                });
+                let hidden = if self.show_hidden { "Hide Hidden Files" } else { "Show Hidden Files" };
+                menu.entry(hidden, Some("Ctrl+H"), |this, _, cx| this.toggle_hidden(cx));
+                menu.entry("Reload", Some("F5"), |this, _, cx| this.reload(cx));
+            }
+        }
+        self.show_menu(menu, position, Anchor::TopLeft, window, cx);
+    }
+
+    pub(super) fn show_menu(
+        &mut self,
+        menu: MenuBuilder,
+        position: Point<Pixels>,
+        corner: Anchor,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let view = cx.new(|cx| ContextMenu::new(menu.items, cx));
+        let events = cx.subscribe_in(&view, window, |this, _, event: &MenuEvent, window, cx| {
+            let Some(menu) = this.menu.take() else { return };
+            this.restore_focus(window, cx);
+            if let MenuEvent::Confirm(ix) = event
+                && let Some(Some(action)) = menu.actions.get(*ix)
+            {
+                action(this, window, cx);
+            }
+            cx.notify();
+        });
+        view.read(cx).focus_handle(cx).focus(window, cx);
+        self.menu = Some(Menu { view, position, corner, actions: menu.actions, _events: events });
+        cx.notify();
+    }
+
+    /// Menus open under the button that asked for them.
+    pub(super) fn below(position: Point<Pixels>) -> Point<Pixels> {
+        gpui::point(position.x - px(12.), position.y + px(18.))
+    }
+
+    pub(super) fn open_filter_menu(&mut self, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let mut menu = MenuBuilder::default();
+        for filter in Filter::ALL {
+            menu.check(filter.label(), self.filter == filter, None, move |this, _, cx| this.set_filter(filter, cx));
+            if filter == Filter::Folders {
+                menu.separator();
+            }
+        }
+        menu.separator();
+        menu.check("Hidden Files", self.show_hidden, Some("Ctrl+H"), |this, _, cx| this.toggle_hidden(cx));
+        self.show_menu(menu, Self::below(position), Anchor::TopLeft, window, cx);
+    }
+
+    pub(super) fn open_sort_menu(&mut self, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let sort = layout::saved(cx).sort;
+        let mut menu = MenuBuilder::default();
+        for key in SortKey::ALL {
+            menu.check(key.label(), sort.key == key, None, move |this, _, cx| this.change_sort(cx, |s| s.key = key));
+        }
+        menu.separator();
+        menu.check("Ascending", !sort.descending, None, |this, _, cx| this.change_sort(cx, |s| s.descending = false));
+        menu.check("Descending", sort.descending, None, |this, _, cx| this.change_sort(cx, |s| s.descending = true));
+        menu.separator();
+        menu.check("Folders First", sort.folders_first, None, |this, _, cx| {
+            this.change_sort(cx, |s| s.folders_first = !s.folders_first)
+        });
+        self.show_menu(menu, Self::below(position), Anchor::TopLeft, window, cx);
+    }
+
+    pub(super) fn open_options_menu(&mut self, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let saved = layout::saved(cx);
+        let mut menu = MenuBuilder::default();
+        for (zoom, label, hint) in
+            [(0, "Small Icons", "Ctrl+-"), (1, "Medium Icons", "Ctrl+0"), (2, "Large Icons", "Ctrl+=")]
+        {
+            menu.check(label, saved.zoom == zoom, Some(hint), move |_, _, cx| {
+                layout::change(cx, |saved| saved.zoom = zoom);
+                cx.notify();
+            });
+        }
+        menu.separator();
+        menu.check("Thumbnails", saved.thumbnails, None, |_, _, cx| {
+            layout::change(cx, |saved| saved.thumbnails = !saved.thumbnails);
+            cx.notify();
+        });
+        self.show_menu(menu, Self::below(position), Anchor::TopLeft, window, cx);
+    }
+
+    /// The preferences, from the button at the foot of the sidebar: the menu opens upwards
+    /// from it.
+    pub fn open_preferences_menu(&mut self, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let settings = prefs::get(cx);
+        let mut menu = MenuBuilder::default();
+        menu.check("Folder Sizes", settings.folder_sizes, Some("Slower"), |_, _, cx| {
+            prefs::change(cx, |s| s.folder_sizes = !s.folder_sizes)
+        });
+        menu.check("Git Status", settings.git_status, None, |_, _, cx| {
+            prefs::change(cx, |s| s.git_status = !s.git_status)
+        });
+        let above = gpui::point(position.x - px(12.), position.y - px(18.));
+        self.show_menu(menu, above, Anchor::BottomLeft, window, cx);
+    }
+}

@@ -1,0 +1,106 @@
+//! The status bar: what's in the folder or selected, and what a copy is doing.
+
+use super::*;
+
+impl Browser {
+    pub(super) fn render_status(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.global::<Theme>();
+        let left = match &self.search {
+            _ if let Some(computer) = &self.computer => match computer.drives.len() {
+                _ if computer.loading => "Loading…".to_string(),
+                1 => "1 drive".to_string(),
+                n => format!("{n} drives"),
+            },
+            Some(search) => {
+                let mut left = match search.hits.len() {
+                    1 => "1 result".to_string(),
+                    n => format!("{n} results"),
+                };
+                if search.hits.len() >= search::Options::default().limit {
+                    left.push_str(" (showing the first)");
+                }
+                if search.running {
+                    left = format!("Searching…  {left}");
+                }
+                left
+            }
+            None if self.loading => "Loading…".to_string(),
+            None if self.filter != Filter::All => {
+                let shown = self.entries.iter().filter(|e| self.show_hidden || !e.hidden).count();
+                format!("{} of {shown}  ·  {}", self.visible.len(), self.filter.label())
+            }
+            None => {
+                let hidden = self.entries.len() - self.visible.len();
+                let mut left = match self.visible.len() {
+                    1 => "1 item".to_string(),
+                    n => format!("{n} items"),
+                };
+                if hidden > 0 {
+                    left.push_str(&format!(", {hidden} hidden"));
+                }
+                left
+            }
+        };
+        let drive = self.selected_drive().map(|drive| {
+            let place = drive.mount.display().to_string();
+            match drive.space {
+                Some(space) => format!("{place}  ·  {} used ({:.0}%)", fmt::size(space.used), space.fraction() * 100.),
+                None => place,
+            }
+        });
+        let ops = self.ops.read(cx);
+        let job = ops.job_line();
+        let notice = ops.notice.clone();
+        let stop = job.is_some().then(|| {
+            div()
+                .id("stop-job")
+                .flex_shrink_0()
+                .px_1p5()
+                .rounded(theme.small_radius())
+                .border_1()
+                .border_color(theme.border)
+                .text_color(theme.fg)
+                .cursor_pointer()
+                .hover(|s| s.bg(theme.hover))
+                .on_click(cx.listener(|this, _, _, cx| this.ops.update(cx, |ops, _| ops.stop())))
+                .child("Stop  Esc")
+        });
+        let right =
+            job.as_ref().map(|(line, _)| line.clone().into()).or(notice).or(drive.map(Into::into)).unwrap_or_else(
+                || {
+                    self.selected_entry()
+                        .map(|e| match &self.search {
+                            Some(_) => e.path.strip_prefix(&self.dir).unwrap_or(&e.path).display().to_string(),
+                            None if e.is_dir() => e.name.clone(),
+                            None => format!("{}  ·  {}", e.name, fmt::size(e.size)),
+                        })
+                        .unwrap_or_default()
+                        .into()
+                },
+            );
+        let bar =
+            job.map(|(_, fraction)| div().absolute().top_0().left_0().h(px(2.)).w(relative(fraction)).bg(theme.accent));
+        div()
+            .relative()
+            .h(px(28.))
+            .px_3()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_4()
+            .flex_shrink_0()
+            .text_size(px(12.))
+            .text_color(theme.muted)
+            .children(bar)
+            .child(div().flex_shrink_0().child(left))
+            .child(
+                div()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().min_w_0().truncate().child(right))
+                    .children(stop),
+            )
+    }
+}
