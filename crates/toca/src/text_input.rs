@@ -77,6 +77,17 @@ impl TextInput {
         &self.content
     }
 
+    /// Puts `text` in the field with `selected` chosen, as renaming starts with the name in
+    /// it and the part before the extension selected.
+    pub fn set_text(&mut self, text: impl Into<String>, selected: Range<usize>, cx: &mut Context<Self>) {
+        self.content = text.into();
+        let len = self.content.len();
+        self.selected_range = selected.start.min(len)..selected.end.min(len);
+        self.selection_reversed = false;
+        self.marked_range = None;
+        cx.notify();
+    }
+
     /// Selects the whole text, so typing replaces it.
     pub fn select_everything(&mut self, cx: &mut Context<Self>) {
         self.selected_range = 0..self.content.len();

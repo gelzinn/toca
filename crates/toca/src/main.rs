@@ -2,6 +2,7 @@ mod browser;
 mod context_menu;
 mod desktop_watch;
 mod dev_tools;
+mod file_ops;
 mod icons;
 mod mount_watch;
 mod text_input;
@@ -32,6 +33,7 @@ fn main() {
         mount_watch::start(cx);
         thumbs::init(cx);
         dev_tools::init(cx);
+        file_ops::init(cx);
         context_menu::bind_keys(cx);
         bind_keys(cx);
         text_input::bind_keys(cx);
@@ -82,7 +84,10 @@ fn start_location(arg: Option<PathBuf>) -> (PathBuf, Option<String>) {
 }
 
 fn bind_keys(cx: &mut App) {
-    let list = Some("Browser");
+    // An open context menu has the keyboard to itself: Delete or F2 there mustn't reach the list.
+    let list = Some("Browser && !ContextMenu");
+    // Single keys and the clipboard shortcuts belong to a text field while one has the keyboard.
+    let not_typing = Some("Browser && !TextInput && !ContextMenu");
     cx.bind_keys([
         KeyBinding::new("down", SelectNext, list),
         KeyBinding::new("up", SelectPrev, list),
@@ -102,16 +107,23 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-r", Reload, list),
         KeyBinding::new("ctrl-f", Find, list),
         // Bare "/" only from the list: typed into a text field, it's a character.
-        KeyBinding::new("/", Find, Some("Browser && !TextInput")),
+        KeyBinding::new("/", Find, not_typing),
         KeyBinding::new("escape", CloseSearch, list),
         KeyBinding::new("alt-enter", Reveal, list),
-        KeyBinding::new("space", TogglePreview, Some("Browser && !TextInput")),
+        KeyBinding::new("space", TogglePreview, not_typing),
         KeyBinding::new("f3", TogglePreview, list),
         KeyBinding::new("ctrl-alt-t", OpenTerminal, list),
         KeyBinding::new("ctrl-alt-e", OpenInEditor, list),
         KeyBinding::new("ctrl-shift-c", CopyPath, list),
         KeyBinding::new("shift-f10", OpenMenu, list),
         KeyBinding::new("menu", OpenMenu, list),
+        KeyBinding::new("delete", MoveToTrash, not_typing),
+        KeyBinding::new("f2", Rename, not_typing),
+        KeyBinding::new("ctrl-x", CutFiles, not_typing),
+        KeyBinding::new("ctrl-c", CopyFiles, not_typing),
+        KeyBinding::new("ctrl-v", PasteFiles, not_typing),
+        KeyBinding::new("ctrl-z", Undo, not_typing),
+        KeyBinding::new("ctrl-shift-n", NewFolder, not_typing),
         KeyBinding::new("ctrl-q", Quit, None),
         KeyBinding::new("ctrl-t", NewTab, Some("Workspace")),
         KeyBinding::new("ctrl-w", CloseTab, Some("Workspace")),

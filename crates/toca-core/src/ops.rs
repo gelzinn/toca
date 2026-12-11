@@ -104,6 +104,40 @@ pub fn split_extension(name: &str) -> (&str, &str) {
     }
 }
 
+/// The files in text pasted from the clipboard: one path or `file://` URI a line, as file
+/// managers and terminals copy them. `None` unless every line names a file that exists.
+pub fn parse_pasted(text: &str) -> Option<Vec<PathBuf>> {
+    let paths = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(|line| match line.strip_prefix("file://") {
+            Some(rest) => percent_decode(rest),
+            None => Some(PathBuf::from(line)),
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let usable = !paths.is_empty() && paths.iter().all(|p| p.is_absolute() && p.symlink_metadata().is_ok());
+    usable.then_some(paths)
+}
+
+fn percent_decode(text: &str) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let hex = std::str::from_utf8(bytes.get(i + 1..i + 3)?).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    Some(std::ffi::OsString::from_vec(out).into())
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     Copy,
@@ -393,6 +427,19 @@ mod tests {
         assert_eq!(split_extension("backup.TAR.GZ"), ("backup", ".TAR.GZ"));
         assert_eq!(split_extension(".env"), (".env", ""));
         assert_eq!(split_extension("Makefile"), ("Makefile", ""));
+    }
+
+    #[test]
+    fn pasted_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("relatório final.pdf");
+        fs::write(&file, "").unwrap();
+        let uri = crate::thumbnails::uri(&file);
+        assert_eq!(parse_pasted(&format!("{uri}\r\n")), Some(vec![file.clone()]));
+        assert_eq!(parse_pasted(&file.display().to_string()), Some(vec![file.clone()]));
+        assert_eq!(parse_pasted("hello world"), None);
+        assert_eq!(parse_pasted(&format!("{}\n/nope/missing", file.display())), None);
+        assert_eq!(parse_pasted(""), None);
     }
 
     #[test]

@@ -26,16 +26,19 @@ use toca_core::{
     fmt,
     git::{self, FileState, RepoStatus},
     launch,
+    ops::{self, Mode},
     listing::{self, Entry, Sort, SortKey},
     places,
     search::{self, Hit, Query},
     theme::Hue,
     thumbnails::{self, Size},
+    trash,
 };
 
 use crate::{
     context_menu::{ContextMenu, MenuEvent, MenuItem},
     dev_tools::DevTools,
+    file_ops::{FileOps, Ops, OpsEvent},
     icons,
     mount_watch::Mounts,
     text_input::{InputEvent, TextInput},
@@ -68,6 +71,13 @@ actions!(
         OpenInEditor,
         CopyPath,
         OpenMenu,
+        MoveToTrash,
+        Rename,
+        CutFiles,
+        CopyFiles,
+        PasteFiles,
+        Undo,
+        NewFolder,
     ]
 );
 
@@ -178,6 +188,16 @@ struct Computer {
 enum Focus {
     First,
     Name(String),
+    /// A re-read of the same folder: the same entry, or the row it was on if it's gone, so
+    /// deleting a file leaves the selection on its neighbour rather than at the top.
+    Keep { name: String, index: usize },
+}
+
+/// An entry's name being edited in its row.
+struct Renaming {
+    path: PathBuf,
+    input: Entity<TextInput>,
+    _subscriptions: [gpui::Subscription; 2],
 }
 
 pub struct Browser {
@@ -195,7 +215,6 @@ pub struct Browser {
     /// The row each folder had selected when it was left, so going back lands on it again.
     remembered: HashMap<PathBuf, String>,
     error: Option<SharedString>,
-    status: Option<SharedString>,
     loading: bool,
     now: Zoned,
     scroll: UniformListScrollHandle,
@@ -211,7 +230,9 @@ pub struct Browser {
     git_states: HashMap<String, FileState>,
     _git: Option<Task<()>>,
     menu: Option<Menu>,
-    _flash: Option<Task<()>>,
+    ops: Entity<FileOps>,
+    _ops: [gpui::Subscription; 2],
+    renaming: Option<Renaming>,
     show_preview: bool,
     preview: Option<PreviewInfo>,
     /// The entry the preview is being read for, so a render doesn't start the same read twice.
@@ -230,6 +251,7 @@ pub struct Browser {
 impl Browser {
     pub fn new(dir: PathBuf, select: Option<String>, cx: &mut Context<Self>) -> Self {
         let thumbs = cx.global::<ThumbStore>().0.clone();
+        let ops = cx.global::<Ops>().0.clone();
         let mut this = Self {
             focus: cx.focus_handle(),
             dir: dir.clone(),
@@ -242,7 +264,6 @@ impl Browser {
             forward: Vec::new(),
             remembered: HashMap::new(),
             error: None,
-            status: None,
             loading: true,
             now: fmt::now(),
             scroll: UniformListScrollHandle::new(),
@@ -256,7 +277,12 @@ impl Browser {
             git_states: HashMap::new(),
             _git: None,
             menu: None,
-            _flash: None,
+            _ops: [
+                cx.observe(&ops, |_, _, cx| cx.notify()),
+                cx.subscribe(&ops, |this, _, event: &OpsEvent, cx| this.on_ops_event(event, cx)),
+            ],
+            ops,
+            renaming: None,
             show_preview: true,
             preview: None,
             preview_loading: None,
@@ -373,7 +399,6 @@ impl Browser {
     fn load(&mut self, dir: PathBuf, focus: Focus, cx: &mut Context<Self>) {
         let sort = self.sort;
         self.loading = true;
-        self.status = None;
         cx.notify();
         let read = cx.background_spawn({
             let dir = dir.clone();
@@ -412,6 +437,14 @@ impl Browser {
             }
         }
         self.refilter(focus);
+        if let Some(renaming) = &self.renaming
+            && renaming.path.parent() == Some(self.dir.as_path())
+            && !self.entries.iter().any(|e| e.path == renaming.path)
+        {
+            // Renamed, moved or deleted by something else meanwhile.
+            self.renaming = None;
+            self.refocus_list = true;
+        }
         if !watched {
             self.watch(cx);
         }
@@ -439,21 +472,131 @@ impl Browser {
         self.git_states.get("").or_else(|| self.git_states.get(name)).copied()
     }
 
-    /// Shows a short message in the status bar for a few seconds.
+    /// Shows a short message in the status bar for a few seconds. Every tab shares it, like
+    /// the outcome of a copy, so the latest message is the one shown.
     fn flash(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         let text = text.into();
-        self.status = Some(text.clone());
-        self._flash = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_secs(3)).await;
-            this.update(cx, |this, cx| {
-                if this.status.as_ref() == Some(&text) {
-                    this.status = None;
-                    cx.notify();
+        self.ops.update(cx, |ops, cx| ops.tell(text, cx));
+    }
+
+    fn on_ops_event(&mut self, event: &OpsEvent, cx: &mut Context<Self>) {
+        if self.computer.is_some() {
+            return;
+        }
+        match event {
+            OpsEvent::Placed(paths) if self.search.is_none() => {
+                if let Some(name) = paths
+                    .iter()
+                    .find(|p| p.parent() == Some(self.dir.as_path()))
+                    .and_then(|p| p.file_name())
+                {
+                    self.load(self.dir.clone(), Focus::Name(name.to_string_lossy().into_owned()), cx);
                 }
-            })
-            .ok();
-        }));
+            }
+            OpsEvent::Placed(_) | OpsEvent::Changed => {
+                if self.search.is_some() {
+                    self.run_search(cx);
+                }
+            }
+        }
+    }
+
+    /// Where pasting and new folders go: the folder on screen, unless it's showing search
+    /// results or drives.
+    fn paste_target(&mut self, cx: &mut Context<Self>) -> Option<PathBuf> {
+        if self.computer.is_some() || self.search.is_some() {
+            self.flash("Open a folder first", cx);
+            return None;
+        }
+        Some(self.dir.clone())
+    }
+
+    fn selected_paths(&self) -> Vec<PathBuf> {
+        self.selected_entry().map(|e| vec![e.path.clone()]).unwrap_or_default()
+    }
+
+    fn trash(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        self.ops.update(cx, |ops, cx| ops.trash(paths, cx));
+    }
+
+    fn put_on_clipboard(&mut self, mode: Mode, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        self.ops.update(cx, |ops, cx| ops.put_on_clipboard(mode, paths, cx));
+    }
+
+    fn paste_into(&mut self, dest: PathBuf, cx: &mut Context<Self>) {
+        self.ops.update(cx, |ops, cx| ops.paste(dest, cx));
+    }
+
+    fn undo(&mut self, cx: &mut Context<Self>) {
+        self.ops.update(cx, |ops, cx| ops.undo(cx));
+    }
+
+    fn new_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(dir) = self.paste_target(cx) else { return };
+        match self.ops.update(cx, |ops, cx| ops.new_folder(&dir, cx)) {
+            Ok(path) => {
+                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                self.load(dir, Focus::Name(name), cx);
+                self.start_rename(path, window, cx);
+            }
+            Err(error) => self.flash(format!("Couldn't make a folder: {error}"), cx),
+        }
+    }
+
+    /// Edits the entry's name in its row, with the part before the extension selected so
+    /// typing replaces only that.
+    fn start_rename(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(name) = path.file_name().map(|n| n.to_string_lossy().into_owned()) else { return };
+        let stem = if path.is_dir() { name.len() } else { ops::split_extension(&name).0.len() };
+        let input = cx.new(|cx| {
+            let mut input = TextInput::new("", cx);
+            input.set_text(name, 0..stem, cx);
+            input
+        });
+        let handle = input.read(cx).focus_handle(cx);
+        let events = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| match event {
+            InputEvent::Submit => this.commit_rename(true, window, cx),
+            InputEvent::Cancel => this.end_rename(window, cx),
+            InputEvent::Changed => {}
+        });
+        // Clicking elsewhere keeps the new name, as in other file managers.
+        let blur = cx.on_blur(&handle, window, |this, window, cx| this.commit_rename(false, window, cx));
+        handle.focus(window, cx);
+        self.renaming = Some(Renaming { path, input, _subscriptions: [events, blur] });
         cx.notify();
+    }
+
+    /// Renames to what was typed. A refused name keeps the field open after Enter, so it can
+    /// be fixed; after a click elsewhere, the field closes and says why.
+    fn commit_rename(&mut self, keep_open_on_error: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(renaming) = &self.renaming else { return };
+        let path = renaming.path.clone();
+        let text = renaming.input.read(cx).text().to_string();
+        match self.ops.update(cx, |ops, cx| ops.rename(&path, &text, cx)) {
+            Ok(renamed) => {
+                self.end_rename(window, cx);
+                if self.search.is_some() {
+                    self.run_search(cx);
+                } else if renamed.parent() == Some(self.dir.as_path())
+                    && let Some(name) = renamed.file_name()
+                {
+                    self.load(self.dir.clone(), Focus::Name(name.to_string_lossy().into_owned()), cx);
+                }
+            }
+            Err(error) => {
+                self.flash(error, cx);
+                if !keep_open_on_error {
+                    self.end_rename(window, cx);
+                }
+            }
+        }
+    }
+
+    fn end_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.renaming.take().is_some() {
+            self.restore_focus(window, cx);
+            cx.notify();
+        }
     }
 
     fn report(&mut self, result: std::io::Result<()>, what: &str, cx: &mut Context<Self>) {
@@ -477,9 +620,10 @@ impl Browser {
 
     /// The keyboard and the search field get back what they had before a menu opened.
     fn restore_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
-        match &self.search {
-            Some(search) => search.input.read(cx).focus_handle(cx).focus(window, cx),
-            None => self.focus.focus(window, cx),
+        match (&self.renaming, &self.search) {
+            (Some(renaming), _) => renaming.input.read(cx).focus_handle(cx).focus(window, cx),
+            (None, Some(search)) => search.input.read(cx).focus_handle(cx).focus(window, cx),
+            (None, None) => self.focus.focus(window, cx),
         }
     }
 
@@ -522,6 +666,10 @@ impl Browser {
     /// The menu for the selected entry when `on_entry`, and for the folder itself otherwise.
     fn open_menu(&mut self, position: Point<Pixels>, on_entry: bool, window: &mut Window, cx: &mut Context<Self>) {
         let mut menu = MenuBuilder::default();
+        let (has_clipboard, can_undo, copying) = {
+            let ops = self.ops.read(cx);
+            (ops.has_clipboard(), ops.can_undo(), ops.job.as_ref().map(|job| job.mode))
+        };
         let tools = cx.global::<DevTools>();
         let editors = tools.editors.clone();
         let omarchy_editor = tools.omarchy_editor.clone();
@@ -551,6 +699,22 @@ impl Browser {
                     });
                 }
                 menu.separator();
+                let path = entry.path.clone();
+                menu.entry("Cut", Some("Ctrl+X"), move |this, _, cx| this.put_on_clipboard(Mode::Move, vec![path.clone()], cx));
+                let path = entry.path.clone();
+                menu.entry("Copy", Some("Ctrl+C"), move |this, _, cx| this.put_on_clipboard(Mode::Copy, vec![path.clone()], cx));
+                if entry.is_dir() && has_clipboard {
+                    let dir = entry.path.clone();
+                    menu.entry("Paste Into Folder", None, move |this, _, cx| this.paste_into(dir.clone(), cx));
+                }
+                menu.separator();
+                let path = entry.path.clone();
+                menu.entry("Rename…", Some("F2"), move |this, window, cx| this.start_rename(path.clone(), window, cx));
+                if !trash::is_in_trash(&entry.path) {
+                    let path = entry.path.clone();
+                    menu.entry("Move to Trash", Some("Delete"), move |this, _, cx| this.trash(vec![path.clone()], cx));
+                }
+                menu.separator();
                 let path = entry.path.display().to_string();
                 menu.entry("Copy Path", Some("Ctrl+Shift+C"), move |this, _, cx| {
                     this.copy_text(path.clone(), "Copied the path", cx)
@@ -560,6 +724,19 @@ impl Browser {
             }
             None => {
                 let dir = self.dir.clone();
+                menu.entry("New Folder", Some("Ctrl+Shift+N"), |this, window, cx| this.new_folder(window, cx));
+                if has_clipboard {
+                    let dir = dir.clone();
+                    menu.entry("Paste", Some("Ctrl+V"), move |this, _, cx| this.paste_into(dir.clone(), cx));
+                }
+                if can_undo {
+                    menu.entry("Undo", Some("Ctrl+Z"), |this, _, cx| this.undo(cx));
+                }
+                if let Some(mode) = copying {
+                    let label = if mode == Mode::Move { "Stop Moving" } else { "Stop Copying" };
+                    menu.entry(label, None, |this, _, cx| this.ops.update(cx, |ops, _| ops.stop()));
+                }
+                menu.separator();
                 menu.entry("Open Terminal Here", Some("Ctrl+Alt+T"), {
                     let dir = dir.clone();
                     move |this, _, cx| this.open_terminal(dir.clone(), cx)
@@ -604,7 +781,10 @@ impl Browser {
 
     /// Re-reads the folder keeping the selected row, for changes made outside toca.
     fn reload(&mut self, cx: &mut Context<Self>) {
-        let focus = self.folder_entry().map_or(Focus::First, |e| Focus::Name(e.name.clone()));
+        let focus = match (self.folder_entry(), self.selected) {
+            (Some(entry), Some(index)) => Focus::Keep { name: entry.name.clone(), index },
+            _ => Focus::First,
+        };
         self.load(self.dir.clone(), focus, cx);
     }
 
@@ -642,16 +822,21 @@ impl Browser {
         self.visible = (0..self.entries.len())
             .filter(|&i| self.show_hidden || !self.entries[i].hidden)
             .collect();
+        let named = |name: &String| self.visible.iter().position(|&i| &self.entries[i].name == name);
         let found = match &focus {
-            Focus::Name(name) => self.visible.iter().position(|&i| &self.entries[i].name == name),
+            Focus::Name(name) => named(name),
+            Focus::Keep { name, index } => named(name).or(Some(*index)),
             Focus::First => None,
         };
-        self.selected = found.or((!self.visible.is_empty()).then_some(0));
-        // The list is showing search results, which a reload of the folder doesn't move.
+        let last = self.visible.len().checked_sub(1);
+        self.selected = last.map(|last| found.unwrap_or(0).min(last));
+        // The list is showing search results, which a reload of the folder doesn't move. A
+        // re-read of the same folder only scrolls if the selection went out of sight.
         if let Some(ix) = self.selected
             && self.search.is_none()
         {
-            self.scroll.scroll_to_item(ix, ScrollStrategy::Center);
+            let strategy = if matches!(focus, Focus::Keep { .. }) { ScrollStrategy::Nearest } else { ScrollStrategy::Center };
+            self.scroll.scroll_to_item(ix, strategy);
         }
     }
 
@@ -725,8 +910,7 @@ impl Browser {
         if entry.is_dir() {
             self.navigate(entry.path, cx);
         } else if let Err(error) = launch::open(&entry.path) {
-            self.status = Some(format!("Couldn't open {}: {error}", entry.name).into());
-            cx.notify();
+            self.flash(format!("Couldn't open {}: {error}", entry.name), cx);
         }
     }
 
@@ -993,7 +1177,24 @@ impl Browser {
                             .child(img(image).size_full().object_fit(ObjectFit::Cover).rounded(px(3.))),
                         None => div().w(px(20.)).flex_shrink_0().text_color(tint).child(glyph),
                     })
-                    .child(div().flex_1().min_w_0().truncate().child(entry.name.clone()))
+                    .child(match self.renaming.as_ref().filter(|r| r.path == entry.path) {
+                        Some(renaming) => div()
+                            .flex_1()
+                            .min_w_0()
+                            .h(px(22.))
+                            .px_1()
+                            .flex()
+                            .items_center()
+                            .rounded(theme.small_radius())
+                            .border_1()
+                            .border_color(theme.accent)
+                            .bg(theme.bg)
+                            // A click in the field places the caret; it isn't a click on the row.
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .child(renaming.input.clone()),
+                        None => div().flex_1().min_w_0().truncate().child(entry.name.clone()),
+                    })
                     .when_some(git.filter(|s| *s != FileState::Ignored), |row, state| {
                         row.child(
                             div()
@@ -1421,7 +1622,10 @@ impl Browser {
                 None => place,
             }
         });
-        let right = self.status.clone().or(drive.map(Into::into)).unwrap_or_else(|| {
+        let ops = self.ops.read(cx);
+        let job = ops.job_line();
+        let notice = ops.notice.clone();
+        let right = job.as_ref().map(|(line, _)| line.clone().into()).or(notice).or(drive.map(Into::into)).unwrap_or_else(|| {
             self.selected_entry()
                 .map(|e| match &self.search {
                     Some(_) => e.path.strip_prefix(&self.dir).unwrap_or(&e.path).display().to_string(),
@@ -1431,7 +1635,17 @@ impl Browser {
                 .unwrap_or_default()
                 .into()
         });
+        let bar = job.map(|(_, fraction)| {
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .h(px(2.))
+                .w(relative(fraction))
+                .bg(theme.accent)
+        });
         div()
+            .relative()
             .h(px(28.))
             .px_3()
             .flex()
@@ -1441,6 +1655,7 @@ impl Browser {
             .flex_shrink_0()
             .text_size(px(12.))
             .text_color(theme.muted)
+            .children(bar)
             .child(div().flex_shrink_0().child(left))
             .child(div().min_w_0().truncate().child(right))
     }
@@ -1458,7 +1673,7 @@ impl Render for Browser {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<Theme>().clone();
         if std::mem::take(&mut self.refocus_list) {
-            self.focus.focus(window, cx);
+            self.restore_focus(window, cx);
         }
         let previewing = self.show_preview && self.computer.is_none();
         if previewing {
@@ -1545,6 +1760,30 @@ impl Render for Browser {
             .on_action(cx.listener(|this, _: &OpenTerminal, _, cx| this.open_terminal(this.dir.clone(), cx)))
             .on_action(cx.listener(|this, _: &OpenInEditor, _, cx| this.open_in_editor(cx)))
             .on_action(cx.listener(|this, _: &OpenMenu, window, cx| this.open_menu_from_keys(window, cx)))
+            .on_action(cx.listener(|this, _: &MoveToTrash, _, cx| {
+                let paths = this.selected_paths();
+                this.trash(paths, cx);
+            }))
+            .on_action(cx.listener(|this, _: &Rename, window, cx| {
+                if let Some(path) = this.selected_paths().pop() {
+                    this.start_rename(path, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &CutFiles, _, cx| {
+                let paths = this.selected_paths();
+                this.put_on_clipboard(Mode::Move, paths, cx);
+            }))
+            .on_action(cx.listener(|this, _: &CopyFiles, _, cx| {
+                let paths = this.selected_paths();
+                this.put_on_clipboard(Mode::Copy, paths, cx);
+            }))
+            .on_action(cx.listener(|this, _: &PasteFiles, _, cx| {
+                if let Some(dir) = this.paste_target(cx) {
+                    this.paste_into(dir, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &Undo, _, cx| this.undo(cx)))
+            .on_action(cx.listener(|this, _: &NewFolder, window, cx| this.new_folder(window, cx)))
             .on_action(cx.listener(|this, _: &CopyPath, _, cx| {
                 let path = this.selected_entry().map_or_else(|| this.dir.clone(), |e| e.path.clone());
                 this.copy_text(path.display().to_string(), "Copied the path", cx);

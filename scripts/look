@@ -93,7 +93,7 @@ for program in zed zeditor xdg-terminal-exec omarchy-launch-editor xdg-open; do
 done
 env -u DISPLAY -u HYPRLAND_INSTANCE_SIGNATURE WAYLAND_DISPLAY="$sock" XDG_CURRENT_DESKTOP=sway \
   XDG_CACHE_HOME="$run/cache" XDG_DATA_HOME="$root/target/look-data" PATH="$run/bin:$PATH" \
-  TOCA_EXIT_AFTER=$((wait_s + 3)) "$bin" "$@" >"$app_log" 2>&1 &
+  TOCA_EXIT_AFTER=$((wait_s + 3 + $(wc -w <<<"$keys"))) "$bin" "$@" >"$app_log" 2>&1 &
 app_pid=$!
 
 sleep "$wait_s"

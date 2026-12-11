@@ -1,0 +1,348 @@
+//! What toca changes on disk, shared by every tab: the files cut or copied, the copy or move
+//! in progress, and the changes Ctrl+Z takes back. A tab can close mid-copy; this can't.
+
+use std::{
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+
+use futures::StreamExt;
+use gpui::{App, AppContext, ClipboardItem, Context, Entity, EventEmitter, Global, SharedString, Task};
+use toca_core::{
+    fmt,
+    ops::{self, Done, Mode, Partial, Progress, Undo},
+    trash::{self, Trash},
+};
+
+const NOTICE_TIME: Duration = Duration::from_secs(4);
+const PROGRESS_EVERY: Duration = Duration::from_millis(100);
+const UNDO_DEPTH: usize = 50;
+
+pub struct Ops(pub Entity<FileOps>);
+
+impl Global for Ops {}
+
+pub fn init(cx: &mut App) {
+    let ops = cx.new(|_| FileOps {
+        clipboard: None,
+        undo: Vec::new(),
+        job: None,
+        notice: None,
+        _notice: None,
+        busy: false,
+        home_trash: Trash::home(),
+    });
+    cx.set_global(Ops(ops));
+}
+
+/// Files waiting to be pasted, and the text written to the system clipboard for them: when
+/// the clipboard holds something else by paste time, something newer was copied.
+struct Clip {
+    mode: Mode,
+    paths: Vec<PathBuf>,
+    text: String,
+}
+
+pub struct Job {
+    pub mode: Mode,
+    pub label: String,
+    pub progress: Progress,
+    cancel: Arc<AtomicBool>,
+    _progress: Task<()>,
+    _work: Task<()>,
+}
+
+pub enum OpsEvent {
+    /// These paths are new or back: a tab showing their folder reads it and selects them.
+    Placed(Vec<PathBuf>),
+    /// Files went away, as to the trash: search results may list them still.
+    Changed,
+}
+
+impl EventEmitter<OpsEvent> for FileOps {}
+
+pub struct FileOps {
+    clipboard: Option<Clip>,
+    undo: Vec<Undo>,
+    pub job: Option<Job>,
+    /// The latest outcome, for the status bar of whichever tab is showing.
+    pub notice: Option<SharedString>,
+    _notice: Option<Task<()>>,
+    /// An undo or a trash is running; another one waits rather than interleave with it.
+    busy: bool,
+    home_trash: Trash,
+}
+
+fn name(path: &Path) -> String {
+    path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned())
+}
+
+fn items(paths: &[PathBuf]) -> String {
+    match paths {
+        [one] => name(one),
+        _ => format!("{} items", paths.len()),
+    }
+}
+
+impl FileOps {
+    pub fn has_clipboard(&self) -> bool {
+        self.clipboard.is_some()
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty() && self.job.is_none() && !self.busy
+    }
+
+    pub fn tell(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        let text = text.into();
+        self.notice = Some(text.clone());
+        self._notice = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(NOTICE_TIME).await;
+            this.update(cx, |this, cx| {
+                if this.notice.as_ref() == Some(&text) {
+                    this.notice = None;
+                    cx.notify();
+                }
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
+    fn remember(&mut self, undo: Undo) {
+        self.undo.push(undo);
+        if self.undo.len() > UNDO_DEPTH {
+            self.undo.remove(0);
+        }
+    }
+
+    /// Cut or copy: the paths go on toca's clipboard and, as text, on the system's.
+    pub fn put_on_clipboard(&mut self, mode: Mode, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        if paths.is_empty() {
+            return;
+        }
+        let text = paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join("\n");
+        cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+        let verb = if mode == Mode::Move { "Cut" } else { "Copied" };
+        self.tell(format!("{verb} {}: Ctrl+V pastes", items(&paths)), cx);
+        self.clipboard = Some(Clip { mode, paths, text });
+    }
+
+    /// Pastes into `dest` what was cut or copied, in toca or, as paths, anywhere else.
+    pub fn paste(&mut self, dest: PathBuf, cx: &mut Context<Self>) {
+        if self.job.is_some() {
+            self.tell("Wait for the current copy to finish, or stop it", cx);
+            return;
+        }
+        let system = cx.read_from_clipboard().and_then(|item| item.text());
+        let (mode, sources) = match (&self.clipboard, system) {
+            (Some(clip), Some(text)) if text == clip.text => (clip.mode, clip.paths.clone()),
+            (Some(clip), None) => (clip.mode, clip.paths.clone()),
+            (_, Some(text)) => match ops::parse_pasted(&text) {
+                Some(paths) => (Mode::Copy, paths),
+                None => return self.tell("Nothing to paste: copy or cut files first", cx),
+            },
+            (None, None) => return self.tell("Nothing to paste: copy or cut files first", cx),
+        };
+        if mode == Mode::Move {
+            // The files leave where they were, so pasting them again would find nothing.
+            self.clipboard = None;
+        }
+        self.start(mode, sources, dest, cx);
+    }
+
+    fn start(&mut self, mode: Mode, sources: Vec<PathBuf>, dest: PathBuf, cx: &mut Context<Self>) {
+        let verb = if mode == Mode::Move { "Moving" } else { "Copying" };
+        let label = format!("{verb} {}", items(&sources));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (tx, mut rx) = futures::channel::mpsc::unbounded::<Progress>();
+        let home = self.home_trash.clone();
+        let work = cx.background_spawn({
+            let cancel = cancel.clone();
+            let dest = dest.clone();
+            async move {
+                ops::transfer(mode, &sources, &dest, &home, &fmt::now(), &cancel, &mut |p| {
+                    let _ = tx.unbounded_send(p.clone());
+                })
+            }
+        });
+        // Progress comes as fast as the disk goes; the bar moves ten times a second at most.
+        let progress = cx.spawn(async move |this, cx| {
+            while let Some(mut latest) = rx.next().await {
+                while let Ok(newer) = rx.try_recv() {
+                    latest = newer;
+                }
+                let alive = this.update(cx, |this, cx| {
+                    if let Some(job) = &mut this.job {
+                        job.progress = latest;
+                        cx.notify();
+                    }
+                });
+                if alive.is_err() {
+                    break;
+                }
+                cx.background_executor().timer(PROGRESS_EVERY).await;
+            }
+        });
+        let finish = cx.spawn(async move |this, cx| {
+            let (done, error) = work.await;
+            this.update(cx, |this, cx| this.finish(mode, done, error, cx)).ok();
+        });
+        self.job = Some(Job {
+            mode,
+            label,
+            progress: Progress::default(),
+            cancel,
+            _progress: progress,
+            _work: finish,
+        });
+        cx.notify();
+    }
+
+    pub fn stop(&mut self) {
+        if let Some(job) = &self.job {
+            job.cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
+    fn finish(&mut self, mode: Mode, done: Done, error: Option<std::io::Error>, cx: &mut Context<Self>) {
+        self.job = None;
+        let placed: Vec<PathBuf> = done.placed.iter().map(|(_, to)| to.clone()).collect();
+        let sources: Vec<PathBuf> = done.placed.iter().map(|(from, _)| from.clone()).collect();
+        let verb = if mode == Mode::Move { "Moved" } else { "Copied" };
+        let mut message = match (&error, placed.is_empty()) {
+            (None, true) => "Nothing to do: the files are already here".to_string(),
+            (None, false) => format!("{verb} {}: Ctrl+Z undoes it", items(&sources)),
+            (Some(e), _) if e.kind() == std::io::ErrorKind::Interrupted => match placed.len() {
+                0 => "Stopped".to_string(),
+                n => format!("Stopped after {n} of them"),
+            },
+            (Some(e), _) => format!("Couldn't finish: {e}"),
+        };
+        if done.skipped > 0 {
+            message.push_str(&format!("; skipped {} special files", done.skipped));
+        }
+        if let Some(Partial::LeftAt(path)) = &done.partial {
+            message.push_str(&format!("; the unfinished copy is at {}", path.display()));
+        }
+        if !done.placed.is_empty() || !done.trashed.is_empty() {
+            self.remember(Undo::Transferred { mode, done });
+        }
+        self.tell(message, cx);
+        if !placed.is_empty() {
+            cx.emit(OpsEvent::Placed(placed));
+        }
+    }
+
+    pub fn trash(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        if paths.is_empty() || self.busy {
+            return;
+        }
+        if paths.iter().any(|p| trash::is_in_trash(p)) {
+            return self.tell("That's in the trash already", cx);
+        }
+        self.busy = true;
+        let home = self.home_trash.clone();
+        let work = cx.background_spawn(async move {
+            let now = fmt::now();
+            let mut trashed = Vec::new();
+            for path in &paths {
+                match Trash::for_path(path, &home).and_then(|t| t.put(path, &now)) {
+                    Ok(item) => trashed.push(item),
+                    Err(e) => return (trashed, Some((name(path), e))),
+                }
+            }
+            (trashed, None)
+        });
+        cx.spawn(async move |this, cx| {
+            let (trashed, error) = work.await;
+            this.update(cx, |this, cx| {
+                this.busy = false;
+                let originals: Vec<PathBuf> = trashed.iter().map(|t| t.original.clone()).collect();
+                let message = match error {
+                    Some((name, e)) => format!("Couldn't move {name} to the trash: {e}"),
+                    None => format!("Moved {} to the trash: Ctrl+Z undoes it", items(&originals)),
+                };
+                if !trashed.is_empty() {
+                    this.remember(Undo::Trashed(trashed));
+                    cx.emit(OpsEvent::Changed);
+                }
+                this.tell(message, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub fn rename(&mut self, path: &Path, new_name: &str, cx: &mut Context<Self>) -> Result<PathBuf, String> {
+        let renamed = ops::rename(path, new_name.trim()).map_err(|e| e.to_string())?;
+        if renamed != path {
+            self.remember(Undo::Renamed { from: path.to_path_buf(), to: renamed.clone() });
+            cx.notify();
+        }
+        Ok(renamed)
+    }
+
+    pub fn new_folder(&mut self, dir: &Path, cx: &mut Context<Self>) -> Result<PathBuf, String> {
+        let path = ops::free_name(dir, "New Folder");
+        let made = ops::new_folder(dir, &name(&path)).map_err(|e| e.to_string())?;
+        self.remember(Undo::Created(made.clone()));
+        cx.notify();
+        Ok(made)
+    }
+
+    pub fn undo(&mut self, cx: &mut Context<Self>) {
+        if self.job.is_some() || self.busy {
+            return self.tell("Wait for the current change to finish", cx);
+        }
+        let Some(undo) = self.undo.pop() else {
+            return self.tell("Nothing to undo", cx);
+        };
+        self.busy = true;
+        let home = self.home_trash.clone();
+        let work = cx.background_spawn(async move {
+            let result = undo.run(&home, &fmt::now());
+            (undo, result)
+        });
+        cx.spawn(async move |this, cx| {
+            let (undo, result) = work.await;
+            this.update(cx, |this, cx| {
+                this.busy = false;
+                match result {
+                    Ok(()) => {
+                        this.tell(undo.describe(), cx);
+                        let back: Vec<PathBuf> = match &undo {
+                            Undo::Trashed(items) => items.iter().map(|t| t.original.clone()).collect(),
+                            Undo::Renamed { from, .. } => vec![from.clone()],
+                            Undo::Transferred { mode: Mode::Move, done } => {
+                                done.placed.iter().map(|(from, _)| from.clone()).collect()
+                            }
+                            Undo::Created(_) | Undo::Transferred { mode: Mode::Copy, .. } => Vec::new(),
+                        };
+                        cx.emit(if back.is_empty() { OpsEvent::Changed } else { OpsEvent::Placed(back) });
+                    }
+                    Err(e) => this.tell(format!("Couldn't undo: {e}"), cx),
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The status bar's line for the copy in progress.
+    pub fn job_line(&self) -> Option<(String, f32)> {
+        let job = self.job.as_ref()?;
+        let p = &job.progress;
+        let fraction = if p.total == 0 { 0. } else { (p.done as f64 / p.total as f64).min(1.) as f32 };
+        let line = if p.total == 0 {
+            format!("{}…", job.label)
+        } else {
+            format!("{}: {} of {}", job.label, fmt::size(p.done), fmt::size(p.total))
+        };
+        Some((line, fraction))
+    }
+}
