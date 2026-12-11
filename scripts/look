@@ -10,6 +10,11 @@
 # types text. -x runs a command against the private sway after the keys, as `wl-paste` to read
 # what the app copied; its output goes to stdout.
 #
+# Programs the app starts (terminal, editors, xdg-open) are stand-ins that only note their
+# arguments in target/look-launched.log, so nothing opens on the user's screen. The trash is
+# target/look-data/Trash, on the same drive as the fixture, so deleting there never reaches
+# the user's own trash.
+#
 # DISPLAY and the Hyprland signature are removed so the app can't fall back to the user's
 # Xwayland or talk to their compositor. dbus-run-session is avoided on purpose: a private bus
 # activates its own portals, and xdg-desktop-portal-hyprland crashes when that bus goes away.
@@ -78,9 +83,16 @@ sleep 0.3
 mkdir -p "$(dirname "$out")"
 app_log=$root/target/look-app.log
 # Thumbnails made during a look go to a throwaway cache, never the user's.
-mkdir -p "$run/cache"
+mkdir -p "$run/cache" "$run/bin" "$root/target/look-data"
+launched=$root/target/look-launched.log
+: >"$launched"
+for program in zed zeditor xdg-terminal-exec omarchy-launch-editor xdg-open; do
+  command -v "$program" >/dev/null || continue
+  printf '#!/bin/sh\necho "%s $*" >>"%s"\n' "$program" "$launched" >"$run/bin/$program"
+  chmod +x "$run/bin/$program"
+done
 env -u DISPLAY -u HYPRLAND_INSTANCE_SIGNATURE WAYLAND_DISPLAY="$sock" XDG_CURRENT_DESKTOP=sway \
-  XDG_CACHE_HOME="$run/cache" \
+  XDG_CACHE_HOME="$run/cache" XDG_DATA_HOME="$root/target/look-data" PATH="$run/bin:$PATH" \
   TOCA_EXIT_AFTER=$((wait_s + 3)) "$bin" "$@" >"$app_log" 2>&1 &
 app_pid=$!
 
@@ -112,3 +124,7 @@ kill "$app_pid" 2>/dev/null || true
 wait "$app_pid" 2>/dev/null || true
 echo "$out"
 echo "app log: $app_log"
+if [[ -s $launched ]]; then
+  echo "launched:"
+  sed 's/^/  /' "$launched"
+fi
