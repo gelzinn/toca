@@ -2,7 +2,7 @@
 
 use std::{
     fs,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -171,6 +171,33 @@ pub(crate) fn path_from_bytes(bytes: Vec<u8>) -> PathBuf {
     PathBuf::from(std::ffi::OsString::from_vec(bytes))
 }
 
+/// A path typed into the address bar: `~` is home, a `file://` URI is decoded, and a relative
+/// path starts from `base`. `.` and `..` are resolved by name, as a shell's `cd` does.
+pub fn resolve_typed(typed: &str, base: &Path, home: &Path) -> PathBuf {
+    let typed = typed.trim();
+    let raw = if let Some(uri) = typed.strip_prefix("file://") {
+        crate::ops::percent_decode(uri).unwrap_or_else(|| PathBuf::from(typed))
+    } else if typed == "~" {
+        home.to_path_buf()
+    } else if let Some(rest) = typed.strip_prefix("~/") {
+        home.join(rest)
+    } else {
+        PathBuf::from(typed)
+    };
+    let joined = if raw.is_absolute() { raw } else { base.join(raw) };
+    let mut resolved = PathBuf::new();
+    for part in joined.components() {
+        match part {
+            Component::ParentDir => {
+                resolved.pop();
+            }
+            Component::CurDir => {}
+            other => resolved.push(other),
+        }
+    }
+    resolved
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -209,5 +236,19 @@ mod tests {
         let drives = parse_mounts(info, "u");
         let got: Vec<_> = drives.iter().map(|p| p.label.as_str()).collect();
         assert_eq!(got, ["My HD", "backup"]);
+    }
+
+    #[test]
+    fn typed_paths() {
+        let base = Path::new("/home/u/www/projeto");
+        let home = Path::new("/home/u");
+        let resolve = |typed| resolve_typed(typed, base, home);
+        assert_eq!(resolve("~"), PathBuf::from("/home/u"));
+        assert_eq!(resolve("~/Música/rock "), PathBuf::from("/home/u/Música/rock"));
+        assert_eq!(resolve("src/ui"), PathBuf::from("/home/u/www/projeto/src/ui"));
+        assert_eq!(resolve(".."), PathBuf::from("/home/u/www"));
+        assert_eq!(resolve("/etc/../usr/./share"), PathBuf::from("/usr/share"));
+        assert_eq!(resolve("/.."), PathBuf::from("/"));
+        assert_eq!(resolve("file:///home/u/Meus%20Documentos"), PathBuf::from("/home/u/Meus Documentos"));
     }
 }

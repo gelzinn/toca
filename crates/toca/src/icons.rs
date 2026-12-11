@@ -8,7 +8,8 @@ use crate::theme::Theme;
 
 pub const BACK: &str = "\u{f053}";
 pub const FORWARD: &str = "\u{f054}";
-pub const UP: &str = "\u{f062}";
+/// "Level up": an arrow climbing out of a corner, for the parent folder.
+pub const PARENT: &str = "\u{f148}";
 pub const CHEVRON: &str = "\u{f105}";
 pub const SORT_UP: &str = "\u{f0de}";
 pub const SORT_DOWN: &str = "\u{f0dd}";

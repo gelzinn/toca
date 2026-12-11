@@ -128,6 +128,8 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-v", PasteFiles, not_typing),
         KeyBinding::new("ctrl-z", Undo, not_typing),
         KeyBinding::new("ctrl-shift-n", NewFolder, not_typing),
+        KeyBinding::new("ctrl-l", EditLocation, list),
+        KeyBinding::new("alt-d", EditLocation, list),
         KeyBinding::new("ctrl-q", Quit, None),
         KeyBinding::new("ctrl-t", NewTab, window),
         KeyBinding::new("ctrl-w", CloseTab, window),

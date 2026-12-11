@@ -9,6 +9,9 @@ sidebar of places, driven from the keyboard, following the desktop's theme as it
 - **Thumbnails and preview.** Pictures, videos and PDFs show thumbnails, shared with other
   file managers through the freedesktop cache. A pane beside the list previews the selection
   (the picture, the start of a text file, what a folder holds); Space hides it.
+- **An address bar.** Each step of the path is a button; a click anywhere else in the bar
+  turns it into the full path, selected, to copy or to replace with where to go (`~`, `..`
+  and paths of files work too).
 - **Fast search.** `/` finds files by name anywhere below the open folder as you type,
   skipping what git ignores until Ctrl+H asks for everything.
 - **Computer.** Every drive, with how full it is, as one view; mounted ones show up and go
@@ -31,6 +34,7 @@ sidebar of places, driven from the keyboard, following the desktop's theme as it
 | Alt+Left, Alt+Right | Back and forward |
 | Alt+Home | Home folder |
 | Letters | Jump to a name |
+| Ctrl+L, Alt+D, click the address bar | Type a path, or copy this one |
 | `/`, Ctrl+F | Find files below this folder |
 | Alt+Enter | Show a search result in its folder |
 | F2 | Rename |

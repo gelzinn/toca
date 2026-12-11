@@ -18,6 +18,7 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
             ("Alt+Left  Alt+Right", "Back and forward"),
             ("Alt+Home", "Home folder"),
             ("Letters", "Jump to a name"),
+            ("Ctrl+L", "Type or copy the path"),
             ("/  Ctrl+F", "Find files below this folder"),
             ("Alt+Enter", "Show a result in its folder"),
         ],

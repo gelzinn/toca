@@ -120,7 +120,7 @@ pub fn parse_pasted(text: &str) -> Option<Vec<PathBuf>> {
     usable.then_some(paths)
 }
 
-fn percent_decode(text: &str) -> Option<PathBuf> {
+pub(crate) fn percent_decode(text: &str) -> Option<PathBuf> {
     use std::os::unix::ffi::OsStringExt;
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());

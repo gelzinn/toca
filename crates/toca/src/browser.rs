@@ -78,6 +78,7 @@ actions!(
         PasteFiles,
         Undo,
         NewFolder,
+        EditLocation,
     ]
 );
 
@@ -196,6 +197,13 @@ enum Focus {
     },
 }
 
+/// The address bar while it's typed into: the folder's path, all selected, ready to copy or to
+/// replace with another.
+struct LocationEdit {
+    input: Entity<TextInput>,
+    _subscriptions: [gpui::Subscription; 2],
+}
+
 /// An entry's name being edited in its row.
 struct Renaming {
     path: PathBuf,
@@ -236,6 +244,7 @@ pub struct Browser {
     ops: Entity<FileOps>,
     _ops: [gpui::Subscription; 2],
     renaming: Option<Renaming>,
+    location_edit: Option<LocationEdit>,
     show_preview: bool,
     preview: Option<PreviewInfo>,
     /// The entry the preview is being read for, so a render doesn't start the same read twice.
@@ -286,6 +295,7 @@ impl Browser {
             ],
             ops,
             renaming: None,
+            location_edit: None,
             show_preview: true,
             preview: None,
             preview_loading: None,
@@ -369,7 +379,7 @@ impl Browser {
         if self.search.take().is_some() {
             self.refocus_list = true;
         }
-        if self.renaming.take().is_some() {
+        if self.renaming.take().is_some() || self.location_edit.take().is_some() {
             self.refocus_list = true;
         }
     }
@@ -607,6 +617,69 @@ impl Browser {
                     self.end_rename(window, cx);
                 }
             }
+        }
+    }
+
+    /// Turns the address bar into a field holding the folder's path, all of it selected.
+    fn edit_location(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.location_edit.is_some() {
+            return;
+        }
+        let text = if self.computer.is_some() { String::new() } else { self.dir.display().to_string() };
+        let input = cx.new(|cx| {
+            let mut input = TextInput::new("Type a folder's path", cx);
+            let len = text.len();
+            input.set_text(text, 0..len, cx);
+            input
+        });
+        let handle = input.read(cx).focus_handle(cx);
+        let events = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| match event {
+            InputEvent::Submit => this.go_to_typed(window, cx),
+            InputEvent::Cancel => this.end_location_edit(window, cx),
+            InputEvent::Changed => {}
+        });
+        // Leaving the field puts the path back as it was, as address bars do.
+        let blur = cx.on_blur(&handle, window, |this, window, cx| this.end_location_edit(window, cx));
+        handle.focus(window, cx);
+        self.location_edit = Some(LocationEdit { input, _subscriptions: [events, blur] });
+        cx.notify();
+    }
+
+    fn end_location_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.location_edit.take().is_some() {
+            self.restore_focus(window, cx);
+            cx.notify();
+        }
+    }
+
+    /// Goes where the address bar says: a folder opens, a file opens its folder with the file
+    /// selected, and a path that isn't there keeps the field open to fix it.
+    fn go_to_typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(edit) = &self.location_edit else { return };
+        let typed = edit.input.read(cx).text().trim().to_string();
+        if typed.is_empty() {
+            return self.end_location_edit(window, cx);
+        }
+        let path = places::resolve_typed(&typed, &self.dir, &places::home());
+        match std::fs::metadata(&path) {
+            Ok(meta) if meta.is_dir() => {
+                self.end_location_edit(window, cx);
+                self.navigate(path, cx);
+            }
+            Ok(_) => {
+                let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else { return };
+                let (parent, focus) = (parent.to_path_buf(), Focus::Name(name.to_string_lossy().into_owned()));
+                self.end_location_edit(window, cx);
+                if Location::Folder(parent.clone()) == self.location() {
+                    self.load(parent, focus, cx);
+                } else {
+                    self.visit(Location::Folder(parent), Some(focus), cx);
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                self.flash(format!("Nothing at {}", path.display()), cx)
+            }
+            Err(error) => self.flash(format!("Can't open {}: {}", path.display(), describe_io_error(&error)), cx),
         }
     }
 
@@ -1298,13 +1371,14 @@ impl Browser {
             .child(div().w(px(150.)).pl_4().child(column("sort-modified", "Modified", SortKey::Modified)))
     }
 
-    fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_toolbar(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<Theme>().clone();
         let button = |id: &'static str, glyph: &'static str, enabled: bool| {
             div()
                 .id(id)
                 .size(px(28.))
                 .flex()
+                .flex_shrink_0()
                 .items_center()
                 .justify_center()
                 .rounded(theme.small_radius())
@@ -1312,38 +1386,18 @@ impl Browser {
                 .when(enabled, |b| b.cursor_pointer().hover(|s| s.bg(theme.hover)))
                 .child(glyph)
         };
-        let mut crumbs = Vec::new();
-        if self.computer.is_some() {
-            crumbs.push(
-                div()
-                    .px_1p5()
-                    .text_color(theme.fg)
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("Computer")
-                    .into_any_element(),
-            );
-        }
-        let trail = if self.computer.is_some() { Vec::new() } else { breadcrumbs(&self.dir) };
-        for (i, (label, path)) in trail.into_iter().enumerate() {
-            let last = path == self.dir;
-            if i > 0 {
-                crumbs.push(div().text_color(theme.muted).child(icons::CHEVRON).into_any_element());
-            }
-            crumbs.push(
-                div()
-                    .id(("crumb", i))
-                    .px_1p5()
-                    .py_0p5()
-                    .rounded(theme.small_radius())
-                    .cursor_pointer()
-                    .when(last, |c| c.text_color(theme.fg).font_weight(gpui::FontWeight::SEMIBOLD))
-                    .when(!last, |c| c.text_color(theme.muted))
-                    .hover(|s| s.bg(theme.hover))
-                    .on_click(cx.listener(move |this, _, _, cx| this.navigate(path.clone(), cx)))
-                    .child(label)
-                    .into_any_element(),
-            );
-        }
+        let location = match &self.location_edit {
+            Some(edit) => div()
+                .flex_1()
+                .min_w_0()
+                .px_1()
+                // Clicks in the field place the caret; anywhere else ends editing.
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(edit.input.clone())
+                .into_any_element(),
+            None => self.render_crumbs(window, cx).into_any_element(),
+        };
+        let editing = self.location_edit.is_some();
         div()
             .h(px(44.))
             .px_2()
@@ -1359,11 +1413,27 @@ impl Browser {
                 button("forward", icons::FORWARD, !self.forward.is_empty())
                     .on_click(cx.listener(|this, _, _, cx| this.go_history(false, cx))),
             )
+            // The address bar: the path as buttons, and the whole strip a field to type a path
+            // into, or to copy this one from, when clicked between them.
             .child(
-                button("up", icons::UP, self.computer.is_none())
-                    .on_click(cx.listener(|this, _, _, cx| this.go_parent(cx))),
+                div()
+                    .id("location")
+                    .ml_1()
+                    .flex_1()
+                    .min_w_0()
+                    .h(px(30.))
+                    .px_1()
+                    .flex()
+                    .items_center()
+                    .rounded(theme.small_radius())
+                    .bg(theme.surface)
+                    .border_1()
+                    .border_color(if editing { theme.accent } else { theme.border })
+                    .when(!editing, |bar| {
+                        bar.cursor_text().on_click(cx.listener(|this, _, window, cx| this.edit_location(window, cx)))
+                    })
+                    .child(location),
             )
-            .child(div().ml_2().flex().items_center().gap_0p5().overflow_hidden().children(crumbs))
             .when_some(self.git.as_ref().filter(|_| self.computer.is_none()), |bar, git| {
                 let mut counts = Vec::new();
                 if git.ahead > 0 {
@@ -1396,6 +1466,86 @@ impl Browser {
                         }),
                 )
             })
+    }
+
+    /// The path as buttons, with the parent-folder button before them. A path too long for the
+    /// bar keeps its first step and its last ones, with "…" for those between: clicking it, like
+    /// clicking the bar, shows the whole path to edit.
+    fn render_crumbs(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let theme = cx.global::<Theme>().clone();
+        let crumb = |id: (&'static str, usize), label: String, current: bool| {
+            div()
+                .id(id)
+                .flex_shrink_0()
+                .px_1p5()
+                .py_0p5()
+                .rounded(theme.small_radius())
+                .cursor_pointer()
+                .when(current, |c| c.text_color(theme.fg).font_weight(gpui::FontWeight::SEMIBOLD))
+                .when(!current, |c| c.text_color(theme.muted))
+                .hover(|s| s.bg(theme.hover))
+                .child(label)
+        };
+        let chevron = || div().flex_shrink_0().text_color(theme.muted).child(icons::CHEVRON);
+        let up = self.computer.is_none();
+        let mut row = div().flex_1().min_w_0().flex().items_center().gap_0p5().overflow_hidden().child(
+            div()
+                .id("up")
+                .size(px(24.))
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .justify_center()
+                .rounded(theme.small_radius())
+                .text_color(if up { theme.muted } else { theme.muted.opacity(0.4) })
+                .when(up, |b| {
+                    b.cursor_pointer().hover(|s| s.bg(theme.hover).text_color(theme.fg)).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.go_parent(cx);
+                        },
+                    ))
+                })
+                .child(icons::PARENT),
+        );
+        if self.computer.is_some() {
+            return row.child(crumb(("crumb", 0), "Computer".into(), true));
+        }
+        let trail = breadcrumbs(&self.dir);
+        // The font is monospaced, so the width a crumb takes is close to its length in
+        // characters; what's left of the window for the bar decides how many fit.
+        let char_width = f32::from(theme.text_size) * 0.6;
+        let width_of = |label: &str| label.chars().count() as f32 * char_width + 12. + char_width + 4.;
+        // Taken from the window: the sidebar, the back and forward buttons, the parent button,
+        // the branch chip, and padding.
+        let git = self.git.as_ref().map_or(0., |git| {
+            let label = git.branch.as_deref().map_or(8, str::len) + 8;
+            label as f32 * char_width + 40.
+        });
+        let room = f32::from(window.viewport_size().width) - 200. - 80. - 40. - 30. - git;
+        let mut shown: Vec<usize> = (0..trail.len()).collect();
+        let total = |shown: &[usize]| shown.iter().map(|&i| width_of(&trail[i].0)).sum::<f32>();
+        let mut collapsed = false;
+        while shown.len() > 2 && total(&shown) + if collapsed { width_of("…") } else { 0. } > room {
+            shown.remove(1);
+            collapsed = true;
+        }
+        for (n, &i) in shown.iter().enumerate() {
+            if n > 0 {
+                row = row.child(chevron());
+            }
+            if n == 1 && collapsed {
+                // Clicking "…" falls through to the bar, which opens the path for editing.
+                row = row.child(crumb(("ellipsis", 0), "…".into(), false)).child(chevron());
+            }
+            let (label, path) = trail[i].clone();
+            let current = path == self.dir;
+            row = row.child(crumb(("crumb", i), label, current).on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.navigate(path.clone(), cx);
+            })));
+        }
+        row
     }
 
     /// Starts reading what the preview shows for the selected entry, if it isn't already.
@@ -1841,6 +1991,9 @@ impl Render for Browser {
                     if this.renaming.is_some() {
                         this.commit_rename(false, window, cx);
                     }
+                    if this.location_edit.is_some() {
+                        this.end_location_edit(window, cx);
+                    }
                 }),
             )
             .on_action(cx.listener(|this, _: &SelectNext, _, cx| this.step(1, cx)))
@@ -1888,6 +2041,7 @@ impl Render for Browser {
             }))
             .on_action(cx.listener(|this, _: &Undo, _, cx| this.undo(cx)))
             .on_action(cx.listener(|this, _: &NewFolder, window, cx| this.new_folder(window, cx)))
+            .on_action(cx.listener(|this, _: &EditLocation, window, cx| this.edit_location(window, cx)))
             .on_action(cx.listener(|this, _: &CopyPath, _, cx| {
                 let path = this.selected_entry().map_or_else(|| this.dir.clone(), |e| e.path.clone());
                 this.copy_text(path.display().to_string(), "Copied the path", cx);
@@ -1908,7 +2062,7 @@ impl Render for Browser {
             .size_full()
             .flex()
             .flex_col()
-            .child(self.render_toolbar(cx))
+            .child(self.render_toolbar(window, cx))
             .when_some(self.search.as_ref(), |this, search| this.child(self.render_search_bar(search, window, cx)))
             .child(
                 div()
