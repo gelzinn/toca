@@ -241,6 +241,19 @@ mod tests {
         assert_eq!(Space { total: 0, used: 0, free: 0 }.fraction(), 0.);
     }
 
+    /// A mount table that isn't changing must keep the watcher asleep: a poll that returned
+    /// at once would spin a core and reload the drives over and over.
+    #[test]
+    fn waiting_blocks_until_a_change() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mountinfo = fs::File::open("/proc/self/mountinfo").unwrap();
+            let _ = wait_for_mount_change(&mountinfo);
+            let _ = tx.send(());
+        });
+        assert!(rx.recv_timeout(std::time::Duration::from_millis(400)).is_err());
+    }
+
     #[test]
     fn root_has_space() {
         let space = space(Path::new("/")).unwrap();
