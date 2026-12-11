@@ -383,11 +383,13 @@ impl Browser {
         self.selected.map(|ix| &self.entries[self.visible[ix]])
     }
 
-    /// The selected row of whatever the list is showing.
+    /// The selected row of whatever the list is showing. The Computer view lists drives, not
+    /// entries, so there is none there, rather than the hidden folder's.
     fn selected_entry(&self) -> Option<&Entry> {
-        match &self.search {
-            Some(search) => search.selected.map(|ix| &search.hits[ix].entry),
-            None => self.folder_entry(),
+        match (&self.computer, &self.search) {
+            (Some(_), _) => None,
+            (None, Some(search)) => search.selected.map(|ix| &search.hits[ix].entry),
+            (None, None) => self.folder_entry(),
         }
     }
 
