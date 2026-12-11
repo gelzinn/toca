@@ -9,7 +9,7 @@ set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)/target/fixture/projeto"
 rm -rf "$root"
-mkdir -p "$root"/{assets,docs/guias,src/ui,node_modules/left-pad,.git}
+mkdir -p "$root"/{assets,docs/guias,src/ui,node_modules/left-pad}
 cd "$root"
 
 magick -size 1600x1067 gradient:'#5ab4ff'-'#f6dca5' \
@@ -54,6 +54,18 @@ printf '# Instalar\n\nRode `cargo build`.\n' > docs/guias/instalar.md
 printf '# Mudanças\n\n## 0.1.0\n\n- Primeira versão\n' > docs/changelog.md
 printf 'module.exports = s => s\n' > node_modules/left-pad/index.js
 head -c 5300000 /dev/urandom > backup.tar.gz
+
+# A real repository with one change of each kind, for the git markers. Made-up identity, and
+# none of the user's git config is read.
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+export GIT_AUTHOR_NAME=Fixture GIT_AUTHOR_EMAIL=fixture@example.invalid
+export GIT_COMMITTER_NAME=Fixture GIT_COMMITTER_EMAIL=fixture@example.invalid
+git init -q -b main
+git add -A -- . ':!notas.txt'
+git commit -q -m "chore: start the project"
+printf 'fn main() {\n    println!("olá, mundo");\n}\n' > src/main.rs
+printf '# Publicar\n\nRode `./deploy.sh`.\n' > docs/guias/publicar.md
+git add docs/guias/publicar.md
 
 # Dates spread out, so the Modified column shows its different forms.
 touch -d '2025-03-02 10:15' backup.tar.gz
