@@ -5075,6 +5075,7 @@ dependencies = [
  "log",
  "notify",
  "toca-core",
+ "ttf-parser",
  "unicode-segmentation",
 ]
 

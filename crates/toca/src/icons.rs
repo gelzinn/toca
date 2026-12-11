@@ -1,7 +1,7 @@
 //! File icons as Nerd Font glyphs: they come with Omarchy's font, scale with the text and take
 //! the theme's colors.
 
-use gpui::Hsla;
+use gpui::{Div, Hsla, Pixels, div, prelude::*};
 use toca_core::{listing::Entry, places::PlaceKind, theme::Hue};
 
 use crate::theme::Theme;
@@ -40,6 +40,21 @@ const PDF: &str = "\u{f1c1}";
 const CODE: &str = "\u{f1c9}";
 const EXEC: &str = "\u{f489}";
 const LINK: &str = "\u{f0c1}";
+
+/// Every icon `entry` gives, so a column of them can be as wide as the widest.
+const ENTRY_GLYPHS: [&str; 12] = [FOLDER, FOLDER_LINK, IMAGE, VIDEO, AUDIO, ARCHIVE, PDF, CODE, EXEC, TEXT, LINK, FILE];
+
+/// How wide a column of entries' icons drawn at this size has to be to hold any of them.
+pub fn entry_column(size: Pixels, theme: &Theme) -> Pixels {
+    size * theme.ink.widest(ENTRY_GLYPHS)
+}
+
+/// An icon placed by its drawing rather than by its letter's box, so a box that centres it
+/// centres what shows.
+pub fn glyph(glyph: &'static str, size: Pixels, theme: &Theme) -> Div {
+    let offset = theme.ink.get(glyph).offset;
+    div().relative().left(-size * offset).text_size(size).child(glyph)
+}
 
 pub fn entry(entry: &Entry, theme: &Theme) -> (&'static str, Hsla) {
     if entry.is_dir() {

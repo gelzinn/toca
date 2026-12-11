@@ -17,8 +17,8 @@ use futures::StreamExt;
 use gpui::{
     AnyElement, App, ClickEvent, ClipboardItem, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, Hsla,
     KeyDownEvent, MouseButton, MouseDownEvent, ObjectFit, Pixels, Point, ScrollStrategy, SharedString, Stateful,
-    StyledImage, Subscription, Task, UniformListScrollHandle, Window, actions, anchored, canvas, deferred, div, img,
-    prelude::*, px, relative, uniform_list,
+    StyledImage, Subscription, Task, UniformList, UniformListScrollHandle, Window, actions, anchored, canvas, deferred,
+    div, img, prelude::*, px, relative, uniform_list,
 };
 use jiff::Zoned;
 use notify::{EventKind, RecursiveMode, Watcher};
@@ -193,7 +193,6 @@ impl MenuBuilder {
 struct PreviewInfo {
     path: PathBuf,
     modified: Option<std::time::SystemTime>,
-    kind: Option<String>,
     dimensions: Option<(u32, u32)>,
     text: Option<Vec<String>>,
     items: Option<usize>,
@@ -1064,10 +1063,28 @@ impl Browser {
         cx.notify();
     }
 
+    /// A click on the empty space around the entries lets go of the selection.
+    fn deselect(&mut self, cx: &mut Context<Self>) {
+        match (&mut self.computer, &mut self.search) {
+            (Some(computer), _) => computer.selected = None,
+            (None, Some(search)) => {
+                search.selected = None;
+                search.moved = true;
+            }
+            (None, None) => self.selected = None,
+        }
+        cx.notify();
+    }
+
+    /// With nothing selected, the keys start from the first entry, or the last going back.
     fn step(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let current = self.selected_row().unwrap_or(0) as isize;
         let last = self.row_count().saturating_sub(1) as isize;
-        self.select((current + delta).clamp(0, last) as usize, cx);
+        let next = match self.selected_row() {
+            Some(current) => current as isize + delta,
+            None if delta < 0 => last,
+            None => 0,
+        };
+        self.select(next.clamp(0, last) as usize, cx);
     }
 
     fn open_selected(&mut self, cx: &mut Context<Self>) {
@@ -1213,9 +1230,10 @@ impl Browser {
         let kept = search.selected.filter(|_| search.moved).map(|ix| search.hits[ix].entry.path.clone());
         search.hits.extend(batch);
         search::rank(&mut search.hits);
-        search.selected = match kept {
-            Some(path) => search.hits.iter().position(|hit| hit.entry.path == path),
-            None => Some(0),
+        // Until the user picks, the best match is selected; after, theirs is kept, or none.
+        search.selected = match search.moved {
+            true => kept.and_then(|path| search.hits.iter().position(|hit| hit.entry.path == path)),
+            false => Some(0),
         };
         if !search.moved {
             self.scroll.scroll_to_item(0, ScrollStrategy::Top);
@@ -1414,6 +1432,8 @@ impl Browser {
     /// it, the middle button or Ctrl opens a folder in a new tab, the right one shows its menu.
     fn item_events(item: Stateful<Div>, ix: usize, cx: &mut Context<Self>) -> Stateful<Div> {
         item.on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+            // The list around the entry would take the click as one on its empty space.
+            cx.stop_propagation();
             // While searching, the field keeps the keyboard, so typing goes on.
             if this.search.is_none() {
                 this.focus.focus(window, cx);
@@ -1452,19 +1472,33 @@ impl Browser {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> Div {
-        let frame = div().size(px(side)).flex().flex_shrink_0().items_center().justify_center();
+        let frame =
+            div().w(icon_column(side, theme)).h(px(side)).flex().flex_shrink_0().items_center().justify_center();
         let thumb = if thumbnails { self.thumbs.update(cx, |thumbs, cx| thumbs.get(entry, size, cx)) } else { None };
         match thumb {
             // A small thumbnail fills its square; a large one keeps the picture's shape.
             Some(image) if side <= 20. => {
-                frame.child(img(image).size_full().object_fit(ObjectFit::Cover).rounded(px(3.)))
+                frame.child(img(image).size(px(side)).object_fit(ObjectFit::Cover).rounded(px(3.)))
             }
-            Some(image) => frame.child(img(image).size_full().object_fit(ObjectFit::Contain).rounded(px(4.))),
+            Some(image) => frame.child(img(image).size(px(side)).object_fit(ObjectFit::Contain).rounded(px(4.))),
             None => {
                 let (glyph, tint) = icons::entry(entry, theme);
-                frame.text_color(tint).when(side > 24., |frame| frame.text_size(px(side * 0.6))).child(glyph)
+                frame.text_color(tint).child(icons::glyph(glyph, icon_text(side, theme), theme))
             }
         }
+    }
+
+    /// The list around the entries: a click on its empty space lets go of the selection.
+    fn list_space(&self, list: UniformList, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .id("list-space")
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .on_click(cx.listener(|this, _, _, cx| this.deselect(cx)))
+            .child(list.track_scroll(&self.scroll).flex_1().px_1().pb_1())
+            .into_any_element()
     }
 
     /// The name field when this entry is being renamed.
@@ -1640,7 +1674,7 @@ impl Browser {
             .items_center()
             .text_color(theme.muted)
             .text_size(px(12.))
-            .child(div().w(px(20.)).flex_shrink_0());
+            .child(div().w(icon_column(20., theme)).flex_shrink_0());
         // Results are in order of how well they match, which a click on a column would undo.
         if self.search.is_some() {
             return row
@@ -1779,10 +1813,11 @@ impl Browser {
                 .hover(|s| s.bg(theme.hover).text_color(theme.fg))
         };
         let divider = || div().w(px(1.)).h(px(16.)).mx_1().flex_shrink_0().bg(theme.border);
+        let icon = |glyph| icons::glyph(glyph, theme.text_size, &theme);
         let view_button = |id: &'static str, glyph: &'static str, view: View| {
             button(id, saved.view == view)
                 .on_click(cx.listener(move |this, _, _, cx| this.set_view(view, cx)))
-                .child(glyph)
+                .child(icon(glyph))
         };
         let filtered = self.filter != Filter::All;
         div()
@@ -1797,7 +1832,7 @@ impl Browser {
                     .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
                         this.open_filter_menu(event.position(), window, cx)
                     }))
-                    .child(icons::FILTER),
+                    .child(icon(icons::FILTER)),
             )
             .child({
                 let glyph = if saved.sort.descending { icons::SORTED_DOWN } else { icons::SORTED_UP };
@@ -1805,7 +1840,7 @@ impl Browser {
                     .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
                         this.open_sort_menu(event.position(), window, cx)
                     }))
-                    .child(glyph)
+                    .child(icon(glyph))
             })
             .child(divider())
             .child(view_button("view-list", icons::VIEW_LIST, View::List))
@@ -1813,16 +1848,17 @@ impl Browser {
             .child(view_button("view-grid", icons::VIEW_GRID, View::Grid))
             .child(divider())
             .child(
-                button("toolbar-preview", preview)
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_preview(cx)))
-                    .child(icons::PREVIEW_PANE),
-            )
-            .child(
                 button("view-options", false)
                     .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
                         this.open_options_menu(event.position(), window, cx)
                     }))
-                    .child(icons::OPTIONS),
+                    .child(icon(icons::OPTIONS)),
+            )
+            // Last, over the pane it opens.
+            .child(
+                button("toolbar-preview", preview)
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_preview(cx)))
+                    .child(icon(icons::PREVIEW_PANE)),
             )
     }
 
@@ -2043,22 +2079,29 @@ impl Browser {
                     .children(lines.iter().map(|line| div().whitespace_nowrap().child(line.clone()))),
             )
         } else {
-            frame.items_center().justify_center().child(div().text_size(px(64.)).text_color(tint).child(glyph))
+            frame.items_center().justify_center().text_color(tint).child(icons::glyph(glyph, px(64.), &theme))
         };
 
+        // Every row is there from the first frame and filled in as what's read from the disk
+        // arrives, so nothing below it moves when it does.
+        let mime = self.thumbs.read(cx).mime_for(&entry.name).map(str::to_string);
+        let later = |value: Option<String>| match (value, info) {
+            (Some(value), _) => value,
+            (None, Some(_)) => "—".to_string(),
+            (None, None) => "\u{a0}".to_string(),
+        };
         let mut facts: Vec<(&str, String)> = Vec::new();
-        if let Some(kind) = info.and_then(|i| i.kind.clone()) {
+        if let Some(kind) = describe_kind(&entry, mime.as_deref()) {
             facts.push(("Kind", kind));
         }
         if entry.is_dir() {
-            if let Some(items) = info.and_then(|i| i.items) {
-                facts.push(("Contains", if items == 1 { "1 item".into() } else { format!("{items} items") }));
-            }
+            let items = info.and_then(|i| i.items);
+            facts.push(("Contains", later(items.map(|n| if n == 1 { "1 item".into() } else { format!("{n} items") }))));
         } else {
             facts.push(("Size", fmt::size(entry.size)));
         }
-        if let Some((w, h)) = info.and_then(|i| i.dimensions) {
-            facts.push(("Dimensions", format!("{w} × {h}")));
+        if is_image(mime.as_deref()) {
+            facts.push(("Dimensions", later(info.and_then(|i| i.dimensions).map(|(w, h)| format!("{w} × {h}")))));
         }
         if let Some(modified) = entry.modified {
             facts.push(("Modified", fmt::modified(modified, &self.now)));
@@ -2118,6 +2161,7 @@ impl Browser {
                     tile.bg(theme.surface).border_color(theme.border).hover(|tile| tile.bg(theme.hover))
                 })
                 .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                    cx.stop_propagation();
                     this.focus.focus(window, cx);
                     this.select(ix, cx);
                     if event.modifiers().control {
@@ -2132,9 +2176,8 @@ impl Browser {
                         .flex_shrink_0()
                         .flex()
                         .justify_center()
-                        .text_size(px(30.))
                         .text_color(if selected { theme.accent } else { theme.muted })
-                        .child(icons::drive(drive)),
+                        .child(icons::glyph(icons::drive(drive), px(30.), &theme)),
                 )
                 .child(
                     div()
@@ -2185,6 +2228,7 @@ impl Browser {
             .gap_2()
             .child(div().text_size(px(12.)).text_color(theme.muted).child("Drives"))
             .child(div().flex().flex_wrap().gap_3().children(tiles))
+            .on_click(cx.listener(|this, _, _, cx| this.deselect(cx)))
             .into_any_element()
     }
 
@@ -2387,16 +2431,12 @@ impl Render for Browser {
                 };
                 placeholder(text, theme.muted)
             } else {
-                uniform_list(
+                let list = uniform_list(
                     "results",
                     search.hits.len(),
                     cx.processor(|this, range: Range<usize>, window, cx| this.render_rows(range, window, cx)),
-                )
-                .track_scroll(&self.scroll)
-                .flex_1()
-                .px_1()
-                .pb_1()
-                .into_any_element()
+                );
+                self.list_space(list, cx)
             }
         } else if let Some(error) = &self.error {
             div()
@@ -2435,7 +2475,7 @@ impl Render for Browser {
                     cx.processor(|this, range: Range<usize>, window, cx| this.render_grid_rows(range, window, cx)),
                 ),
             };
-            list.track_scroll(&self.scroll).flex_1().px_1().pb_1().into_any_element()
+            self.list_space(list, cx)
         };
 
         div()
@@ -2549,6 +2589,7 @@ impl Render for Browser {
                             MouseButton::Right,
                             cx.listener(|this, event: &MouseDownEvent, window, cx| {
                                 if this.computer.is_none() {
+                                    this.deselect(cx);
                                     this.open_menu(event.position, false, window, cx);
                                 }
                             }),
@@ -2605,18 +2646,23 @@ fn breadcrumbs(dir: &Path) -> Vec<(String, PathBuf)> {
 
 /// Reads what the preview pane shows about `entry`. Runs off the UI thread: a folder's items
 /// are counted and a text file's start is read.
+/// What sort of thing an entry is, in words, from its name alone.
+fn describe_kind(entry: &Entry, mime: Option<&str>) -> Option<String> {
+    if entry.is_dir() {
+        return Some("Folder".to_string());
+    }
+    mime.map(|m| toca_core::mime::describe(m).unwrap_or_else(|| m.to_string()))
+}
+
+fn is_image(mime: Option<&str>) -> bool {
+    mime.is_some_and(|m| m.starts_with("image/"))
+}
+
 fn read_preview(entry: &Entry, mime: Option<String>) -> PreviewInfo {
-    let kind = if entry.is_dir() {
-        Some("Folder".to_string())
-    } else {
-        mime.as_deref().map(|m| toca_core::mime::describe(m).unwrap_or_else(|| m.to_string()))
-    };
-    let image = mime.as_deref().is_some_and(|m| m.starts_with("image/"));
     PreviewInfo {
         path: entry.path.clone(),
         modified: entry.modified,
-        kind,
-        dimensions: image.then(|| thumbnails::image_size(&entry.path)).flatten(),
+        dimensions: is_image(mime.as_deref()).then(|| thumbnails::image_size(&entry.path)).flatten(),
         text: (!entry.is_dir() && textual(mime.as_deref(), entry.size)).then(|| read_text(&entry.path)).flatten(),
         items: entry.is_dir().then(|| std::fs::read_dir(&entry.path).map(|d| d.count()).ok()).flatten(),
     }
@@ -2667,6 +2713,17 @@ pub fn folder_name(dir: &Path) -> String {
         return "Home".into();
     }
     dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| dir.display().to_string())
+}
+
+/// The size an entry's icon is drawn at in a square of this side.
+fn icon_text(side: f32, theme: &Theme) -> Pixels {
+    if side > 24. { px(side * 0.6) } else { theme.text_size }
+}
+
+/// The column for icons in squares of this side: the square, or wider where the font draws one
+/// of the icons wider, so every icon in it is centred in the same place.
+fn icon_column(side: f32, theme: &Theme) -> Pixels {
+    px(side).max(icons::entry_column(icon_text(side, theme), theme))
 }
 
 fn git_color(state: FileState, theme: &Theme) -> Hsla {

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, DragMoveEvent, Entity, Focusable, MouseButton, NavigationDirection,
-    Subscription, Window, actions, div, prelude::*, px,
+    Pixels, Subscription, Window, actions, div, prelude::*, px,
 };
 use toca_core::{
     layout as widths,
@@ -248,8 +248,17 @@ impl Workspace {
 
     /// Above the drives, the way into the Computer view, which lists them with how full each
     /// one is.
+    /// The sidebar's icons share a column as wide as the widest of them, so each is centred in
+    /// the same place.
+    fn icon_column(&self, theme: &Theme) -> Pixels {
+        let places = self.places.folders.iter().chain(&self.places.bookmarks).chain(&self.places.drives);
+        let widest = theme.ink.widest(places.map(|place| icons::place(place.kind)).chain([icons::COMPUTER]));
+        px(16.).max(theme.text_size * widest)
+    }
+
     fn render_computer_row(&self, active: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<Theme>().clone();
+        let icon_column = self.icon_column(&theme);
         div()
             .id("computer")
             .h(px(28.))
@@ -269,12 +278,12 @@ impl Workspace {
             }))
             .child(
                 div()
-                    .w(px(16.))
+                    .w(icon_column)
                     .flex()
                     .flex_shrink_0()
                     .justify_center()
                     .text_color(if active { theme.accent } else { theme.muted })
-                    .child(icons::COMPUTER),
+                    .child(icons::glyph(icons::COMPUTER, theme.text_size, &theme)),
             )
             .child("Computer")
     }
@@ -288,6 +297,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Div {
         let theme = cx.global::<Theme>().clone();
+        let icon_column = self.icon_column(&theme);
         div()
             .flex()
             .flex_col()
@@ -325,12 +335,12 @@ impl Workspace {
                     )
                     .child(
                         div()
-                            .w(px(16.))
+                            .w(icon_column)
                             .flex()
                             .flex_shrink_0()
                             .justify_center()
                             .text_color(if active { theme.accent } else { theme.muted })
-                            .child(icons::place(place.kind)),
+                            .child(icons::glyph(icons::place(place.kind), theme.text_size, &theme)),
                     )
                     .child(div().min_w_0().truncate().child(place.label.clone()))
             }))

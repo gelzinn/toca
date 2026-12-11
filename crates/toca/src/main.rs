@@ -4,6 +4,7 @@ mod desktop_watch;
 mod dev_tools;
 mod file_ops;
 mod icons;
+mod ink;
 mod layout;
 mod mount_watch;
 mod shortcuts;

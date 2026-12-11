@@ -15,4 +15,5 @@ jiff = "0.2"
 log = "0.4"
 notify = "8"
 toca-core = { version = "0.1.0", path = "../toca-core" }
+ttf-parser = "0.25"
 unicode-segmentation = "1"

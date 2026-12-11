@@ -1,9 +1,11 @@
 //! The window's colors, corners and type, taken from the desktop.
 
-use std::process::Command;
+use std::{process::Command, sync::Arc};
 
 use gpui::{Global, Hsla, Pixels, SharedString, px, rgb};
 use toca_core::theme::{Hue, Palette, Rgb, mix};
+
+use crate::ink::GlyphInk;
 
 #[derive(Clone)]
 pub struct Theme {
@@ -20,6 +22,8 @@ pub struct Theme {
     pub radius: Pixels,
     pub font: SharedString,
     pub text_size: Pixels,
+    /// Where the font draws its icons, to centre them by.
+    pub ink: Arc<GlyphInk>,
     palette: Palette,
 }
 
@@ -45,13 +49,16 @@ impl Theme {
             radius: px(rounding),
             font,
             text_size: px(13.),
+            ink: Arc::default(),
             palette,
         }
     }
 
     /// The desktop as it is now: the Omarchy palette, Hyprland's rounding and Omarchy's font.
     pub fn from_desktop() -> Self {
-        Self::new(toca_core::theme::load(), hyprland_rounding(), omarchy_font())
+        let font = omarchy_font();
+        let ink = Arc::new(GlyphInk::load(&font));
+        Self { ink, ..Self::new(toca_core::theme::load(), hyprland_rounding(), font) }
     }
 
     /// Small things (rows, buttons) round less than the window, or they turn into pills when
