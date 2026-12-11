@@ -380,8 +380,16 @@ impl Workspace {
         // and typing another name drops the question.
         if let Some(target) = &chooser.replacing {
             let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            // A file a search found is somewhere else than the folder on screen: say where.
+            let question = match target.parent().filter(|parent| *parent != browser.dir()) {
+                Some(parent) => {
+                    let folder = address::folder_name(parent, &places::home());
+                    format!("“{name}” already exists in {folder}. Replace it?")
+                }
+                None => format!("“{name}” already exists. Replace it?"),
+            };
             return Some(
-                bar.child(div().flex_shrink_0().child(format!("“{name}” already exists. Replace it?")))
+                bar.child(div().flex_shrink_0().child(question))
                     .child(cancel.on_click(cx.listener(|this, _, _, cx| this.cancel(cx))))
                     .child(button("chooser-replace", "Replace".into(), true).on_click(cx.listener(|this, _, _, cx| {
                         let target = this.chooser.as_ref().and_then(|c| c.replacing.clone());
