@@ -21,7 +21,7 @@ import struct
 import sys
 import time
 
-BUTTONS = {"left": 0x110, "right": 0x111, "middle": 0x112}
+BUTTONS = {"left": 0x110, "right": 0x111, "middle": 0x112, "back": 0x113, "forward": 0x114}
 
 
 def wl_string(text):

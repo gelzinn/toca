@@ -1180,7 +1180,7 @@ impl Browser {
         }
     }
 
-    fn go_history(&mut self, backwards: bool, cx: &mut Context<Self>) {
+    pub fn go_history(&mut self, backwards: bool, cx: &mut Context<Self>) {
         let target = if backwards { self.back.pop() } else { self.forward.pop() };
         let Some(target) = target else { return };
         self.leave();
@@ -1295,7 +1295,15 @@ impl Browser {
                             .size(px(20.))
                             .flex_shrink_0()
                             .child(img(image).size_full().object_fit(ObjectFit::Cover).rounded(px(3.))),
-                        None => div().w(px(20.)).flex_shrink_0().text_color(tint).child(glyph),
+                        // Glyphs are narrower than the box a thumbnail fills, so they sit in its middle.
+                        None => div()
+                            .size(px(20.))
+                            .flex()
+                            .flex_shrink_0()
+                            .items_center()
+                            .justify_center()
+                            .text_color(tint)
+                            .child(glyph),
                     })
                     .child(match self.renaming.as_ref().filter(|r| r.path == entry.path) {
                         Some(renaming) => div()

@@ -3,8 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, DragMoveEvent, Entity, Focusable, MouseButton, Subscription, Window,
-    actions, div, prelude::*, px,
+    AnyElement, App, ClickEvent, Context, Div, DragMoveEvent, Entity, Focusable, MouseButton, NavigationDirection,
+    Subscription, Window, actions, div, prelude::*, px,
 };
 use toca_core::{
     panels as widths,
@@ -272,7 +272,9 @@ impl Workspace {
             .child(
                 div()
                     .w(px(16.))
+                    .flex()
                     .flex_shrink_0()
+                    .justify_center()
                     .text_color(if active { theme.accent } else { theme.muted })
                     .child(icons::COMPUTER),
             )
@@ -326,7 +328,9 @@ impl Workspace {
                     .child(
                         div()
                             .w(px(16.))
+                            .flex()
                             .flex_shrink_0()
+                            .justify_center()
                             .text_color(if active { theme.accent } else { theme.muted })
                             .child(icons::place(place.kind)),
                     )
@@ -432,6 +436,15 @@ impl Render for Workspace {
                 cx.notify();
             }))
             .on_drop(cx.listener(|_, _: &Resizing, _, cx| panels::save(cx)))
+            // The mouse's side buttons go back and forward wherever the pointer is in the window.
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Back),
+                cx.listener(|this, _, _, cx| this.active_browser().update(cx, |b, cx| b.go_history(true, cx))),
+            )
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Forward),
+                cx.listener(|this, _, _, cx| this.active_browser().update(cx, |b, cx| b.go_history(false, cx))),
+            )
             .child(sidebar)
             .child(content)
             .children(preview)
