@@ -41,7 +41,9 @@ impl Render for Browser {
         } else if let Some(search) = &self.search {
             if search.hits.is_empty() {
                 let typed = !search.input.read(cx).text().trim().is_empty();
-                let place = breadcrumbs(&self.dir).pop().map_or_else(String::new, |(label, _)| label);
+                let place = toca_core::address::breadcrumbs(&self.dir, &places::home())
+                    .pop()
+                    .map_or_else(String::new, |(label, _)| label);
                 let left_out = if self.show_hidden {
                     ""
                 } else {

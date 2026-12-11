@@ -33,7 +33,7 @@ use toca_core::{
     places,
     search::{self, Hit, Query},
     theme::Hue,
-    thumbnails::{self, Size},
+    thumbnails::Size,
     trash,
 };
 
@@ -70,13 +70,12 @@ mod view;
 
 // What the parts keep in the view's state, and the helpers more than one of them uses.
 use self::{
-    address::{LocationEdit, breadcrumbs, folder_name},
-    files::{Renaming, describe_io_error},
+    address::LocationEdit,
+    files::Renaming,
     find::Search,
     folder_sizes::SizeJob,
     items::icon_column,
     menus::Menu,
-    preview::PreviewInfo,
     repo::git_color,
     view::{GRID_EXTRA, GRID_ICON, GRID_TILE, LIST_HEIGHT, ROW_HEIGHT},
 };
@@ -209,7 +208,7 @@ pub struct Browser {
     columns: usize,
     /// File types by name, for the filter.
     mimes: Arc<thumbs::Shared>,
-    preview: Option<PreviewInfo>,
+    preview: Option<toca_core::preview::PreviewInfo>,
     /// The entry the preview is being read for, so a render doesn't start the same read twice.
     preview_loading: Option<PathBuf>,
     _preview_load: Option<Task<()>>,
@@ -296,7 +295,11 @@ impl Browser {
 
     /// What the tab and the window are called while this view is in front.
     pub fn title(&self) -> String {
-        if self.computer.is_some() { "Computer".into() } else { folder_name(&self.dir) }
+        if self.computer.is_some() {
+            "Computer".into()
+        } else {
+            toca_core::address::folder_name(&self.dir, &places::home())
+        }
     }
 }
 

@@ -135,7 +135,7 @@ impl Browser {
             }
             Err(error) => {
                 self.entries = Arc::default();
-                self.error = Some(describe_io_error(&error).into());
+                self.error = Some(fmt::folder_error(&error).into());
             }
         }
         self.refilter(focus);

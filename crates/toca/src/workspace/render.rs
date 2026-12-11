@@ -1,0 +1,94 @@
+//! The window as a whole: the sidebar, the tabs over the open folder, and the preview.
+
+use gpui::{Context, DragMoveEvent, Focusable, MouseButton, NavigationDirection, Window, div, prelude::*, px};
+
+use super::{
+    CloseTab, NewTab, NextTab, PrevTab, ShowShortcuts, Workspace,
+    resize::{self, Edge, Resizing, resize_handle},
+};
+use crate::{layout, theme::Theme};
+
+impl Render for Workspace {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.global::<Theme>().clone();
+        let browser = self.active_browser().clone();
+        if std::mem::take(&mut self.focus_active) {
+            browser.read(cx).focus_handle(cx).focus(window, cx);
+        }
+        let computer = browser.read(cx).showing_computer();
+        let current = (!computer).then(|| browser.read(cx).dir().to_path_buf());
+        window.set_window_title(&browser.read(cx).title());
+
+        let window_layout = layout::get(cx);
+        let widths = window_layout.saved;
+        let previewing = window_layout.preview && !computer;
+        let sidebar = div()
+            .relative()
+            .w(px(widths.sidebar))
+            .flex_shrink_0()
+            .h_full()
+            .child(self.render_sidebar(current.as_deref(), computer, cx))
+            .child(resize_handle(Edge::Sidebar, &theme));
+        // The preview mirrors the sidebar: the same full height and background, on the right.
+        let preview = previewing.then(|| {
+            let contents = browser.update(cx, |browser, cx| browser.render_preview(cx));
+            div()
+                .relative()
+                .w(px(widths.preview))
+                .flex_shrink_0()
+                .h_full()
+                .bg(theme.surface)
+                .border_l_1()
+                .border_color(theme.border)
+                .child(contents)
+                .child(resize_handle(Edge::Preview, &theme))
+        });
+
+        let content = div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .when(self.tabs.len() > 1, |content| content.child(self.render_tabs(cx)))
+            .child(div().flex_1().min_h_0().child(browser));
+
+        div()
+            .key_context("Workspace")
+            .on_action(cx.listener(|this, _: &NewTab, _, cx| {
+                let dir = this.active_browser().read(cx).dir().to_path_buf();
+                this.open_tab(dir, true, cx);
+            }))
+            .on_action(cx.listener(|this, _: &CloseTab, window, cx| this.close_tab(this.active, window, cx)))
+            .on_action(cx.listener(|this, _: &NextTab, _, cx| this.activate(this.active + 1, cx)))
+            .on_action(cx.listener(|this, _: &PrevTab, _, cx| this.activate(this.active + this.tabs.len() - 1, cx)))
+            .on_action(cx.listener(|this, _: &ShowShortcuts, window, cx| this.toggle_shortcuts(window, cx)))
+            .relative()
+            .size_full()
+            .flex()
+            .bg(theme.bg)
+            .text_color(theme.fg)
+            .font_family(theme.font.clone())
+            .text_size(theme.text_size)
+            .on_drag_move(cx.listener(|_, event: &DragMoveEvent<Resizing>, window, cx| {
+                resize::follow(event, window, cx);
+                cx.notify();
+            }))
+            .on_drop(cx.listener(|_, _: &Resizing, _, cx| layout::save(cx)))
+            // The mouse's side buttons go back and forward wherever the pointer is in the window.
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Back),
+                cx.listener(|this, _, _, cx| this.active_browser().update(cx, |b, cx| b.go_history(true, cx))),
+            )
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Forward),
+                cx.listener(|this, _, _, cx| this.active_browser().update(cx, |b, cx| b.go_history(false, cx))),
+            )
+            .child(sidebar)
+            .child(content)
+            .children(preview)
+            .when_some(self.shortcuts.as_ref(), |root, (view, _)| {
+                root.child(div().absolute().inset_0().child(view.clone()))
+            })
+    }
+}

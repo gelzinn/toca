@@ -2,6 +2,7 @@
 //! the Omarchy theme, and handing files to other programs. The GUI crate draws on top of this,
 //! and every piece here is tested without a display.
 
+pub mod address;
 pub mod drives;
 pub mod fmt;
 pub mod git;
@@ -12,6 +13,7 @@ pub mod mime;
 pub mod natural;
 pub mod ops;
 pub mod places;
+pub mod preview;
 pub mod search;
 pub mod settings;
 pub mod store;

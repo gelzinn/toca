@@ -45,6 +45,15 @@ fn relative(zoned: &Zoned, today: Date) -> String {
     }
 }
 
+/// Why a folder couldn't be opened, in words for the status line.
+pub fn folder_error(error: &std::io::Error) -> String {
+    match error.kind() {
+        std::io::ErrorKind::PermissionDenied => "You don't have permission to open this folder".into(),
+        std::io::ErrorKind::NotFound => "This folder no longer exists".into(),
+        _ => error.to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -68,5 +77,16 @@ mod tests {
         assert_eq!(relative(&at("2026-12-10T23:59:00-03:00[-03:00]"), now.date()), "Yesterday 23:59");
         assert_eq!(relative(&at("2026-03-02T14:00:00-03:00[-03:00]"), now.date()), "2 Mar 14:00");
         assert_eq!(relative(&at("2024-07-30T14:00:00-03:00[-03:00]"), now.date()), "30 Jul 2024");
+    }
+
+    #[test]
+    fn folder_errors() {
+        use std::io::{Error, ErrorKind};
+        assert_eq!(folder_error(&Error::from(ErrorKind::NotFound)), "This folder no longer exists");
+        assert_eq!(
+            folder_error(&Error::from(ErrorKind::PermissionDenied)),
+            "You don't have permission to open this folder"
+        );
+        assert_eq!(folder_error(&Error::other("disk on fire")), "disk on fire");
     }
 }

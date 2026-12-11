@@ -38,7 +38,9 @@ impl Browser {
             input.read(cx).focus_handle(cx).focus(window, cx);
             return;
         }
-        let place = breadcrumbs(&self.dir).pop().map_or_else(String::new, |(label, _)| label);
+        let place = toca_core::address::breadcrumbs(&self.dir, &places::home())
+            .pop()
+            .map_or_else(String::new, |(label, _)| label);
         let input = cx.new(|cx| TextInput::new(format!("Search in {place}"), cx));
         let events = cx.subscribe(&input, |this, _, event: &InputEvent, cx| match event {
             InputEvent::Changed => this.run_search(cx),

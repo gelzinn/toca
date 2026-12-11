@@ -182,11 +182,3 @@ impl Browser {
         }
     }
 }
-
-pub(super) fn describe_io_error(error: &std::io::Error) -> String {
-    match error.kind() {
-        std::io::ErrorKind::PermissionDenied => "You don't have permission to open this folder".into(),
-        std::io::ErrorKind::NotFound => "This folder no longer exists".into(),
-        _ => error.to_string(),
-    }
-}

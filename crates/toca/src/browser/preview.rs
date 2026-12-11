@@ -5,19 +5,6 @@ use super::*;
 /// Moving through a list with the arrow held down doesn't read every file it passes: the
 /// preview waits for the selection to rest.
 pub(super) const PREVIEW_DELAY: Duration = Duration::from_millis(70);
-/// How much of a text file the preview reads and shows.
-pub(super) const PREVIEW_BYTES: usize = 8 * 1024;
-pub(super) const PREVIEW_LINES: usize = 60;
-
-/// What the preview pane knows about the selected entry beyond its listing: read from disk off
-/// the UI thread.
-pub(super) struct PreviewInfo {
-    path: PathBuf,
-    modified: Option<std::time::SystemTime>,
-    dimensions: Option<(u32, u32)>,
-    text: Option<Vec<String>>,
-    items: Option<usize>,
-}
 
 impl Browser {
     /// Starts reading what the preview shows for the selected entry, if it isn't already.
@@ -35,7 +22,7 @@ impl Browser {
         let mime = self.thumbs.read(cx).mime_for(&entry.name).map(str::to_string);
         self._preview_load = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(PREVIEW_DELAY).await;
-            let info = cx.background_spawn(async move { read_preview(&entry, mime) }).await;
+            let info = cx.background_spawn(async move { toca_core::preview::read(&entry, mime.as_deref()) }).await;
             this.update(cx, |this, cx| {
                 this.preview_loading = None;
                 this.preview = Some(info);
@@ -96,7 +83,7 @@ impl Browser {
             (None, None) => "\u{a0}".to_string(),
         };
         let mut facts: Vec<(&str, String)> = Vec::new();
-        if let Some(kind) = describe_kind(&entry, mime.as_deref()) {
+        if let Some(kind) = toca_core::preview::describe_kind(&entry, mime.as_deref()) {
             facts.push(("Kind", kind));
         }
         if entry.is_dir() {
@@ -108,7 +95,7 @@ impl Browser {
         } else {
             facts.push(("Size", fmt::size(entry.size)));
         }
-        if is_image(mime.as_deref()) {
+        if toca_core::preview::is_image(mime.as_deref()) {
             facts.push(("Dimensions", later(info.and_then(|i| i.dimensions).map(|(w, h)| format!("{w} × {h}")))));
         }
         if let Some(modified) = entry.modified {
@@ -127,68 +114,4 @@ impl Browser {
             })),
         )
     }
-}
-
-/// Reads what the preview pane shows about `entry`. Runs off the UI thread: a folder's items
-/// are counted and a text file's start is read.
-/// What sort of thing an entry is, in words, from its name alone.
-pub(super) fn describe_kind(entry: &Entry, mime: Option<&str>) -> Option<String> {
-    if entry.is_dir() {
-        return Some("Folder".to_string());
-    }
-    mime.map(|m| toca_core::mime::describe(m).unwrap_or_else(|| m.to_string()))
-}
-
-pub(super) fn is_image(mime: Option<&str>) -> bool {
-    mime.is_some_and(|m| m.starts_with("image/"))
-}
-
-pub(super) fn read_preview(entry: &Entry, mime: Option<String>) -> PreviewInfo {
-    PreviewInfo {
-        path: entry.path.clone(),
-        modified: entry.modified,
-        dimensions: is_image(mime.as_deref()).then(|| thumbnails::image_size(&entry.path)).flatten(),
-        text: (!entry.is_dir() && textual(mime.as_deref(), entry.size)).then(|| read_text(&entry.path)).flatten(),
-        items: entry.is_dir().then(|| std::fs::read_dir(&entry.path).map(|d| d.count()).ok()).flatten(),
-    }
-}
-
-/// Types worth showing as text. A file of no known type gets a look too, if it's small: a
-/// dotfile or a `LICENSE` is text more often than not, and a NUL byte gives a binary away.
-pub(super) fn textual(mime: Option<&str>, size: u64) -> bool {
-    match mime {
-        Some(m) => {
-            m.starts_with("text/")
-                || matches!(
-                    m,
-                    "application/json"
-                        | "application/xml"
-                        | "application/toml"
-                        | "application/x-shellscript"
-                        | "application/x-yaml"
-                        | "application/yaml"
-                        | "application/javascript"
-                        | "application/sql"
-                        | "application/x-desktop"
-                        | "application/x-wine-extension-ini"
-                )
-        }
-        None => size <= 1024 * 1024,
-    }
-}
-
-pub(super) fn read_text(path: &Path) -> Option<Vec<String>> {
-    use std::io::Read;
-    let mut bytes = Vec::with_capacity(PREVIEW_BYTES);
-    std::fs::File::open(path).ok()?.take(PREVIEW_BYTES as u64).read_to_end(&mut bytes).ok()?;
-    if bytes.contains(&0) {
-        return None;
-    }
-    // The read may have cut a character in two at the end; what's before it is shown.
-    let text = match std::str::from_utf8(&bytes) {
-        Ok(text) => text,
-        Err(error) if error.error_len().is_none() => std::str::from_utf8(&bytes[..error.valid_up_to()]).ok()?,
-        Err(_) => return None,
-    };
-    Some(text.lines().take(PREVIEW_LINES).map(|line| line.replace('\t', "    ").chars().take(200).collect()).collect())
 }

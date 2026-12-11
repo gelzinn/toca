@@ -50,7 +50,7 @@ impl Browser {
         if typed.is_empty() {
             return self.end_location_edit(window, cx);
         }
-        let path = places::resolve_typed(&typed, &self.dir, &places::home());
+        let path = toca_core::address::resolve_typed(&typed, &self.dir, &places::home());
         match std::fs::metadata(&path) {
             Ok(meta) if meta.is_dir() => {
                 self.end_location_edit(window, cx);
@@ -69,7 +69,7 @@ impl Browser {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 self.flash(format!("Nothing at {}", path.display()), cx)
             }
-            Err(error) => self.flash(format!("Can't open {}: {}", path.display(), describe_io_error(&error)), cx),
+            Err(error) => self.flash(format!("Can't open {}: {}", path.display(), fmt::folder_error(&error)), cx),
         }
     }
 
@@ -131,7 +131,7 @@ impl Browser {
         if self.computer.is_some() {
             return row.child(crumb(("crumb", 0), "Computer".into(), true));
         }
-        let trail = breadcrumbs(&self.dir);
+        let trail = toca_core::address::breadcrumbs(&self.dir, &places::home());
         // The font is monospaced, so the width a crumb takes is close to its length in
         // characters; what's left of the window for the bar decides how many fit.
         let char_width = f32::from(theme.text_size) * 0.6;
@@ -172,27 +172,4 @@ impl Browser {
         }
         row
     }
-}
-
-/// The path as clickable pieces. Inside the home folder it starts at "~", which is shorter and
-/// is where nearly everything the user opens lives.
-pub(super) fn breadcrumbs(dir: &Path) -> Vec<(String, PathBuf)> {
-    let home = places::home();
-    let (mut path, rest, first) = match dir.strip_prefix(&home) {
-        Ok(rest) => (home.clone(), rest.to_path_buf(), "~".to_string()),
-        Err(_) => (PathBuf::from("/"), dir.strip_prefix("/").unwrap_or(dir).to_path_buf(), "/".to_string()),
-    };
-    let mut crumbs = vec![(first, path.clone())];
-    for part in rest.components() {
-        path.push(part);
-        crumbs.push((part.as_os_str().to_string_lossy().into_owned(), path.clone()));
-    }
-    crumbs
-}
-
-pub fn folder_name(dir: &Path) -> String {
-    if dir == places::home() {
-        return "Home".into();
-    }
-    dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| dir.display().to_string())
 }
