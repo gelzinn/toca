@@ -20,8 +20,9 @@ sidebar of places, driven from the keyboard, following the desktop's theme as it
 - **An address bar.** Each step of the path is a button; a click anywhere else in the bar
   turns it into the full path, selected, to copy or to replace with where to go (`~`, `..`
   and paths of files work too).
-- **Fast search.** `/` finds files by name anywhere below the open folder as you type,
-  skipping what git ignores until Ctrl+H asks for everything.
+- **Fast search.** The glass beside the address bar, `/` or Ctrl+F turns the bar into a search
+  that finds files by name anywhere below the open folder as you type, skipping what git
+  ignores until Ctrl+H asks for everything.
 - **Computer.** Every drive, with how full it is, as one view; mounted ones show up and go
   away as they're plugged in and out.
 - **For developers.** Open a terminal or an editor (Cursor, Zed, VS Code, or Omarchy's own)
@@ -37,7 +38,11 @@ sidebar of places, driven from the keyboard, following the desktop's theme as it
   every program opens to pick a file or choose where to save one: the same folder view and
   sidebar, showing only what the program can take, with its file types to choose between. In
   a save dialog the name field has the keyboard; Enter saves, and a name that's taken asks
-  first. Ctrl+Enter takes what's selected without opening it, and Esc cancels.
+  first. Ctrl+Enter takes what's selected without opening it, and Esc cancels. Ctrl+F searches
+  from any dialog, through its file types, and a file found deep down is saved over where it
+  is. When a program takes several files, Ctrl and Shift with a click or an arrow, or Ctrl+A,
+  pick more than one; the options a program adds, such as "Open read-only", sit above the
+  buttons. If toca's dialog can't open, the request goes on to Folio's, or else GTK's.
 
 ## Shortcuts
 
@@ -94,7 +99,7 @@ Hyprland), then restart the portal:
 
 ```ini
 [preferred]
-org.freedesktop.impl.portal.FileChooser=toca;gtk
+org.freedesktop.impl.portal.FileChooser=toca;folio;gtk
 ```
 
 ```sh
