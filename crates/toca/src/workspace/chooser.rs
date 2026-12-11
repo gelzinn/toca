@@ -80,6 +80,7 @@ impl Workspace {
             multiple: request.multiple && request.mode == Mode::Open,
             filters: request.filters.clone(),
             filter: request.current_filter.or((!request.filters.is_empty()).then_some(0)),
+            choices: request.choices.clone(),
         };
         this.active_browser().update(cx, |browser, cx| browser.set_picking(picking, cx));
         let mut subscriptions = Vec::new();
@@ -219,15 +220,85 @@ impl Workspace {
     /// Writes the answer and ends the process; the service reads it once the process is gone.
     fn finish(&mut self, picked: Vec<PathBuf>, cx: &mut Context<Self>) -> ! {
         let Some(chooser) = &self.chooser else { leave() };
-        let filter = self.active_browser().read(cx).pick_filter();
-        let reply = chooser.request.reply(&picked, filter);
+        let browser = self.active_browser().read(cx);
+        let reply = chooser.request.reply(&picked, browser.pick_filter(), browser.choices());
         if let Err(error) = chooser::write(&chooser::reply_file(&chooser.exchange), &reply) {
             eprintln!("toca: couldn't write the answer: {error}");
         }
         leave();
     }
 
+    /// The bar under the folder view, and the program's own options above it, when it adds some.
     pub(super) fn render_chooser_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let bar = self.render_chooser_buttons(cx)?;
+        let choices = self.active_browser().read(cx).choices();
+        if choices.is_empty() {
+            return Some(bar);
+        }
+        let theme = cx.global::<Theme>().clone();
+        let mut strip = div()
+            .min_h(px(40.))
+            .px_3()
+            .py_1()
+            .gap_x_4()
+            .flex()
+            .flex_wrap()
+            .flex_shrink_0()
+            .items_center()
+            .border_t_1()
+            .border_color(theme.border)
+            .bg(theme.surface);
+        for (ix, choice) in choices.iter().enumerate() {
+            let control = div()
+                .id(("chooser-choice", ix))
+                .h(px(28.))
+                .px_1p5()
+                .gap_2()
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .rounded(theme.small_radius())
+                .cursor_pointer()
+                .hover(|b| b.bg(theme.hover));
+            strip = strip.child(if choice.is_checkbox() {
+                let checked = choice.checked();
+                let tick = div()
+                    .size(px(16.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(3.))
+                    .border_1()
+                    .text_size(px(10.))
+                    .map(|b| match checked {
+                        true => b
+                            .bg(theme.accent)
+                            .border_color(theme.accent)
+                            .text_color(theme.on_accent)
+                            .child(icons::CHECK),
+                        false => b.border_color(theme.muted),
+                    });
+                control
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.active_browser().update(cx, |browser, cx| browser.toggle_choice(ix, cx));
+                    }))
+                    .child(tick)
+                    .child(choice.label.clone())
+            } else {
+                control
+                    .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                        this.active_browser()
+                            .update(cx, |browser, cx| browser.open_choice_menu(ix, event.position(), window, cx));
+                    }))
+                    .child(div().text_color(theme.muted).child(format!("{}:", choice.label)))
+                    .child(choice.selected_label().to_string())
+                    .child(div().text_color(theme.muted).child(icons::DROPDOWN))
+            });
+        }
+        Some(div().flex().flex_col().flex_shrink_0().child(strip).child(bar).into_any_element())
+    }
+
+    fn render_chooser_buttons(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let chooser = self.chooser.as_ref()?;
         let theme = cx.global::<Theme>().clone();
         let browser = self.active_browser().read(cx);

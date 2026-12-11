@@ -23,7 +23,7 @@ use gpui::{
 use jiff::Zoned;
 use notify::{EventKind, RecursiveMode, Watcher};
 use toca_core::{
-    chooser::FileFilter,
+    chooser::{Choice, FileFilter},
     drives::{self, Drive},
     fmt,
     git::{self, FileState, RepoStatus},

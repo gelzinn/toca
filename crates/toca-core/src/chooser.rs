@@ -41,6 +41,49 @@ impl FileFilter {
     }
 }
 
+/// An option a program adds to the dialog, whose value goes back with the files: a checkbox,
+/// "Open read-only", or a value to pick from a list, "Encoding".
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Choice {
+    pub id: String,
+    pub label: String,
+    /// The values to pick from, as an id and a label. A checkbox has none: its value is "true"
+    /// or "false".
+    pub options: Vec<(String, String)>,
+    pub selected: String,
+}
+
+impl Choice {
+    /// The choice as offered, with a value it can take: the program's, when it's one, or else
+    /// the first in the list, or a checkbox left clear.
+    pub fn new(id: &str, label: &str, options: Vec<(String, String)>, initial: &str) -> Self {
+        let selected = match options.first() {
+            None if initial == "true" => "true".to_string(),
+            None => "false".to_string(),
+            Some(_) if options.iter().any(|(id, _)| id == initial) => initial.to_string(),
+            Some((first, _)) => first.clone(),
+        };
+        Self { id: id.to_string(), label: label.to_string(), options, selected }
+    }
+
+    pub fn is_checkbox(&self) -> bool {
+        self.options.is_empty()
+    }
+
+    pub fn checked(&self) -> bool {
+        self.selected == "true"
+    }
+
+    pub fn toggle(&mut self) {
+        self.selected = (!self.checked()).to_string();
+    }
+
+    /// The label of the value in effect, from the list.
+    pub fn selected_label(&self) -> &str {
+        self.options.iter().find(|(id, _)| *id == self.selected).map_or("", |(_, label)| label)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Request {
     pub mode: Mode,
@@ -57,6 +100,8 @@ pub struct Request {
     pub name: Option<String>,
     /// The names a `SaveFiles` writes into the folder picked.
     pub files: Vec<String>,
+    #[serde(default)]
+    pub choices: Vec<Choice>,
 }
 
 impl Request {
@@ -72,6 +117,7 @@ impl Request {
             folder: None,
             name: None,
             files: Vec::new(),
+            choices: Vec::new(),
         }
     }
 
@@ -109,13 +155,18 @@ impl Request {
         self.folder.clone().filter(|f| f.is_absolute() && f.is_dir()).unwrap_or_else(|| fallback.to_path_buf())
     }
 
-    /// What goes back for the paths picked: for `SaveFiles`, the program's names in that folder.
-    pub fn reply(&self, picked: &[PathBuf], filter: Option<usize>) -> Reply {
+    /// What goes back for the paths picked, with the filter and each choice as they were left:
+    /// for `SaveFiles`, the program's names in that folder.
+    pub fn reply(&self, picked: &[PathBuf], filter: Option<usize>, choices: &[Choice]) -> Reply {
         let uris = match (self.mode, picked) {
             (Mode::SaveFiles, [folder]) => self.files.iter().map(|name| ops::file_uri(&folder.join(name))).collect(),
             _ => picked.iter().map(|path| ops::file_uri(path)).collect(),
         };
-        Reply { uris, filter: filter.filter(|&f| f < self.filters.len()) }
+        Reply {
+            uris,
+            filter: filter.filter(|&f| f < self.filters.len()),
+            choices: choices.iter().map(|c| (c.id.clone(), c.selected.clone())).collect(),
+        }
     }
 }
 
@@ -124,6 +175,9 @@ impl Request {
 pub struct Reply {
     pub uris: Vec<String>,
     pub filter: Option<usize>,
+    /// Each choice's id and its value.
+    #[serde(default)]
+    pub choices: Vec<(String, String)>,
 }
 
 /// The two files between the service and the chooser, in a folder the service makes for one
@@ -292,15 +346,41 @@ mod tests {
     fn replies() {
         let mut request = Request::new(Mode::SaveFiles, "Save");
         request.files = vec!["a b.txt".into(), "c.txt".into()];
-        let reply = request.reply(&[PathBuf::from("/tmp/out")], Some(3));
+        let reply = request.reply(&[PathBuf::from("/tmp/out")], Some(3), &[]);
         assert_eq!(reply.uris, ["file:///tmp/out/a%20b.txt", "file:///tmp/out/c.txt"]);
         assert_eq!(reply.filter, None);
         let open = Request::new(Mode::Open, "Open");
-        assert_eq!(open.reply(&[PathBuf::from("/tmp/x.png")], None).uris, ["file:///tmp/x.png"]);
+        assert_eq!(open.reply(&[PathBuf::from("/tmp/x.png")], None, &[]).uris, ["file:///tmp/x.png"]);
         let dir = tempfile::tempdir().unwrap();
         write(&request_file(dir.path()), &request).unwrap();
         assert_eq!(read::<Request>(&request_file(dir.path())).unwrap(), request);
         assert!(read::<Reply>(&reply_file(dir.path())).is_err());
+    }
+
+    #[test]
+    fn choices_take_a_value_they_can_have() {
+        let utf = ("utf8".to_string(), "UTF-8".to_string());
+        let latin = ("latin1".to_string(), "Latin-1".to_string());
+        let encoding = Choice::new("encoding", "Encoding", vec![utf.clone(), latin.clone()], "latin1");
+        assert_eq!((encoding.selected.as_str(), encoding.selected_label()), ("latin1", "Latin-1"));
+        assert_eq!(Choice::new("encoding", "Encoding", vec![utf, latin], "").selected, "utf8");
+
+        let mut read_only = Choice::new("ro", "Open read-only", vec![], "");
+        assert!(read_only.is_checkbox() && !read_only.checked());
+        read_only.toggle();
+        assert_eq!(read_only.selected, "true");
+        assert!(Choice::new("ro", "Open read-only", vec![], "true").checked());
+
+        let mut request = Request::new(Mode::Open, "Open");
+        request.choices = vec![encoding.clone(), read_only.clone()];
+        let reply = request.reply(&[PathBuf::from("/tmp/x.txt")], None, &request.choices);
+        assert_eq!(reply.choices, [("encoding".into(), "latin1".into()), ("ro".into(), "true".into())]);
+        // A request written without choices reads as one with none.
+        let old: Request = serde_json::from_str(
+            &serde_json::to_string(&Request::new(Mode::Open, "Open")).unwrap().replace(",\"choices\":[]", ""),
+        )
+        .unwrap();
+        assert!(old.choices.is_empty());
     }
 
     #[test]

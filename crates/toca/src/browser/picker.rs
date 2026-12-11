@@ -12,6 +12,8 @@ pub struct Picking {
     /// The program's filters, and which one is in effect.
     pub filters: Vec<FileFilter>,
     pub filter: Option<usize>,
+    /// The options the program adds, as they're set.
+    pub choices: Vec<Choice>,
 }
 
 impl Browser {
@@ -22,6 +24,40 @@ impl Browser {
 
     pub fn pick_filter(&self) -> Option<usize> {
         self.picking.as_ref().and_then(|p| p.filter)
+    }
+
+    pub fn choices(&self) -> &[Choice] {
+        self.picking.as_ref().map_or(&[], |p| &p.choices)
+    }
+
+    /// A click on a checkbox the program added.
+    pub fn toggle_choice(&mut self, ix: usize, cx: &mut Context<Self>) {
+        if let Some(choice) = self.picking.as_mut().and_then(|p| p.choices.get_mut(ix)) {
+            choice.toggle();
+            cx.notify();
+        }
+    }
+
+    /// The values of a list the program added, to pick one.
+    pub fn open_choice_menu(
+        &mut self,
+        ix: usize,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(choice) = self.choices().get(ix) else { return };
+        let mut menu = MenuBuilder::default();
+        for (id, label) in &choice.options {
+            let id = id.clone();
+            menu.check(label.clone(), *id == choice.selected, None, move |this, _, cx| {
+                if let Some(choice) = this.picking.as_mut().and_then(|p| p.choices.get_mut(ix)) {
+                    choice.selected = id.clone();
+                }
+                cx.notify();
+            });
+        }
+        self.show_menu(menu, position, Anchor::BottomLeft, window, cx);
     }
 
     /// The entry selected, for the chooser around the view.

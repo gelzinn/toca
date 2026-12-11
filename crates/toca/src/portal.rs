@@ -19,11 +19,14 @@ use ashpd::{
     backend::{Builder, Result, file_chooser::FileChooserImpl, request::RequestImpl},
     desktop::{
         HandleToken,
-        file_chooser::{FileFilter as PortalFilter, OpenFileOptions, SaveFileOptions, SaveFilesOptions, SelectedFiles},
+        file_chooser::{
+            Choice as PortalChoice, FileFilter as PortalFilter, OpenFileOptions, SaveFileOptions, SaveFilesOptions,
+            SelectedFiles,
+        },
     },
 };
 use futures::task::{FutureObj, Spawn, SpawnError};
-use toca_core::chooser::{self, FileFilter, Mode, Reply, Request};
+use toca_core::chooser::{self, Choice, FileFilter, Mode, Reply, Request};
 
 pub const NAME: &str = "org.freedesktop.impl.portal.desktop.toca";
 /// D-Bus starts the service again for the next request, so it doesn't stay around for one.
@@ -134,6 +137,7 @@ impl FileChooserImpl for Chooser {
         request.directory = options.directory().unwrap_or(false);
         request.multiple = options.multiple().unwrap_or(false);
         request.folder = options.current_folder().map(|f| f.as_ref().to_path_buf());
+        request.choices = options.choices().iter().map(choice).collect();
         let filters = offered(options.filters(), options.current_filter(), &mut request);
         self.run(request, filters).await
     }
@@ -155,6 +159,7 @@ impl FileChooserImpl for Chooser {
             request.folder = file.parent().map(PathBuf::from).or(request.folder);
             request.name = file.file_name().map(|n| n.to_string_lossy().into_owned()).or(request.name);
         }
+        request.choices = options.choices().iter().map(choice).collect();
         let filters = offered(options.filters(), options.current_filter(), &mut request);
         self.run(request, filters).await
     }
@@ -175,6 +180,7 @@ impl FileChooserImpl for Chooser {
             .iter()
             .filter_map(|f| f.as_ref().file_name().map(|n| n.to_string_lossy().into_owned()))
             .collect();
+        request.choices = options.choices().iter().map(choice).collect();
         self.run(request, Vec::new()).await
     }
 }
@@ -197,6 +203,9 @@ impl Chooser {
                 let mut selected = SelectedFiles::default();
                 for uri in &reply.uris {
                     selected = selected.uri(Uri::parse(uri).map_err(|e| PortalError::Failed(e.to_string()))?);
+                }
+                for (id, value) in &reply.choices {
+                    selected = selected.choice(id, value);
                 }
                 Ok(selected.current_filter(reply.filter.and_then(|f| filters.get(f).cloned())))
             }
@@ -224,6 +233,11 @@ fn offered(filters: &[PortalFilter], current: Option<&PortalFilter>, request: &m
         request.choose_filter(filter(current));
     }
     offered
+}
+
+fn choice(portal: &PortalChoice) -> Choice {
+    let options = portal.pairs().into_iter().map(|(id, label)| (id.to_string(), label.to_string())).collect();
+    Choice::new(portal.id(), portal.label(), options, portal.initial_selection())
 }
 
 fn filter(portal: &PortalFilter) -> FileFilter {

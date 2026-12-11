@@ -4,7 +4,7 @@ use gpui::{
     App, Context, EventEmitter, FocusHandle, Focusable, KeyBinding, SharedString, Window, actions, div, prelude::*, px,
 };
 
-use crate::theme::Theme;
+use crate::{icons, theme::Theme};
 
 actions!(context_menu, [MenuNext, MenuPrev, MenuConfirm, MenuCancel]);
 
@@ -101,7 +101,7 @@ impl Render for ContextMenu {
                                         .w(px(12.))
                                         .flex_shrink_0()
                                         .text_color(theme.accent)
-                                        .child(if *checked == Some(true) { "\u{f00c}" } else { "" }),
+                                        .child(if *checked == Some(true) { icons::CHECK } else { "" }),
                                 )
                             })
                             .child(label.clone()),

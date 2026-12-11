@@ -306,6 +306,24 @@ def main():
             (code, results),
         )
 
+        # The program's own options go back with their values, set or as they came.
+        offered = [
+            ("ro", "Open read-only", [], "true"),
+            ("enc", "Encoding", [("utf8", "UTF-8"), ("latin1", "Latin-1")], ""),
+        ]
+        save = {
+            "current_folder": folder,
+            "current_name": GLib.Variant("s", "com opções.txt"),
+            "choices": GLib.Variant("a(ssa(ss)s)", offered),
+        }
+        session.type_keys(["Return"])
+        code, results = call(session, "SaveFile", ("Save", save), handle(14))
+        check(
+            "the program's options go back with the file",
+            code == 0 and results.get("choices") == [("ro", "true"), ("enc", "utf8")],
+            (code, results),
+        )
+
         # The caller withdraws a request while its window is open: it answers cancelled, and
         # the window's process is gone with it.
         answer = {}
