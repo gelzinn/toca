@@ -1,0 +1,128 @@
+//! A right-click menu: a short list of commands at the pointer, for the mouse or the keys.
+
+use gpui::{
+    App, Context, EventEmitter, FocusHandle, Focusable, KeyBinding, SharedString, Window, actions, div,
+    prelude::*, px,
+};
+
+use crate::theme::Theme;
+
+actions!(context_menu, [MenuNext, MenuPrev, MenuConfirm, MenuCancel]);
+
+pub enum MenuEvent {
+    /// The entry at this index was picked.
+    Confirm(usize),
+    Dismiss,
+}
+
+pub enum MenuItem {
+    Entry { label: SharedString, hint: Option<SharedString> },
+    Separator,
+}
+
+pub struct ContextMenu {
+    focus: FocusHandle,
+    items: Vec<MenuItem>,
+    selected: Option<usize>,
+}
+
+impl EventEmitter<MenuEvent> for ContextMenu {}
+
+impl Focusable for ContextMenu {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl ContextMenu {
+    pub fn new(items: Vec<MenuItem>, cx: &mut Context<Self>) -> Self {
+        Self { focus: cx.focus_handle(), items, selected: None }
+    }
+
+    /// Moves the highlight to the next entry in `direction`, past separators, wrapping around.
+    fn step(&mut self, direction: isize, cx: &mut Context<Self>) {
+        let entries: Vec<usize> =
+            (0..self.items.len()).filter(|&i| matches!(self.items[i], MenuItem::Entry { .. })).collect();
+        if entries.is_empty() {
+            return;
+        }
+        let at = self.selected.and_then(|s| entries.iter().position(|&e| e == s));
+        let next = match (at, direction > 0) {
+            (None, true) => 0,
+            (None, false) => entries.len() - 1,
+            (Some(at), true) => (at + 1) % entries.len(),
+            (Some(at), false) => (at + entries.len() - 1) % entries.len(),
+        };
+        self.selected = Some(entries[next]);
+        cx.notify();
+    }
+}
+
+impl Render for ContextMenu {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.global::<Theme>().clone();
+        let rows = self.items.iter().enumerate().map(|(ix, item)| match item {
+            MenuItem::Separator => div().my_1().h(px(1.)).bg(theme.border).into_any_element(),
+            MenuItem::Entry { label, hint } => {
+                let selected = self.selected == Some(ix);
+                div()
+                    .id(ix)
+                    .h(px(28.))
+                    .mx_1()
+                    .px_2()
+                    .gap_6()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .rounded(theme.small_radius())
+                    .cursor_pointer()
+                    .when(selected, |row| row.bg(theme.selection))
+                    .on_mouse_move(cx.listener(move |this, _, _, cx| {
+                        if this.selected != Some(ix) {
+                            this.selected = Some(ix);
+                            cx.notify();
+                        }
+                    }))
+                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(MenuEvent::Confirm(ix))))
+                    .child(label.clone())
+                    .children(hint.clone().map(|hint| div().text_size(px(11.)).text_color(theme.muted).child(hint)))
+                    .into_any_element()
+            }
+        });
+        div()
+            .key_context("ContextMenu")
+            .track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &MenuNext, _, cx| this.step(1, cx)))
+            .on_action(cx.listener(|this, _: &MenuPrev, _, cx| this.step(-1, cx)))
+            .on_action(cx.listener(|this, _: &MenuConfirm, _, cx| {
+                if let Some(ix) = this.selected {
+                    cx.emit(MenuEvent::Confirm(ix));
+                }
+            }))
+            .on_action(cx.listener(|_, _: &MenuCancel, _, cx| cx.emit(MenuEvent::Dismiss)))
+            .on_mouse_down_out(cx.listener(|_, _, _, cx| cx.emit(MenuEvent::Dismiss)))
+            .min_w(px(230.))
+            .py_1()
+            .flex()
+            .flex_col()
+            .bg(theme.surface)
+            .text_color(theme.fg)
+            .text_size(theme.text_size)
+            .font_family(theme.font.clone())
+            .border_1()
+            .border_color(theme.border)
+            .rounded(theme.radius.max(px(4.)))
+            .shadow_lg()
+            .children(rows)
+    }
+}
+
+pub fn bind_keys(cx: &mut App) {
+    let context = Some("ContextMenu");
+    cx.bind_keys([
+        KeyBinding::new("down", MenuNext, context),
+        KeyBinding::new("up", MenuPrev, context),
+        KeyBinding::new("enter", MenuConfirm, context),
+        KeyBinding::new("escape", MenuCancel, context),
+    ]);
+}

@@ -1,5 +1,7 @@
 mod browser;
+mod context_menu;
 mod desktop_watch;
+mod dev_tools;
 mod icons;
 mod mount_watch;
 mod text_input;
@@ -29,6 +31,8 @@ fn main() {
         desktop_watch::start(cx);
         mount_watch::start(cx);
         thumbs::init(cx);
+        dev_tools::init(cx);
+        context_menu::bind_keys(cx);
         bind_keys(cx);
         text_input::bind_keys(cx);
         cx.on_action(|_: &Quit, cx| cx.quit());
@@ -103,6 +107,11 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("alt-enter", Reveal, list),
         KeyBinding::new("space", TogglePreview, Some("Browser && !TextInput")),
         KeyBinding::new("f3", TogglePreview, list),
+        KeyBinding::new("ctrl-alt-t", OpenTerminal, list),
+        KeyBinding::new("ctrl-alt-e", OpenInEditor, list),
+        KeyBinding::new("ctrl-shift-c", CopyPath, list),
+        KeyBinding::new("shift-f10", OpenMenu, list),
+        KeyBinding::new("menu", OpenMenu, list),
         KeyBinding::new("ctrl-q", Quit, None),
         KeyBinding::new("ctrl-t", NewTab, Some("Workspace")),
         KeyBinding::new("ctrl-w", CloseTab, Some("Workspace")),

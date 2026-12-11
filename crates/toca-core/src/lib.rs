@@ -4,6 +4,7 @@
 
 pub mod drives;
 pub mod fmt;
+pub mod git;
 pub mod launch;
 pub mod listing;
 pub mod mime;

@@ -16,6 +16,7 @@ pub const CLOSE: &str = "\u{f00d}";
 pub const SEARCH: &str = "\u{f002}";
 pub const FOLDER: &str = "\u{f07b}";
 pub const COMPUTER: &str = "\u{f108}";
+pub const BRANCH: &str = "\u{e725}";
 const HARDDISK: &str = "\u{f02ca}";
 const USB_DRIVE: &str = "\u{f287}";
 const FOLDER_LINK: &str = "\u{f482}";

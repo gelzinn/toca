@@ -4,6 +4,7 @@ use std::{
     collections::HashMap,
     ops::Range,
     path::{Path, PathBuf},
+    rc::Rc,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -15,20 +16,26 @@ use futures::StreamExt;
 use gpui::{
     App, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent, MouseButton,
     ScrollStrategy, SharedString, Stateful, Subscription, Task, UniformListScrollHandle, Window,
-    ObjectFit, StyledImage, actions, div, img, prelude::*, px, relative, uniform_list,
+    ClipboardItem, Hsla, MouseDownEvent, ObjectFit, Pixels, Point, StyledImage, actions, anchored, deferred,
+    div, img, prelude::*, px, relative, uniform_list,
 };
 use jiff::Zoned;
 use notify::{EventKind, RecursiveMode, Watcher};
 use toca_core::{
     drives::{self, Drive},
-    fmt, launch,
+    fmt,
+    git::{self, FileState, RepoStatus},
+    launch,
     listing::{self, Entry, Sort, SortKey},
     places,
     search::{self, Hit, Query},
+    theme::Hue,
     thumbnails::{self, Size},
 };
 
 use crate::{
+    context_menu::{ContextMenu, MenuEvent, MenuItem},
+    dev_tools::DevTools,
     icons,
     mount_watch::Mounts,
     text_input::{InputEvent, TextInput},
@@ -57,6 +64,10 @@ actions!(
         CloseSearch,
         Reveal,
         TogglePreview,
+        OpenTerminal,
+        OpenInEditor,
+        CopyPath,
+        OpenMenu,
     ]
 );
 
@@ -98,6 +109,42 @@ struct Search {
 impl Drop for Search {
     fn drop(&mut self) {
         self.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
+/// A command in the open context menu: what it does to the view it was opened on.
+type MenuAction = Rc<dyn Fn(&mut Browser, &mut Window, &mut Context<Browser>)>;
+
+struct Menu {
+    view: Entity<ContextMenu>,
+    position: Point<Pixels>,
+    /// One per item, `None` for separators.
+    actions: Vec<Option<MenuAction>>,
+    _events: gpui::Subscription,
+}
+
+#[derive(Default)]
+struct MenuBuilder {
+    items: Vec<MenuItem>,
+    actions: Vec<Option<MenuAction>>,
+}
+
+impl MenuBuilder {
+    fn entry(
+        &mut self,
+        label: impl Into<SharedString>,
+        hint: Option<&'static str>,
+        action: impl Fn(&mut Browser, &mut Window, &mut Context<Browser>) + 'static,
+    ) {
+        self.items.push(MenuItem::Entry { label: label.into(), hint: hint.map(Into::into) });
+        self.actions.push(Some(Rc::new(action)));
+    }
+
+    fn separator(&mut self) {
+        if self.items.last().is_some_and(|i| matches!(i, MenuItem::Entry { .. })) {
+            self.items.push(MenuItem::Separator);
+            self.actions.push(None);
+        }
     }
 }
 
@@ -159,6 +206,12 @@ pub struct Browser {
     /// folder it came from.
     computer: Option<Computer>,
     thumbs: Entity<Thumbs>,
+    /// The repository the folder is in, if any, and the state of each of its entries.
+    git: Option<RepoStatus>,
+    git_states: HashMap<String, FileState>,
+    _git: Option<Task<()>>,
+    menu: Option<Menu>,
+    _flash: Option<Task<()>>,
     show_preview: bool,
     preview: Option<PreviewInfo>,
     /// The entry the preview is being read for, so a render doesn't start the same read twice.
@@ -199,6 +252,11 @@ impl Browser {
             computer: None,
             _thumbs_ready: cx.observe(&thumbs, |_, _, cx| cx.notify()),
             thumbs,
+            git: None,
+            git_states: HashMap::new(),
+            _git: None,
+            menu: None,
+            _flash: None,
             show_preview: true,
             preview: None,
             preview_loading: None,
@@ -357,6 +415,190 @@ impl Browser {
         if !watched {
             self.watch(cx);
         }
+        self.refresh_git(cx);
+        cx.notify();
+    }
+
+    /// Asks git about the folder's repository, after every read of the folder: a file saved or
+    /// a commit made in a terminal shows on the next change the folder sees.
+    fn refresh_git(&mut self, cx: &mut Context<Self>) {
+        let dir = self.dir.clone();
+        self._git = Some(cx.spawn(async move |this, cx| {
+            let status =
+                cx.background_spawn(async move { git::find_root(&dir).and_then(|root| git::status(&root).ok()) }).await;
+            this.update(cx, |this, cx| {
+                this.git_states = status.as_ref().map(|s| s.children_of(&this.dir)).unwrap_or_default();
+                this.git = status;
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    fn git_state(&self, name: &str) -> Option<FileState> {
+        self.git_states.get("").or_else(|| self.git_states.get(name)).copied()
+    }
+
+    /// Shows a short message in the status bar for a few seconds.
+    fn flash(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        let text = text.into();
+        self.status = Some(text.clone());
+        self._flash = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(3)).await;
+            this.update(cx, |this, cx| {
+                if this.status.as_ref() == Some(&text) {
+                    this.status = None;
+                    cx.notify();
+                }
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
+    fn report(&mut self, result: std::io::Result<()>, what: &str, cx: &mut Context<Self>) {
+        if let Err(error) = result {
+            self.flash(format!("Couldn't open {what}: {error}"), cx);
+        }
+    }
+
+    fn copy_text(&mut self, text: String, message: &'static str, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        self.flash(message, cx);
+    }
+
+    fn toggle_hidden(&mut self, cx: &mut Context<Self>) {
+        self.show_hidden = !self.show_hidden;
+        let focus = self.folder_entry().map_or(Focus::First, |e| Focus::Name(e.name.clone()));
+        self.refilter(focus);
+        self.run_search(cx);
+        cx.notify();
+    }
+
+    /// The keyboard and the search field get back what they had before a menu opened.
+    fn restore_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        match &self.search {
+            Some(search) => search.input.read(cx).focus_handle(cx).focus(window, cx),
+            None => self.focus.focus(window, cx),
+        }
+    }
+
+    fn open_terminal(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
+        self.report(launch::open_terminal(&dir), "the terminal", cx);
+    }
+
+    /// Opens the folder on screen in the preferred editor: the project, not the selected file.
+    fn open_in_editor(&mut self, cx: &mut Context<Self>) {
+        let tools = cx.global::<DevTools>();
+        let dir = self.dir.clone();
+        if let Some(editor) = tools.editors.first().cloned() {
+            self.report(launch::open_with(&editor.program, &dir), editor.name, cx);
+        } else if tools.omarchy_editor.is_some() {
+            self.report(launch::open_in_omarchy_editor(&dir), "the editor", cx);
+        } else {
+            self.flash("No editor found: install Cursor, Zed or VS Code", cx);
+        }
+    }
+
+    /// The menu from the keyboard (Shift+F10 or the Menu key): under the selected row, or at
+    /// the top of the list when nothing is selected.
+    fn open_menu_from_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.computer.is_some() {
+            return;
+        }
+        let (bounds, offset) = {
+            let state = self.scroll.0.borrow();
+            (state.base_handle.bounds(), state.base_handle.offset())
+        };
+        let row = self.selected_row();
+        let y = match row {
+            Some(ix) => bounds.origin.y + offset.y + px(ROW_HEIGHT * (ix as f32 + 1.)),
+            None => bounds.origin.y + px(8.),
+        };
+        let position = gpui::point(bounds.origin.x + px(48.), y.clamp(bounds.top(), bounds.bottom()));
+        self.open_menu(position, row.is_some(), window, cx);
+    }
+
+    /// The menu for the selected entry when `on_entry`, and for the folder itself otherwise.
+    fn open_menu(&mut self, position: Point<Pixels>, on_entry: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let mut menu = MenuBuilder::default();
+        let tools = cx.global::<DevTools>();
+        let editors = tools.editors.clone();
+        let omarchy_editor = tools.omarchy_editor.clone();
+        let entry = if on_entry { self.selected_entry().cloned() } else { None };
+        match entry {
+            Some(entry) => {
+                menu.entry("Open", Some("Enter"), |this, _, cx| this.open_selected(cx));
+                if entry.is_dir() {
+                    menu.entry("Open in New Tab", Some("Ctrl+Enter"), |this, _, cx| this.open_selected_in_new_tab(cx));
+                }
+                if self.search.is_some() {
+                    menu.entry("Show in Folder", Some("Alt+Enter"), |this, _, cx| this.reveal_selected(cx));
+                }
+                menu.separator();
+                let dir = if entry.is_dir() { entry.path.clone() } else { entry.path.parent().unwrap_or(&self.dir).to_path_buf() };
+                menu.entry("Open Terminal Here", None, move |this, _, cx| this.open_terminal(dir.clone(), cx));
+                for editor in editors {
+                    let path = entry.path.clone();
+                    menu.entry(format!("Open in {}", editor.name), None, move |this, _, cx| {
+                        this.report(launch::open_with(&editor.program, &path), editor.name, cx)
+                    });
+                }
+                if let Some(name) = omarchy_editor {
+                    let path = entry.path.clone();
+                    menu.entry(format!("Open in {name}"), None, move |this, _, cx| {
+                        this.report(launch::open_in_omarchy_editor(&path), "the editor", cx)
+                    });
+                }
+                menu.separator();
+                let path = entry.path.display().to_string();
+                menu.entry("Copy Path", Some("Ctrl+Shift+C"), move |this, _, cx| {
+                    this.copy_text(path.clone(), "Copied the path", cx)
+                });
+                let name = entry.name.clone();
+                menu.entry("Copy Name", None, move |this, _, cx| this.copy_text(name.clone(), "Copied the name", cx));
+            }
+            None => {
+                let dir = self.dir.clone();
+                menu.entry("Open Terminal Here", Some("Ctrl+Alt+T"), {
+                    let dir = dir.clone();
+                    move |this, _, cx| this.open_terminal(dir.clone(), cx)
+                });
+                for (i, editor) in editors.into_iter().enumerate() {
+                    let dir = dir.clone();
+                    menu.entry(format!("Open Folder in {}", editor.name), (i == 0).then_some("Ctrl+Alt+E"), move |this, _, cx| {
+                        this.report(launch::open_with(&editor.program, &dir), editor.name, cx)
+                    });
+                }
+                if let Some(name) = omarchy_editor {
+                    let dir = dir.clone();
+                    menu.entry(format!("Open Folder in {name}"), None, move |this, _, cx| {
+                        this.report(launch::open_in_omarchy_editor(&dir), "the editor", cx)
+                    });
+                }
+                menu.separator();
+                let path = dir.display().to_string();
+                menu.entry("Copy Folder Path", None, move |this, _, cx| {
+                    this.copy_text(path.clone(), "Copied the folder's path", cx)
+                });
+                let hidden = if self.show_hidden { "Hide Hidden Files" } else { "Show Hidden Files" };
+                menu.entry(hidden, Some("Ctrl+H"), |this, _, cx| this.toggle_hidden(cx));
+                menu.entry("Reload", Some("F5"), |this, _, cx| this.reload(cx));
+            }
+        }
+        let view = cx.new(|cx| ContextMenu::new(menu.items, cx));
+        let events = cx.subscribe_in(&view, window, |this, _, event: &MenuEvent, window, cx| {
+            let Some(menu) = this.menu.take() else { return };
+            this.restore_focus(window, cx);
+            if let MenuEvent::Confirm(ix) = event
+                && let Some(Some(action)) = menu.actions.get(*ix)
+            {
+                action(this, window, cx);
+            }
+            cx.notify();
+        });
+        view.read(cx).focus_handle(cx).focus(window, cx);
+        self.menu = Some(Menu { view, position, actions: menu.actions, _events: events });
         cx.notify();
     }
 
@@ -701,6 +943,8 @@ impl Browser {
                 };
                 let (glyph, tint) = icons::entry(entry, &theme);
                 let selected = self.selected_row() == Some(ix);
+                let git = if folder.is_none() { self.git_state(&entry.name) } else { None };
+                let ignored = git == Some(FileState::Ignored);
                 let size = if entry.is_dir() { String::new() } else { fmt::size(entry.size) };
                 let modified = entry.modified.map(|t| fmt::modified(t, &self.now)).unwrap_or_default();
                 div()
@@ -714,7 +958,7 @@ impl Browser {
                     .rounded(theme.small_radius())
                     .when(selected, |row| row.bg(theme.selection))
                     .when(!selected, |row| row.hover(|row| row.bg(theme.hover)))
-                    .when(entry.hidden, |row| row.opacity(0.6))
+                    .when(entry.hidden || ignored, |row| row.opacity(0.6))
                     .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                         // While searching, the field keeps the keyboard, so typing goes on.
                         if this.search.is_none() {
@@ -734,6 +978,14 @@ impl Browser {
                             this.open_selected_in_new_tab(cx);
                         }),
                     )
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            this.select(ix, cx);
+                            this.open_menu(event.position, true, window, cx);
+                        }),
+                    )
                     .child(match self.thumbs.update(cx, |thumbs, cx| thumbs.get(entry, Size::Normal, cx)) {
                         Some(image) => div()
                             .size(px(20.))
@@ -742,6 +994,17 @@ impl Browser {
                         None => div().w(px(20.)).flex_shrink_0().text_color(tint).child(glyph),
                     })
                     .child(div().flex_1().min_w_0().truncate().child(entry.name.clone()))
+                    .when_some(git.filter(|s| *s != FileState::Ignored), |row, state| {
+                        row.child(
+                            div()
+                                .w(px(14.))
+                                .flex_shrink_0()
+                                .text_size(px(11.))
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .text_color(git_color(state, &theme))
+                                .child(state.letter()),
+                        )
+                    })
                     .when_some(folder, |row, folder| {
                         row.child(div().flex_1().min_w_0().truncate().text_color(theme.muted).child(folder))
                     })
@@ -856,6 +1119,36 @@ impl Browser {
                     .on_click(cx.listener(|this, _, _, cx| this.go_parent(cx))),
             )
             .child(div().ml_2().flex().items_center().gap_0p5().overflow_hidden().children(crumbs))
+            .when_some(self.git.as_ref().filter(|_| self.computer.is_none()), |bar, git| {
+                let mut counts = Vec::new();
+                if git.ahead > 0 {
+                    counts.push(format!("↑{}", git.ahead));
+                }
+                if git.behind > 0 {
+                    counts.push(format!("↓{}", git.behind));
+                }
+                let changed = git.changed();
+                bar.child(
+                    div()
+                        .ml_auto()
+                        .mr_1()
+                        .h(px(24.))
+                        .px_2()
+                        .gap_1p5()
+                        .flex()
+                        .flex_shrink_0()
+                        .items_center()
+                        .rounded(theme.small_radius())
+                        .bg(theme.surface)
+                        .text_size(px(12.))
+                        .child(div().text_color(theme.hue(Hue::Magenta)).child(icons::BRANCH))
+                        .child(git.branch.clone().unwrap_or_else(|| "detached".into()))
+                        .when(!counts.is_empty(), |chip| chip.child(div().text_color(theme.muted).child(counts.join(" "))))
+                        .when(changed > 0, |chip| {
+                            chip.child(div().text_color(theme.hue(Hue::Yellow)).child(format!("● {changed}")))
+                        }),
+                )
+            })
     }
 
     /// Starts reading what the preview shows for the selected entry, if it isn't already.
@@ -1248,12 +1541,13 @@ impl Render for Browser {
             .on_action(cx.listener(|this, _: &Reload, _, cx| {
                 if this.computer.is_some() { this.load_drives(cx) } else { this.reload(cx) }
             }))
-            .on_action(cx.listener(|this, _: &ToggleHidden, _, cx| {
-                this.show_hidden = !this.show_hidden;
-                let focus = this.folder_entry().map_or(Focus::First, |e| Focus::Name(e.name.clone()));
-                this.refilter(focus);
-                this.run_search(cx);
-                cx.notify();
+            .on_action(cx.listener(|this, _: &ToggleHidden, _, cx| this.toggle_hidden(cx)))
+            .on_action(cx.listener(|this, _: &OpenTerminal, _, cx| this.open_terminal(this.dir.clone(), cx)))
+            .on_action(cx.listener(|this, _: &OpenInEditor, _, cx| this.open_in_editor(cx)))
+            .on_action(cx.listener(|this, _: &OpenMenu, window, cx| this.open_menu_from_keys(window, cx)))
+            .on_action(cx.listener(|this, _: &CopyPath, _, cx| {
+                let path = this.selected_entry().map_or_else(|| this.dir.clone(), |e| e.path.clone());
+                this.copy_text(path.display().to_string(), "Copied the path", cx);
             }))
             .on_action(cx.listener(|this, _: &Find, window, cx| this.open_search(window, cx)))
             .on_action(cx.listener(|this, _: &CloseSearch, _, cx| this.close_search(cx)))
@@ -1278,12 +1572,26 @@ impl Render for Browser {
                             .min_w_0()
                             .flex()
                             .flex_col()
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                                    if this.computer.is_none() {
+                                        this.open_menu(event.position, false, window, cx);
+                                    }
+                                }),
+                            )
                             .when(self.computer.is_none(), |this| this.child(self.render_header(cx)))
                             .child(body),
                     )
                     .when(previewing, |this| this.child(self.render_preview(cx))),
             )
             .child(self.render_status(cx))
+            .when_some(self.menu.as_ref(), |this, menu| {
+                this.child(
+                    deferred(anchored().position(menu.position).snap_to_window_with_margin(px(8.)).child(menu.view.clone()))
+                        .with_priority(1),
+                )
+            })
     }
 }
 
@@ -1374,6 +1682,16 @@ pub fn folder_name(dir: &Path) -> String {
     dir.file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| dir.display().to_string())
+}
+
+fn git_color(state: FileState, theme: &Theme) -> Hsla {
+    match state {
+        FileState::Conflicted | FileState::Deleted => theme.error,
+        FileState::Modified => theme.hue(Hue::Yellow),
+        FileState::Renamed => theme.hue(Hue::Blue),
+        FileState::Added | FileState::Untracked => theme.hue(Hue::Green),
+        FileState::Ignored => theme.muted,
+    }
 }
 
 fn describe_io_error(error: &std::io::Error) -> String {
