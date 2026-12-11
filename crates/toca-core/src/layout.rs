@@ -2,11 +2,11 @@
 //! folder: the widths of the panes beside the list, how the list shows the folder, and the
 //! order it's in.
 
-use std::{fs, io, path::PathBuf};
+use std::{fs, io};
 
 use crate::{
     listing::{Sort, SortKey},
-    places,
+    store,
 };
 
 pub const SIDEBAR: f32 = 200.;
@@ -76,15 +76,10 @@ impl Layout {
     /// is brought into it, so a hand-edited file can't hide a pane or swallow the window.
     pub fn parse(text: &str) -> Self {
         let mut layout = Self::default();
-        let flag = |value: &str| match value {
-            "true" => Some(true),
-            "false" => Some(false),
-            _ => None,
-        };
-        for (key, value) in text.lines().filter_map(|line| line.split_once('=')) {
-            let value = value.trim();
+        let flag = store::flag;
+        for (key, value) in store::pairs(text) {
             let width = value.parse::<f32>().ok().filter(|v| v.is_finite());
-            match key.trim() {
+            match key {
                 "sidebar" => layout.sidebar = width.map_or(layout.sidebar, clamp_sidebar),
                 "preview" => layout.preview = width.map_or(layout.preview, clamp_preview),
                 "view" => layout.view = View::ALL.into_iter().find(|v| v.word() == value).unwrap_or(layout.view),
@@ -122,27 +117,12 @@ pub fn clamp_preview(width: f32) -> f32 {
     width.clamp(PREVIEW_RANGE.0, PREVIEW_RANGE.1)
 }
 
-fn file() -> PathBuf {
-    std::env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .unwrap_or_else(|| places::home().join(".local/state"))
-        .join("toca/layout")
-}
-
 pub fn load() -> Layout {
-    fs::read_to_string(file()).map(|text| Layout::parse(&text)).unwrap_or_default()
+    fs::read_to_string(store::state_dir().join("layout")).map(|text| Layout::parse(&text)).unwrap_or_default()
 }
 
-/// Writes beside the file and renames over it, so a crash mid-write leaves the old layout.
 pub fn save(layout: Layout) -> io::Result<()> {
-    let path = file();
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir)?;
-    }
-    let partial = path.with_extension("partial");
-    fs::write(&partial, layout.to_text())?;
-    fs::rename(partial, path)
+    store::replace(&store::state_dir().join("layout"), &layout.to_text())
 }
 
 #[cfg(test)]

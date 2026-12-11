@@ -15,8 +15,8 @@ use std::{
 
 use futures::StreamExt;
 use gpui::{
-    AnyElement, App, ClickEvent, ClipboardItem, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, Hsla,
-    KeyDownEvent, MouseButton, MouseDownEvent, ObjectFit, Pixels, Point, ScrollStrategy, SharedString, Stateful,
+    Anchor, AnyElement, App, ClickEvent, ClipboardItem, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
+    Hsla, KeyDownEvent, MouseButton, MouseDownEvent, ObjectFit, Pixels, Point, ScrollStrategy, SharedString, Stateful,
     StyledImage, Subscription, Task, UniformList, UniformListScrollHandle, Window, actions, anchored, canvas, deferred,
     div, img, prelude::*, px, relative, uniform_list,
 };
@@ -43,6 +43,7 @@ use crate::{
     file_ops::{FileOps, Ops, OpsEvent},
     icons, layout,
     mount_watch::Mounts,
+    prefs,
     text_input::{InputEvent, TextInput},
     theme::Theme,
     thumbs::{self, ThumbStore, Thumbs},
@@ -146,6 +147,8 @@ type MenuAction = Rc<dyn Fn(&mut Browser, &mut Window, &mut Context<Browser>)>;
 struct Menu {
     view: Entity<ContextMenu>,
     position: Point<Pixels>,
+    /// The corner of the menu at `position`: menus at the foot of the window open upwards.
+    corner: Anchor,
     /// One per item, `None` for separators.
     actions: Vec<Option<MenuAction>>,
     _events: gpui::Subscription,
@@ -185,6 +188,18 @@ impl MenuBuilder {
             self.items.push(MenuItem::Separator);
             self.actions.push(None);
         }
+    }
+}
+
+/// Folders being counted. Dropping it, as leaving the folder does, stops the count midway.
+struct SizeJob {
+    stop: Arc<AtomicBool>,
+    _task: Task<()>,
+}
+
+impl Drop for SizeJob {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
     }
 }
 
@@ -271,6 +286,11 @@ pub struct Browser {
     git: Option<RepoStatus>,
     git_states: HashMap<String, FileState>,
     _git: Option<Task<()>>,
+    /// How much each folder in the list holds, when the preference for it is on, counted one
+    /// folder after another in the background.
+    folder_sizes: HashMap<PathBuf, u64>,
+    sizing: Option<SizeJob>,
+    _prefs: Subscription,
     menu: Option<Menu>,
     ops: Entity<FileOps>,
     _ops: [gpui::Subscription; 2],
@@ -327,6 +347,9 @@ impl Browser {
             git: None,
             git_states: HashMap::new(),
             _git: None,
+            folder_sizes: HashMap::new(),
+            sizing: None,
+            _prefs: cx.observe_global::<prefs::Prefs>(|this, cx| this.apply_prefs(cx)),
             menu: None,
             _ops: [
                 cx.observe(&ops, |_, _, cx| cx.notify()),
@@ -504,14 +527,82 @@ impl Browser {
         }
         if !watched {
             self.watch(cx);
+            self.folder_sizes.clear();
         }
         self.refresh_git(cx);
+        self.count_folders(cx);
         cx.notify();
+    }
+
+    /// A preference changed, perhaps in another tab: what it governs starts or stops here too.
+    fn apply_prefs(&mut self, cx: &mut Context<Self>) {
+        if !prefs::get(cx).folder_sizes {
+            self.sizing = None;
+            self.folder_sizes.clear();
+        }
+        self.count_folders(cx);
+        self.refresh_git(cx);
+        cx.notify();
+    }
+
+    /// Counts the folders not counted yet, one after another. A new listing of the same folder
+    /// keeps what was counted, so a file saved beside them doesn't start it all over.
+    fn count_folders(&mut self, cx: &mut Context<Self>) {
+        if !prefs::get(cx).folder_sizes || self.computer.is_some() {
+            return;
+        }
+        let folders: Vec<PathBuf> = self
+            .entries
+            .iter()
+            .filter(|e| e.is_dir() && !e.symlink && !self.folder_sizes.contains_key(&e.path))
+            .map(|e| e.path.clone())
+            .collect();
+        if folders.is_empty() {
+            return;
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        let task = cx.spawn({
+            let stop = stop.clone();
+            async move |this, cx| {
+                for folder in folders {
+                    let size = cx
+                        .background_spawn({
+                            let (folder, stop) = (folder.clone(), stop.clone());
+                            async move { listing::folder_size(&folder, &stop) }
+                        })
+                        .await;
+                    let Some(size) = size else { return };
+                    let shown = this.update(cx, |this, cx| {
+                        this.folder_sizes.insert(folder, size);
+                        cx.notify();
+                    });
+                    if shown.is_err() {
+                        return;
+                    }
+                }
+            }
+        });
+        self.sizing = Some(SizeJob { stop, _task: task });
+    }
+
+    /// What a folder holds, for the list: nothing with the preference off, an ellipsis until
+    /// it's counted.
+    fn folder_size_text(&self, entry: &Entry, cx: &App) -> Option<String> {
+        if !prefs::get(cx).folder_sizes || entry.symlink {
+            return None;
+        }
+        Some(self.folder_sizes.get(&entry.path).map_or_else(|| "…".to_string(), |size| fmt::size(*size)))
     }
 
     /// Asks git about the folder's repository, after every read of the folder: a file saved or
     /// a commit made in a terminal shows on the next change the folder sees.
     fn refresh_git(&mut self, cx: &mut Context<Self>) {
+        if !prefs::get(cx).git_status {
+            self._git = None;
+            self.git = None;
+            self.git_states.clear();
+            return;
+        }
         let dir = self.dir.clone();
         self._git = Some(cx.spawn(async move |this, cx| {
             let status =
@@ -922,10 +1013,17 @@ impl Browser {
                 menu.entry("Reload", Some("F5"), |this, _, cx| this.reload(cx));
             }
         }
-        self.show_menu(menu, position, window, cx);
+        self.show_menu(menu, position, Anchor::TopLeft, window, cx);
     }
 
-    fn show_menu(&mut self, menu: MenuBuilder, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+    fn show_menu(
+        &mut self,
+        menu: MenuBuilder,
+        position: Point<Pixels>,
+        corner: Anchor,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let view = cx.new(|cx| ContextMenu::new(menu.items, cx));
         let events = cx.subscribe_in(&view, window, |this, _, event: &MenuEvent, window, cx| {
             let Some(menu) = this.menu.take() else { return };
@@ -938,7 +1036,7 @@ impl Browser {
             cx.notify();
         });
         view.read(cx).focus_handle(cx).focus(window, cx);
-        self.menu = Some(Menu { view, position, actions: menu.actions, _events: events });
+        self.menu = Some(Menu { view, position, corner, actions: menu.actions, _events: events });
         cx.notify();
     }
 
@@ -1379,7 +1477,11 @@ impl Browser {
                 let selected = self.selected_row() == Some(ix);
                 let git = if folder.is_none() { self.git_state(&entry.name) } else { None };
                 let ignored = git == Some(FileState::Ignored);
-                let size = if entry.is_dir() { String::new() } else { fmt::size(entry.size) };
+                let size = match entry.is_dir() {
+                    true if folder.is_none() => self.folder_size_text(entry, cx).unwrap_or_default(),
+                    true => String::new(),
+                    false => fmt::size(entry.size),
+                };
                 let modified = entry.modified.map(|t| fmt::modified(t, &self.now)).unwrap_or_default();
                 let row = div()
                     .id(ix)
@@ -1482,7 +1584,7 @@ impl Browser {
             }
             Some(image) => frame.child(img(image).size(px(side)).object_fit(ObjectFit::Contain).rounded(px(4.))),
             None => {
-                let (glyph, tint) = icons::entry(entry, theme);
+                let (glyph, tint) = icons::entry_in(entry, theme, cx);
                 frame.text_color(tint).child(icons::glyph(glyph, icon_text(side, theme), theme))
             }
         }
@@ -1538,7 +1640,10 @@ impl Browser {
                 let ignored = git == Some(FileState::Ignored);
                 let modified = entry.modified.map(|t| fmt::modified(t, &self.now)).unwrap_or_default();
                 let about = match entry.is_dir() {
-                    true => format!("Folder  ·  {modified}"),
+                    true => match self.folder_size_text(entry, cx) {
+                        Some(size) => format!("Folder  ·  {size}  ·  {modified}"),
+                        None => format!("Folder  ·  {modified}"),
+                    },
                     false => format!("{}  ·  {modified}", fmt::size(entry.size)),
                 };
                 let row = div()
@@ -1877,7 +1982,7 @@ impl Browser {
         }
         menu.separator();
         menu.check("Hidden Files", self.show_hidden, Some("Ctrl+H"), |this, _, cx| this.toggle_hidden(cx));
-        self.show_menu(menu, Self::below(position), window, cx);
+        self.show_menu(menu, Self::below(position), Anchor::TopLeft, window, cx);
     }
 
     fn open_sort_menu(&mut self, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
@@ -1893,7 +1998,7 @@ impl Browser {
         menu.check("Folders First", sort.folders_first, None, |this, _, cx| {
             this.change_sort(cx, |s| s.folders_first = !s.folders_first)
         });
-        self.show_menu(menu, Self::below(position), window, cx);
+        self.show_menu(menu, Self::below(position), Anchor::TopLeft, window, cx);
     }
 
     fn open_options_menu(&mut self, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
@@ -1912,7 +2017,22 @@ impl Browser {
             layout::change(cx, |saved| saved.thumbnails = !saved.thumbnails);
             cx.notify();
         });
-        self.show_menu(menu, Self::below(position), window, cx);
+        self.show_menu(menu, Self::below(position), Anchor::TopLeft, window, cx);
+    }
+
+    /// The preferences, from the button at the foot of the sidebar: the menu opens upwards
+    /// from it.
+    pub fn open_preferences_menu(&mut self, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let settings = prefs::get(cx);
+        let mut menu = MenuBuilder::default();
+        menu.check("Folder Sizes", settings.folder_sizes, Some("Slower"), |_, _, cx| {
+            prefs::change(cx, |s| s.folder_sizes = !s.folder_sizes)
+        });
+        menu.check("Git Status", settings.git_status, None, |_, _, cx| {
+            prefs::change(cx, |s| s.git_status = !s.git_status)
+        });
+        let above = gpui::point(position.x - px(12.), position.y - px(18.));
+        self.show_menu(menu, above, Anchor::BottomLeft, window, cx);
     }
 
     /// The path as buttons, with the parent-folder button before them. A path too long for the
@@ -2056,7 +2176,7 @@ impl Browser {
         };
         let info = self.preview.as_ref().filter(|p| p.path == entry.path);
         let thumb = self.thumbs.update(cx, |thumbs, cx| thumbs.get(&entry, Size::XLarge, cx));
-        let (glyph, tint) = icons::entry(&entry, &theme);
+        let (glyph, tint) = icons::entry_in(&entry, &theme, cx);
         // The picture keeps a landscape shape as the pane is made wider or narrower.
         let frame = div()
             .w_full()
@@ -2097,6 +2217,9 @@ impl Browser {
         if entry.is_dir() {
             let items = info.and_then(|i| i.items);
             facts.push(("Contains", later(items.map(|n| if n == 1 { "1 item".into() } else { format!("{n} items") }))));
+            if let Some(size) = self.folder_size_text(&entry, cx) {
+                facts.push(("Size", size));
+            }
         } else {
             facts.push(("Size", fmt::size(entry.size)));
         }
@@ -2620,7 +2743,11 @@ impl Render for Browser {
             .when_some(self.menu.as_ref(), |this, menu| {
                 this.child(
                     deferred(
-                        anchored().position(menu.position).snap_to_window_with_margin(px(8.)).child(menu.view.clone()),
+                        anchored()
+                            .anchor(menu.corner)
+                            .position(menu.position)
+                            .snap_to_window_with_margin(px(8.))
+                            .child(menu.view.clone()),
                     )
                     .with_priority(1),
                 )

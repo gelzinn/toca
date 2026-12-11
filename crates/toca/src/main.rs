@@ -7,6 +7,7 @@ mod icons;
 mod ink;
 mod layout;
 mod mount_watch;
+mod prefs;
 mod shortcuts;
 mod text_input;
 mod theme;
@@ -37,6 +38,7 @@ fn main() {
         thumbs::init(cx);
         dev_tools::init(cx);
         layout::init(cx);
+        prefs::init(cx);
         file_ops::init(cx);
         context_menu::bind_keys(cx);
         shortcuts::bind_keys(cx);

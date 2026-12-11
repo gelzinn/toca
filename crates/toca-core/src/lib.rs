@@ -13,6 +13,8 @@ pub mod natural;
 pub mod ops;
 pub mod places;
 pub mod search;
+pub mod settings;
+pub mod store;
 pub mod theme;
 pub mod thumbnails;
 pub mod trash;

@@ -1,7 +1,9 @@
 //! File icons as Nerd Font glyphs: they come with Omarchy's font, scale with the text and take
 //! the theme's colors.
 
-use gpui::{Div, Hsla, Pixels, div, prelude::*};
+use std::path::PathBuf;
+
+use gpui::{App, Div, Global, Hsla, Pixels, div, prelude::*};
 use toca_core::{listing::Entry, places::PlaceKind, theme::Hue};
 
 use crate::theme::Theme;
@@ -22,6 +24,7 @@ pub const VIEW_LIST: &str = "\u{f0ca}";
 pub const VIEW_DETAILS: &str = "\u{f00b}";
 pub const VIEW_GRID: &str = "\u{f00a}";
 pub const OPTIONS: &str = "\u{f1de}";
+pub const SETTINGS: &str = "\u{f013}";
 pub const CLOSE: &str = "\u{f00d}";
 pub const SEARCH: &str = "\u{f002}";
 pub const FOLDER: &str = "\u{f07b}";
@@ -44,9 +47,40 @@ const LINK: &str = "\u{f0c1}";
 /// Every icon `entry` gives, so a column of them can be as wide as the widest.
 const ENTRY_GLYPHS: [&str; 12] = [FOLDER, FOLDER_LINK, IMAGE, VIDEO, AUDIO, ARCHIVE, PDF, CODE, EXEC, TEXT, LINK, FILE];
 
+/// The kinds of folder the sidebar lists under Places.
+const PLACE_FOLDERS: [PlaceKind; 7] = [
+    PlaceKind::Home,
+    PlaceKind::Documents,
+    PlaceKind::Downloads,
+    PlaceKind::Pictures,
+    PlaceKind::Videos,
+    PlaceKind::Music,
+    PlaceKind::Trash,
+];
+
 /// How wide a column of entries' icons drawn at this size has to be to hold any of them.
 pub fn entry_column(size: Pixels, theme: &Theme) -> Pixels {
-    size * theme.ink.widest(ENTRY_GLYPHS)
+    size * theme.ink.widest(ENTRY_GLYPHS.into_iter().chain(PLACE_FOLDERS.map(place)))
+}
+
+/// The folders the sidebar lists under Places, which keep its icons in the list too: Downloads
+/// looks the same wherever it shows.
+#[derive(Default)]
+pub struct PlaceFolders(pub Vec<(PathBuf, PlaceKind)>);
+
+impl Global for PlaceFolders {}
+
+/// An entry's icon and tint, as `entry` gives them, but a folder of the sidebar's gets its icon.
+pub fn entry_in(entry: &Entry, theme: &Theme, cx: &App) -> (&'static str, Hsla) {
+    let place = entry
+        .is_dir()
+        .then(|| cx.try_global::<PlaceFolders>())
+        .flatten()
+        .and_then(|places| places.0.iter().find(|(path, _)| *path == entry.path).map(|(_, kind)| *kind));
+    match place {
+        Some(kind) => (self::place(kind), theme.accent),
+        None => self::entry(entry, theme),
+    }
 }
 
 /// An icon placed by its drawing rather than by its letter's box, so a box that centres it

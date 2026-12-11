@@ -5,6 +5,7 @@ use std::{
     fs, io,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering as AtomicOrdering},
     time::SystemTime,
 };
 
@@ -166,6 +167,34 @@ pub fn sort_entries(entries: &mut [Entry], sort: Sort) {
             if sort.descending { order.reverse() } else { order }
         })
     });
+}
+
+/// How much a folder holds: the sizes of the files in it and in every folder below it. Links
+/// aren't followed and other drives mounted inside aren't entered, so `/` doesn't count
+/// `/proc` or a backup disk. What can't be read is left out. `None` when `stop` is set midway,
+/// because the folder is no longer on screen.
+pub fn folder_size(path: &Path, stop: &AtomicBool) -> Option<u64> {
+    use std::os::unix::fs::MetadataExt;
+    let device = fs::symlink_metadata(path).ok()?.dev();
+    let mut total = 0;
+    let mut folders = vec![path.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        if stop.load(AtomicOrdering::Relaxed) {
+            return None;
+        }
+        let Ok(entries) = fs::read_dir(&folder) else { continue };
+        for entry in entries.flatten() {
+            let Ok(metadata) = entry.metadata() else { continue };
+            if metadata.is_dir() {
+                if metadata.dev() == device {
+                    folders.push(entry.path());
+                }
+            } else if metadata.is_file() {
+                total += metadata.len();
+            }
+        }
+    }
+    Some(total)
 }
 
 /// What the list can be narrowed to, by the type of each file.
@@ -387,5 +416,19 @@ mod tests {
         assert!(!Filter::Images.admits(false, None));
         assert!(!Filter::Folders.admits(false, Some("image/jpeg")));
         assert!(Filter::All.admits(false, None));
+    }
+
+    #[test]
+    fn counts_what_folders_hold() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("a/b")).unwrap();
+        fs::write(dir.path().join("top.txt"), [0; 10]).unwrap();
+        fs::write(dir.path().join("a/one.txt"), [0; 100]).unwrap();
+        fs::write(dir.path().join("a/b/two.txt"), [0; 1000]).unwrap();
+        std::os::unix::fs::symlink(dir.path().join("a"), dir.path().join("again")).unwrap();
+        let go = AtomicBool::new(false);
+        assert_eq!(folder_size(dir.path(), &go), Some(1110), "the link to a is not counted twice");
+        assert_eq!(folder_size(&dir.path().join("a"), &go), Some(1100));
+        assert_eq!(folder_size(dir.path(), &AtomicBool::new(true)), None);
     }
 }

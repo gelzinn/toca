@@ -92,11 +92,17 @@ pub struct Workspace {
     _mounts: Subscription,
 }
 
+/// Tells the lists which folders the sidebar has under Places, for their icons.
+fn share_place_folders(places: &Places, cx: &mut App) {
+    cx.set_global(icons::PlaceFolders(places.folders.iter().map(|place| (place.path.clone(), place.kind)).collect()));
+}
+
 impl Workspace {
     pub fn new(dir: PathBuf, select: Option<String>, cx: &mut Context<Self>) -> Self {
         // A drive plugged in or taken out shows up in the sidebar without a restart.
         let mounts = cx.observe_global::<Mounts>(|this, cx| {
             this.places = places::load();
+            share_place_folders(&this.places, cx);
             cx.notify();
         });
         let mut this = Self {
@@ -107,6 +113,7 @@ impl Workspace {
             shortcuts: None,
             _mounts: mounts,
         };
+        share_place_folders(&this.places, cx);
         let browser = cx.new(|cx| Browser::new(dir, select, cx));
         this.push_tab(browser, cx);
         this
@@ -361,15 +368,13 @@ impl Render for Workspace {
         let window_layout = layout::get(cx);
         let widths = window_layout.saved;
         let previewing = window_layout.preview && !computer;
-        let sidebar = div()
+        let places = div()
             .id("sidebar")
-            .size_full()
+            .flex_1()
+            .min_h_0()
             .flex()
             .flex_col()
             .py_1()
-            .bg(theme.surface)
-            .border_r_1()
-            .border_color(theme.border)
             .overflow_y_scroll()
             .child(self.render_section("Places", &self.places.folders.clone(), current.as_deref(), None, cx))
             .child(self.render_section("Bookmarks", &self.places.bookmarks.clone(), current.as_deref(), None, cx))
@@ -377,6 +382,31 @@ impl Render for Workspace {
                 let computer_row = self.render_computer_row(computer, cx).into_any_element();
                 self.render_section("Drives", &self.places.drives.clone(), current.as_deref(), Some(computer_row), cx)
             });
+        // The preferences sit at the foot of the sidebar, level with the status bar beside it.
+        let preferences = div()
+            .id("preferences")
+            .size(px(28.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(theme.small_radius())
+            .cursor_pointer()
+            .text_color(theme.muted)
+            .hover(|s| s.bg(theme.hover).text_color(theme.fg))
+            .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
+                this.active_browser()
+                    .update(cx, |browser, cx| browser.open_preferences_menu(event.position(), window, cx))
+            }))
+            .child(icons::glyph(icons::SETTINGS, theme.text_size, &theme));
+        let sidebar = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(theme.surface)
+            .border_r_1()
+            .border_color(theme.border)
+            .child(places)
+            .child(div().flex_shrink_0().px_1p5().pb_1p5().child(preferences));
         let sidebar = div()
             .relative()
             .w(px(widths.sidebar))
