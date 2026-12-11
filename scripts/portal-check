@@ -140,8 +140,9 @@ class Session:
                 env = {**os.environ, "WAYLAND_DISPLAY": self.wayland, "XDG_RUNTIME_DIR": str(self.run)}
                 if key.startswith(":"):
                     subprocess.run(["wtype", "--", key[1:]], env=env)
-                elif key.startswith("ctrl+"):
-                    subprocess.run(["wtype", "-M", "ctrl", "-k", key[5:], "-m", "ctrl"], env=env)
+                elif key.startswith(("ctrl+", "shift+")):
+                    held, key = key.split("+", 1)
+                    subprocess.run(["wtype", "-M", held, "-k", key, "-m", held], env=env)
                 else:
                     subprocess.run(["wtype", "-k", key], env=env)
                 time.sleep(0.4)
@@ -248,6 +249,37 @@ def main():
         check(
             "SaveFiles names each file in the folder picked",
             code == 0 and results.get("uris") == [(docs / "a.txt").as_uri(), (docs / "b c.txt").as_uri()],
+            (code, results),
+        )
+
+        # A search in the dialog: what it finds, through the filter, and where what's picked from
+        # it is. publicar.md is two folders down.
+        found = (FIXTURE / "docs/guias/publicar.md").as_uri()
+        markdown = ("Markdown", [(0, "*.md")])
+        only = lambda f: {  # noqa: E731
+            "filters": GLib.Variant("a(sa(us))", [f]),
+            "current_filter": GLib.Variant("(sa(us))", f),
+            "current_folder": folder,
+        }
+        session.type_keys(["ctrl+f", ":publicar", "Return"])
+        code, results = call(session, "OpenFile", ("Attach", only(markdown)), handle(7))
+        check("a search picks a file folders down", code == 0 and results.get("uris") == [found], (code, results))
+
+        session.type_keys(["ctrl+f", ":publicar", "Return", "Escape", "Escape"])
+        code, results = call(session, "OpenFile", ("Attach", only(pdf)), handle(8))
+        check("a search finds only what the filter lets through", code == 1 and not results.get("uris"), (code, results))
+
+        session.type_keys(["ctrl+f", ":publicar", "Return", "Return"])
+        save = {"current_folder": folder, "current_name": GLib.Variant("s", "novo.md")}
+        code, results = call(session, "SaveFile", ("Save", save), handle(9))
+        check("a save over a file a search found goes where it is", code == 0 and results.get("uris") == [found], (code, results))
+
+        session.type_keys(["ctrl+f", ":guias", "ctrl+Return"])
+        pick = {"current_folder": folder, "directory": GLib.Variant("b", True)}
+        code, results = call(session, "OpenFile", ("Pick", pick), handle(10))
+        check(
+            "a folder a search found is the one picked",
+            code == 0 and results.get("uris") == [(FIXTURE / "docs/guias").as_uri()],
             (code, results),
         )
 

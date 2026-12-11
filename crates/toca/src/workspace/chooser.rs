@@ -139,13 +139,14 @@ impl Workspace {
     pub(super) fn accept(&mut self, cx: &mut Context<Self>) {
         let Some(chooser) = &self.chooser else { return };
         let browser = self.active_browser().read(cx);
-        let dir = browser.dir().to_path_buf();
         if chooser.request.mode == Mode::Save {
             let typed = chooser.name.as_ref().map(|n| n.read(cx).text().to_string()).unwrap_or_default();
+            let dir = browser.save_folder(&typed);
             self.save_as(dir, &typed, cx);
         } else if chooser.request.picks_folders() {
-            // The open folder is the one picked; opening a folder in the list goes into it.
-            self.finish(vec![dir], cx);
+            // The open folder is the one picked, or one a search found; opening a folder in the
+            // list goes into it.
+            self.finish(vec![browser.picked_folder()], cx);
         } else if let Some(entry) = browser.selected().cloned() {
             if entry.is_dir() {
                 self.go(entry.path, cx);
@@ -276,7 +277,7 @@ impl Workspace {
                 .min_w_0()
                 .truncate()
                 .text_color(theme.muted)
-                .child(format!("Folder: {}", toca_core::address::folder_name(browser.dir(), &places::home()))),
+                .child(format!("Folder: {}", address::folder_name(&browser.picked_folder(), &places::home()))),
             (None, false) => div()
                 .flex_1()
                 .min_w_0()

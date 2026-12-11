@@ -27,7 +27,7 @@ impl Drop for Search {
 }
 
 impl Browser {
-    pub(super) fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // A search runs under a folder, and the Computer view isn't one.
         if self.computer.is_some() {
             return;
@@ -129,8 +129,13 @@ impl Browser {
         cx.notify();
     }
 
-    pub(super) fn add_hits(&mut self, batch: Vec<Hit>, cx: &mut Context<Self>) {
+    pub(super) fn add_hits(&mut self, mut batch: Vec<Hit>, cx: &mut Context<Self>) {
+        // In the file chooser, a search finds only what the dialog can pick.
+        batch.retain(|hit| self.pickable(&hit.entry));
         let Some(search) = &mut self.search else { return };
+        if batch.is_empty() {
+            return;
+        }
         let kept = search.selected.filter(|_| search.moved).map(|ix| search.hits[ix].entry.path.clone());
         search.hits.extend(batch);
         search::rank(&mut search.hits);

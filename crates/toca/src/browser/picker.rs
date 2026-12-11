@@ -27,6 +27,26 @@ impl Browser {
         self.selected_entry()
     }
 
+    /// The folder a dialog that picks folders picks: a folder found by a search, while it's
+    /// selected among the results, or else the one open.
+    pub fn picked_folder(&self) -> PathBuf {
+        match (&self.search, self.selected_entry()) {
+            (Some(_), Some(found)) if found.is_dir() => found.path.clone(),
+            _ => self.dir.clone(),
+        }
+    }
+
+    /// The folder a save called `name` goes in: that of the file a search found, when it's the
+    /// one selected under that name, to write over it where it is; or else the one open.
+    pub fn save_folder(&self, name: &str) -> PathBuf {
+        match (&self.search, self.selected_entry()) {
+            (Some(_), Some(found)) if !found.is_dir() && found.name == name => {
+                found.path.parent().map_or_else(|| self.dir.clone(), Path::to_path_buf)
+            }
+            _ => self.dir.clone(),
+        }
+    }
+
     /// Whether `entry` is listed: folders always are, since the way to a file runs through
     /// them, and files when the dialog picks files that the filter admits.
     /// A note in the status bar, from the chooser around the view.
@@ -83,6 +103,10 @@ impl Browser {
     fn refilter_keeping(&mut self, cx: &mut Context<Self>) {
         let focus = self.folder_entry().map_or(Focus::First, |e| Focus::Name(e.name.clone()));
         self.refilter(focus);
+        // A search under way finds again, through the filter now in effect.
+        if self.search.is_some() {
+            self.run_search(cx);
+        }
         cx.notify();
     }
 }

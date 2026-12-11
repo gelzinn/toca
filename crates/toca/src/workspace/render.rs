@@ -7,7 +7,7 @@ use super::{
     resize::{self, Edge, Resizing, resize_handle},
 };
 use crate::{
-    browser::{CloseSearch, OpenInNewTab},
+    browser::{CloseSearch, Find, OpenInNewTab},
     layout,
     theme::Theme,
 };
@@ -64,6 +64,10 @@ impl Render for Workspace {
             .when(self.choosing(), |root| {
                 root.on_action(cx.listener(|this, _: &CloseSearch, _, cx| this.cancel(cx)))
                     .on_action(cx.listener(|this, _: &OpenInNewTab, _, cx| this.accept(cx)))
+                    // From the name to save as, too, where "/" is a character.
+                    .on_action(cx.listener(|this, _: &Find, window, cx| {
+                        this.active_browser().update(cx, |browser, cx| browser.open_search(window, cx))
+                    }))
             })
             .on_action(cx.listener(|this, _: &NewTab, _, cx| {
                 let dir = this.active_browser().read(cx).dir().to_path_buf();

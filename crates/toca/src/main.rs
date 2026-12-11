@@ -184,6 +184,7 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-shift-tab", PrevTab, window),
         KeyBinding::new("ctrl-pageup", PrevTab, window),
         KeyBinding::new("f1", ShowShortcuts, window),
+        KeyBinding::new("ctrl-f", Find, window),
         KeyBinding::new("?", ShowShortcuts, Some("Workspace && !TextInput && !Overlay")),
         KeyBinding::new("shift-/", ShowShortcuts, Some("Workspace && !TextInput && !Overlay")),
     ]);
