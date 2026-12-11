@@ -31,6 +31,20 @@ NAME = "org.freedesktop.impl.portal.desktop.toca"
 PATH = "/org/freedesktop/portal/desktop"
 IFACE = "org.freedesktop.impl.portal.FileChooser"
 
+FOLIO = "org.freedesktop.impl.portal.desktop.folio"
+REQUEST = "org.freedesktop.impl.portal.Request"
+CHOOSER_XML = f"""<node>
+  <interface name="{IFACE}">
+    {"".join(
+        f'<method name="{m}"><arg type="o" direction="in"/><arg type="s" direction="in"/>'
+        '<arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="a{sv}" direction="in"/>'
+        '<arg type="u" direction="out"/><arg type="a{sv}" direction="out"/></method>'
+        for m in ["OpenFile", "SaveFile", "SaveFiles"]
+    )}
+  </interface>
+  <interface name="{REQUEST}"><method name="Close"/></interface>
+</node>"""
+
 failures = []
 
 
@@ -104,12 +118,12 @@ class Session:
         self.procs.append(proc)
         return proc
 
-    def start_service(self):
+    def start_service(self, display=None):
         env = {
             "HOME": os.environ["HOME"],
             "PATH": os.environ["PATH"],
             "XDG_RUNTIME_DIR": str(self.run),
-            "WAYLAND_DISPLAY": self.wayland,
+            "WAYLAND_DISPLAY": display or self.wayland,
             "DBUS_SESSION_BUS_ADDRESS": self.bus_address,
             "XDG_CONFIG_HOME": str(ROOT / "target/fixture/config"),
             "XDG_CACHE_HOME": str(self.run / "cache"),
@@ -161,6 +175,52 @@ class Session:
                 except subprocess.TimeoutExpired:
                     proc.kill()
         shutil.rmtree(self.run, ignore_errors=True)
+
+
+class OtherChooser:
+    """Another chooser on the private bus, under Folio's name, for a request toca's can't take:
+    it keeps what it's asked, picks a file for OpenFile, cancels anything else, and holds a
+    request titled "Wait" until it's closed."""
+
+    PICKED = "file:///elsewhere/picked.txt"
+
+    def __init__(self, address):
+        self.calls, self.closed, self.held = [], [], {}
+        ready = threading.Event()
+        threading.Thread(target=self.serve, args=(address, ready), daemon=True).start()
+        if not ready.wait(5):
+            raise SystemExit("portal-check: the other chooser didn't start")
+
+    def serve(self, address, ready):
+        GLib.MainContext.new().push_thread_default()
+        flags = Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION
+        self.bus = Gio.DBusConnection.new_for_address_sync(address, flags, None, None)
+        self.node = Gio.DBusNodeInfo.new_for_xml(CHOOSER_XML)
+        self.bus.register_object(PATH, self.node.lookup_interface(IFACE), self.on_call, None, None)
+        self.bus.call_sync(
+            "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "RequestName",
+            GLib.Variant("(su)", (FOLIO, 4)), GLib.VariantType("(u)"), Gio.DBusCallFlags.NONE, -1, None,
+        )
+        ready.set()
+        GLib.MainLoop.new(GLib.MainContext.get_thread_default(), False).run()
+
+    def on_call(self, bus, sender, path, interface, method, params, invocation):
+        if interface == REQUEST:
+            self.closed.append(path)
+            held = self.held.pop(path, None)
+            if held:
+                held.return_value(GLib.Variant("(ua{sv})", (1, {})))
+            invocation.return_value(None)
+            return
+        handle, app_id, window, title, options = params.unpack()
+        self.calls.append((method, handle, app_id, window, title, options))
+        if title == "Wait":
+            bus.register_object(handle, self.node.lookup_interface(REQUEST), self.on_call, None, None)
+            self.held[handle] = invocation
+        elif method == "OpenFile":
+            invocation.return_value(GLib.Variant("(ua{sv})", (0, {"uris": GLib.Variant("as", [self.PICKED])})))
+        else:
+            invocation.return_value(GLib.Variant("(ua{sv})", (1, {})))
 
 
 def call(session, method, args, handle, timeout=60000):
@@ -350,6 +410,59 @@ def main():
 
         session.service.wait(45)
         check("the service leaves once idle", session.service.returncode == 0, session.service.returncode)
+
+        # A chooser window that can't open, here for want of a display: the request goes on as
+        # it came to the next chooser there is.
+        other = OtherChooser(session.bus_address)
+        session.start_service(display="wayland-gone")
+        jpg = ("Photos", [(0, "*.jpg")])
+        options_asked = [("ro", "Open read-only", [], "true")]
+        asked = {
+            "filters": GLib.Variant("a(sa(us))", [jpg]),
+            "multiple": GLib.Variant("b", True),
+            "current_folder": folder,
+            "choices": GLib.Variant("a(ssa(ss)s)", options_asked),
+        }
+        code, results = call(session, "OpenFile", ("Attach", asked), handle(20), timeout=20000)
+        check(
+            "a chooser that can't open hands the request on",
+            code == 0 and results.get("uris") == [OtherChooser.PICKED],
+            (code, results),
+        )
+        method, _, app_id, _, title, options = other.calls[-1] if other.calls else (None,) * 6
+        check(
+            "as it came",
+            (method, app_id, title) == ("OpenFile", "org.example.App", "Attach")
+            and options.get("multiple") is True
+            and options.get("filters") == [jpg]
+            and options.get("choices") == options_asked
+            and bytes(options.get("current_folder", [])) == bytes(FIXTURE) + b"\0",
+            other.calls[-1:] or "nothing reached it",
+        )
+
+        code, results = call(session, "SaveFile", ("Save", {}), handle(21), timeout=20000)
+        check("a cancel there is a cancel here", code == 1, (code, results))
+
+        answer = {}
+
+        def withdrawn():
+            answer["result"] = call(session, "OpenFile", ("Wait", {}), handle(22), timeout=20000)
+
+        waiter = threading.Thread(target=withdrawn)
+        waiter.start()
+        for _ in range(50):
+            if other.held:
+                break
+            time.sleep(0.1)
+        session.bus.call_sync(NAME, handle(22), REQUEST, "Close", None, None, Gio.DBusCallFlags.NONE, 5000, None)
+        waiter.join(10)
+        time.sleep(0.5)
+        result = answer.get("result")
+        check(
+            "a request withdrawn here is withdrawn there",
+            result is not None and result[0] == 1 and len(other.closed) == 1 and not other.held,
+            (result, other.closed),
+        )
     except subprocess.TimeoutExpired:
         check("the service leaves once idle", False, "still running after 45 s")
     finally:

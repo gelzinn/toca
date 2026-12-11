@@ -62,7 +62,15 @@ pub fn open_window(exchange: PathBuf, cx: &mut App) {
             workspace
         },
     );
-    opening.detach_and_log_err(cx);
+    // A window that can't open leaves nothing to choose with: the process ends with a failure,
+    // and the service hands the request on.
+    cx.spawn(async move |_| {
+        if let Err(error) = opening.await {
+            eprintln!("toca: the chooser's window couldn't open: {error}");
+            std::process::exit(2);
+        }
+    })
+    .detach();
 }
 
 /// Ends the chooser's process at once, once any answer is on disk: the service waits on the
