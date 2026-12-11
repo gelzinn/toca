@@ -241,7 +241,7 @@ pub fn image_size(path: &Path) -> Option<(u32, u32)> {
 /// Reads a cached thumbnail into pixels the GPU takes as they are: BGRA, not RGBA.
 pub fn load_bgra(path: &Path) -> io::Result<RgbaImage> {
     let mut image = decode(path)?.into_rgba8();
-    for pixel in image.chunks_exact_mut(4) {
+    for pixel in image.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
     Ok(image)

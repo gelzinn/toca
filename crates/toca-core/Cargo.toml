@@ -11,5 +11,5 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 jiff = "0.2"
 md-5 = "0.10"
 png = "0.18"
-rustix = { version = "1", features = ["fs", "event"] }
+rustix = { version = "1", features = ["fs", "event", "process"] }
 tempfile = "3"
