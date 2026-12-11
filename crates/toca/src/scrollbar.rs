@@ -10,8 +10,8 @@ use std::{
 
 use gpui::{
     App, BorderStyle, Bounds, CursorStyle, DispatchPhase, EntityId, Hitbox, HitboxBehavior, Hsla, IntoElement,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollHandle, Styled, Window, canvas, point, px,
-    quad, size, transparent_black,
+    MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollHandle, Styled, Window,
+    canvas, point, px, quad, size, transparent_black,
 };
 
 /// How long the thumb stays once the list stops moving, and how long it then takes to fade.
@@ -36,6 +36,8 @@ struct State {
     /// Where on the thumb the pointer took hold, while it's dragged.
     grab: Option<Pixels>,
     hovered: bool,
+    /// The pointer left the window, where its last position still reads as over the edge.
+    outside: bool,
     /// When the redraw asked for comes, to ask for one at a time while the list keeps moving.
     wake: Option<Instant>,
 }
@@ -69,7 +71,7 @@ impl Scrollbar {
                     state.moved = Some(Instant::now());
                 }
                 state.seen = Some(now);
-                state.hovered = bounds.contains(&window.mouse_position());
+                state.hovered = !state.outside && bounds.contains(&window.mouse_position());
                 let Some(geometry) = geometry else {
                     state.grab = None;
                     return None;
@@ -197,6 +199,7 @@ fn paint(
                 return;
             }
             let mut held = state.borrow_mut();
+            held.outside = false;
             if let Some(grab) = held.grab {
                 if event.pressed_button != Some(MouseButton::Left) {
                     // Let go outside the window, where the release never came.
@@ -211,6 +214,15 @@ fn paint(
             }
             // Coming to the edge shows the scrollbar, and leaving lets it fade.
             if bounds.contains(&event.position) != held.hovered {
+                cx.notify(view);
+            }
+        }
+    });
+    window.on_mouse_event({
+        let state = state.clone();
+        move |_: &MouseExitEvent, phase, _, cx| {
+            if phase == DispatchPhase::Bubble {
+                state.borrow_mut().outside = true;
                 cx.notify(view);
             }
         }
