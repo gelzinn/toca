@@ -11,6 +11,8 @@ pub const FORWARD: &str = "\u{f054}";
 /// "Level up": an arrow climbing out of a corner, for the parent folder.
 pub const PARENT: &str = "\u{f148}";
 pub const CHEVRON: &str = "\u{f105}";
+/// A window with its right side filled: the preview pane.
+pub const PREVIEW_PANE: &str = "\u{ebf4}";
 pub const SORT_UP: &str = "\u{f0de}";
 pub const SORT_DOWN: &str = "\u{f0dd}";
 pub const CLOSE: &str = "\u{f00d}";

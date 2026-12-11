@@ -14,10 +14,10 @@ use std::{
 
 use futures::StreamExt;
 use gpui::{
-    App, ClickEvent, ClipboardItem, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, Hsla, KeyDownEvent,
-    MouseButton, MouseDownEvent, ObjectFit, Pixels, Point, ScrollStrategy, SharedString, Stateful, StyledImage,
-    Subscription, Task, UniformListScrollHandle, Window, actions, anchored, deferred, div, img, prelude::*, px,
-    relative, uniform_list,
+    App, ClickEvent, ClipboardItem, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, Global, Hsla,
+    KeyDownEvent, MouseButton, MouseDownEvent, ObjectFit, Pixels, Point, ScrollStrategy, SharedString, Stateful,
+    StyledImage, Subscription, Task, UniformListScrollHandle, Window, actions, anchored, deferred, div, img,
+    prelude::*, px, relative, uniform_list,
 };
 use jiff::Zoned;
 use notify::{EventKind, RecursiveMode, Watcher};
@@ -245,7 +245,6 @@ pub struct Browser {
     _ops: [gpui::Subscription; 2],
     renaming: Option<Renaming>,
     location_edit: Option<LocationEdit>,
-    show_preview: bool,
     preview: Option<PreviewInfo>,
     /// The entry the preview is being read for, so a render doesn't start the same read twice.
     preview_loading: Option<PathBuf>,
@@ -296,7 +295,6 @@ impl Browser {
             ops,
             renaming: None,
             location_edit: None,
-            show_preview: true,
             preview: None,
             preview_loading: None,
             _preview_load: None,
@@ -1792,6 +1790,11 @@ impl Browser {
             )
     }
 
+    fn toggle_preview(&mut self, cx: &mut Context<Self>) {
+        cx.set_global(PreviewPane(!preview_shown(cx)));
+        cx.notify();
+    }
+
     fn render_status(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<Theme>();
         let left = match &self.search {
@@ -1863,6 +1866,24 @@ impl Browser {
                         .into()
                 },
             );
+        let shown = preview_shown(cx);
+        // The Computer view has nothing to preview, so it has no switch for it either.
+        let toggle = self.computer.is_none().then(|| {
+            div()
+                .id("toggle-preview")
+                .flex_shrink_0()
+                .size(px(22.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(theme.small_radius())
+                .text_size(px(15.))
+                .text_color(if shown { theme.fg } else { theme.muted })
+                .cursor_pointer()
+                .hover(|s| s.bg(theme.hover).text_color(theme.fg))
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_preview(cx)))
+                .child(icons::PREVIEW_PANE)
+        });
         let bar =
             job.map(|(_, fraction)| div().absolute().top_0().left_0().h(px(2.)).w(relative(fraction)).bg(theme.accent));
         div()
@@ -1885,9 +1906,20 @@ impl Browser {
                     .items_center()
                     .gap_2()
                     .child(div().min_w_0().truncate().child(right))
-                    .children(stop),
+                    .children(stop)
+                    .children(toggle),
             )
     }
+}
+
+/// Whether the pane beside the list previews the selection. It stays closed until asked for, and
+/// it is the window's choice rather than a tab's, so switching tabs doesn't open or close it.
+struct PreviewPane(bool);
+
+impl Global for PreviewPane {}
+
+fn preview_shown(cx: &App) -> bool {
+    cx.try_global::<PreviewPane>().is_some_and(|pane| pane.0)
 }
 
 impl EventEmitter<BrowserEvent> for Browser {}
@@ -1904,7 +1936,7 @@ impl Render for Browser {
         if std::mem::take(&mut self.refocus_list) {
             self.restore_focus(window, cx);
         }
-        let previewing = self.show_preview && self.computer.is_none();
+        let previewing = preview_shown(cx) && self.computer.is_none();
         if previewing {
             self.sync_preview(cx);
         }
@@ -2055,10 +2087,7 @@ impl Render for Browser {
                 }
             }))
             .on_action(cx.listener(|this, _: &Reveal, _, cx| this.reveal_selected(cx)))
-            .on_action(cx.listener(|this, _: &TogglePreview, _, cx| {
-                this.show_preview = !this.show_preview;
-                cx.notify();
-            }))
+            .on_action(cx.listener(|this, _: &TogglePreview, _, cx| this.toggle_preview(cx)))
             .size_full()
             .flex()
             .flex_col()
