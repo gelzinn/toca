@@ -1,0 +1,92 @@
+# toca
+
+A fast file manager for [Omarchy](https://omarchy.org) and Hyprland: a list of files beside a
+sidebar of places, driven from the keyboard, following the desktop's theme as it changes.
+
+![toca showing a project folder, with a photo selected and its preview](docs/screenshot.png)
+
+- **Tabs.** Ctrl+Enter or a middle click opens a folder in a tab behind the one you're in.
+- **Thumbnails and preview.** Pictures, videos and PDFs show thumbnails, shared with other
+  file managers through the freedesktop cache. A pane beside the list previews the selection
+  (the picture, the start of a text file, what a folder holds); Space hides it.
+- **Fast search.** `/` finds files by name anywhere below the open folder as you type,
+  skipping what git ignores until Ctrl+H asks for everything.
+- **Computer.** Every drive, with how full it is, as one view; mounted ones show up and go
+  away as they're plugged in and out.
+- **For developers.** Open a terminal or an editor (Cursor, Zed, VS Code, or Omarchy's own)
+  on a folder, copy paths, and see git's state for every file and the branch in the toolbar.
+- **Careful with files.** Deleting goes to the trash other file managers restore from. A
+  copy never replaces a file, a stopped copy leaves nothing half-written behind, and Ctrl+Z
+  takes back a trash, rename, new folder, copy or move.
+
+## Shortcuts
+
+`?` or F1 shows them all in the window.
+
+| Keys | |
+| --- | --- |
+| Enter, double click | Open |
+| Ctrl+Enter, middle click | Open in a new tab |
+| Backspace, Alt+Up | Go up a folder; from `/`, to Computer |
+| Alt+Left, Alt+Right | Back and forward |
+| Alt+Home | Home folder |
+| Letters | Jump to a name |
+| `/`, Ctrl+F | Find files below this folder |
+| Alt+Enter | Show a search result in its folder |
+| F2 | Rename |
+| Delete | Move to the trash |
+| Ctrl+X, Ctrl+C, Ctrl+V | Cut, copy, paste |
+| Ctrl+Z | Undo |
+| Ctrl+Shift+N | New folder |
+| Esc | Stop a copy |
+| Space, F3 | Preview |
+| Ctrl+H | Hidden and git-ignored files |
+| F5, Ctrl+R | Reload |
+| Shift+F10, right click | Menu |
+| Ctrl+T, Ctrl+W | New tab, close tab |
+| Ctrl+Tab, Ctrl+Shift+Tab | Next and previous tab |
+| Ctrl+Alt+T | Terminal here |
+| Ctrl+Alt+E | Open the folder in an editor |
+| Ctrl+Shift+C | Copy the path |
+| Ctrl+Q | Quit |
+
+## Install
+
+toca needs Rust 1.100 or later and a Wayland session.
+
+```sh
+scripts/install
+```
+
+builds it and puts `toca` in `~/.local/bin`, with its launcher entry and icon, so it's in the
+app launcher. It doesn't take over from your file manager; to open folders in toca:
+
+```sh
+xdg-mime default toca.desktop inode/directory
+```
+
+`scripts/install --remove` takes it out again.
+
+## Working on it
+
+```sh
+cargo test            # the core: listing, search, drives, thumbnails, git, trash, file operations
+cargo run -- ~/Pictures
+```
+
+`scripts/fixture` builds a made-up project in `target/fixture`, with pictures, a video, a PDF
+and a git repository with changes. `scripts/look` screenshots the window on a private headless
+sway, so nothing opens on your screen, and drives it with keys and a virtual mouse:
+
+```sh
+scripts/fixture
+scripts/look -k "Down Down F2 :new-name Return" -- target/fixture/projeto
+scripts/look -k "@300,447 rclick" -o target/menu.png -- target/fixture/projeto
+```
+
+Anything it deletes goes to `target/look-data/Trash`, and the terminal and editors it would
+open are stand-ins that only log their arguments. `-c` swaps your bookmarks for made-up ones,
+for screenshots to share.
+
+The code is two crates: `toca-core` does the work and is tested without a window, and `toca`
+is the window, built on [GPUI](https://www.gpui.rs).
