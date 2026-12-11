@@ -1019,7 +1019,13 @@ impl Browser {
     /// new one starts once typing pauses. Results come in batches while it runs.
     fn run_search(&mut self, cx: &mut Context<Self>) {
         let root = self.dir.clone();
-        let options = search::Options { show_hidden: self.show_hidden, ..Default::default() };
+        // Ctrl+H shows what's normally out of the way: hidden files, and those git ignores
+        // (node_modules, build output), which otherwise bury what was looked for.
+        let options = search::Options {
+            show_hidden: self.show_hidden,
+            respect_gitignore: !self.show_hidden,
+            ..Default::default()
+        };
         let Some(state) = self.search.as_mut() else { return };
         state.cancel.store(true, Ordering::Relaxed);
         let cancel = Arc::new(AtomicBool::new(false));
@@ -1725,7 +1731,7 @@ impl Render for Browser {
             self.sync_preview(cx);
         }
         let placeholder = |text: String, color| {
-            div().flex_1().flex().items_center().justify_center().text_color(color).child(text).into_any_element()
+            div().flex_1().flex().items_center().justify_center().text_center().text_color(color).child(text).into_any_element()
         };
         let body = if let Some(computer) = &self.computer {
             self.render_computer(computer, cx)
@@ -1733,10 +1739,15 @@ impl Render for Browser {
             if search.hits.is_empty() {
                 let typed = !search.input.read(cx).text().trim().is_empty();
                 let place = breadcrumbs(&self.dir).pop().map_or_else(String::new, |(label, _)| label);
+                let left_out = if self.show_hidden {
+                    ""
+                } else {
+                    "\nHidden files and those git ignores are left out: Ctrl+H includes them"
+                };
                 let text = match (typed, search.running) {
-                    (false, _) => format!("Type to find files in {place} and the folders inside it"),
+                    (false, _) => format!("Type to find files in {place} and the folders inside it{left_out}"),
                     (true, true) => "Searching…".to_string(),
-                    (true, false) => "Nothing matches".to_string(),
+                    (true, false) => format!("Nothing matches{left_out}"),
                 };
                 placeholder(text, theme.muted)
             } else {
