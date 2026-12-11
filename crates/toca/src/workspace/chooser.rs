@@ -65,9 +65,8 @@ pub fn open_window(exchange: PathBuf, cx: &mut App) {
     opening.detach_and_log_err(cx);
 }
 
-/// Ends the chooser's process at once, with or without an answer written. A dialog has nothing
-/// to put away that the kernel doesn't, and GPUI's teardown after a quit has been seen to fault
-/// on Wayland, destroying a swapchain after the connection under it.
+/// Ends the chooser's process at once, once any answer is on disk: the service waits on the
+/// process, so the dialog is over as soon as it's gone, with nothing left for GPUI to put away.
 pub(super) fn leave() -> ! {
     std::process::exit(0)
 }
