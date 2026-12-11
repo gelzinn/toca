@@ -1,4 +1,5 @@
 mod browser;
+mod desktop_watch;
 mod icons;
 mod theme;
 mod workspace;
@@ -18,6 +19,7 @@ fn main() {
 
     application().run(move |cx: &mut App| {
         cx.set_global(Theme::from_desktop());
+        desktop_watch::start(cx);
         bind_keys(cx);
         cx.on_action(|_: &Quit, cx| cx.quit());
 

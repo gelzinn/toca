@@ -2,7 +2,7 @@
 //! the theme's colors.
 
 use gpui::Hsla;
-use toca_core::{listing::Entry, places::PlaceKind};
+use toca_core::{listing::Entry, places::PlaceKind, theme::Hue};
 
 use crate::theme::Theme;
 
@@ -33,23 +33,23 @@ pub fn entry(entry: &Entry, theme: &Theme) -> (&'static str, Hsla) {
     let ext = entry.extension();
     match ext.as_deref() {
         Some("png" | "jpg" | "jpeg" | "gif" | "webp" | "avif" | "heic" | "svg" | "bmp" | "ico" | "tiff") => {
-            (IMAGE, theme.ansi(5))
+            (IMAGE, theme.hue(Hue::Magenta))
         }
-        Some("mp4" | "mkv" | "webm" | "mov" | "avi" | "m4v") => (VIDEO, theme.ansi(1)),
-        Some("mp3" | "flac" | "ogg" | "opus" | "wav" | "m4a" | "aac") => (AUDIO, theme.ansi(6)),
+        Some("mp4" | "mkv" | "webm" | "mov" | "avi" | "m4v") => (VIDEO, theme.hue(Hue::Red)),
+        Some("mp3" | "flac" | "ogg" | "opus" | "wav" | "m4a" | "aac") => (AUDIO, theme.hue(Hue::Cyan)),
         Some("zip" | "tar" | "gz" | "tgz" | "xz" | "zst" | "bz2" | "7z" | "rar" | "deb" | "rpm" | "iso") => {
-            (ARCHIVE, theme.ansi(3))
+            (ARCHIVE, theme.hue(Hue::Yellow))
         }
-        Some("pdf") => (PDF, theme.ansi(1)),
+        Some("pdf") => (PDF, theme.hue(Hue::Red)),
         Some(
             "rs" | "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "py" | "go" | "c" | "h" | "cpp" | "hpp"
             | "java" | "kt" | "swift" | "rb" | "php" | "lua" | "zig" | "dart" | "sql" | "html" | "css"
             | "scss" | "vue" | "svelte" | "json" | "toml" | "yaml" | "yml" | "xml" | "qml" | "nix",
-        ) => (CODE, theme.ansi(4)),
-        Some("sh" | "bash" | "zsh" | "fish") => (EXEC, theme.ansi(2)),
+        ) => (CODE, theme.hue(Hue::Blue)),
+        Some("sh" | "bash" | "zsh" | "fish") => (EXEC, theme.hue(Hue::Green)),
         Some("md" | "txt" | "rst" | "org" | "log" | "csv" | "ini" | "conf" | "env") => (TEXT, theme.muted),
         _ if entry.symlink => (LINK, theme.muted),
-        _ if entry.executable => (EXEC, theme.ansi(2)),
+        _ if entry.executable => (EXEC, theme.hue(Hue::Green)),
         _ => (FILE, theme.muted),
     }
 }

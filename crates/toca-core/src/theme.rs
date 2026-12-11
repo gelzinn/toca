@@ -68,7 +68,12 @@ fn from_colors(colors: HashMap<String, Rgb>, light: Option<bool>) -> Palette {
             .or_else(|| get("selection"))
             .unwrap_or_else(|| mix(background, accent, 0.35)),
         surface: get("lighter_background").unwrap_or_else(|| mix(background, foreground, 0.05)),
-        muted: get("color8").unwrap_or_else(|| mix(background, foreground, 0.55)),
+        // Secondary text has to stay readable: a theme's muted color is often meant for
+        // borders and placeholders, too faint for sizes and dates.
+        muted: get("muted")
+            .or_else(|| get("color8"))
+            .filter(|&c| contrast(c, background) >= MIN_MUTED_CONTRAST)
+            .unwrap_or_else(|| readable_mix(background, foreground)),
         light,
         colors,
     }
@@ -125,6 +130,53 @@ fn parse_hex(value: &str) -> Option<Rgb> {
     u32::from_str_radix(&hex, 16).ok()
 }
 
+/// The six hues icons are tinted with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hue {
+    Red,
+    Green,
+    Yellow,
+    Blue,
+    Magenta,
+    Cyan,
+}
+
+impl Palette {
+    /// A hue by name (`red`, the current format) or by terminal slot (`color1`, the older
+    /// format most user themes still use).
+    pub fn hue(&self, hue: Hue) -> Option<Rgb> {
+        let (name, slot) = match hue {
+            Hue::Red => ("red", "color1"),
+            Hue::Green => ("green", "color2"),
+            Hue::Yellow => ("yellow", "color3"),
+            Hue::Blue => ("blue", "color4"),
+            Hue::Magenta => ("magenta", "color5"),
+            Hue::Cyan => ("cyan", "color6"),
+        };
+        self.colors.get(name).or_else(|| self.colors.get(slot)).copied()
+    }
+}
+
+/// WCAG's floor for large text, which sizes and dates in a list are close enough to.
+const MIN_MUTED_CONTRAST: f32 = 3.0;
+
+/// The background mixed toward the text just far enough to read as secondary text.
+fn readable_mix(background: Rgb, foreground: Rgb) -> Rgb {
+    let mut t = 0.55;
+    let mut color = mix(background, foreground, t);
+    while contrast(color, background) < MIN_MUTED_CONTRAST && t < 1.0 {
+        t = (t + 0.05).min(1.0);
+        color = mix(background, foreground, t);
+    }
+    color
+}
+
+/// WCAG contrast ratio between two colors, from 1 (none) to 21.
+pub fn contrast(a: Rgb, b: Rgb) -> f32 {
+    let (x, y) = (luminance(a), luminance(b));
+    (x.max(y) + 0.05) / (x.min(y) + 0.05)
+}
+
 /// Mixes `b` into `a` by `t` (0 is all `a`, 1 is all `b`).
 pub fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
     let channel = |shift: u32| {
@@ -173,6 +225,7 @@ mod tests {
         let palette = from_colors(colors, None);
         assert!(!palette.light);
         assert_eq!(palette.selection, mix(0x000000, 0xffffff, 0.35));
+        assert!(contrast(palette.muted, palette.background) >= MIN_MUTED_CONTRAST);
         assert_eq!(Palette::default().accent, 0xffd60a);
     }
 
@@ -180,6 +233,23 @@ mod tests {
     fn light_by_luminance_when_unmarked() {
         let (colors, _) = parse("background = \"#eff1f5\"\n");
         assert!(from_colors(colors, None).light);
+    }
+
+    #[test]
+    fn hues_by_name_or_slot() {
+        let (named, _) = parse("red = \"#d20f39\"\ncolor1 = \"#000001\"\n");
+        let (slots, _) = parse("color1 = \"#d35f5f\"\n");
+        assert_eq!(from_colors(named, None).hue(Hue::Red), Some(0xd20f39));
+        assert_eq!(from_colors(slots, None).hue(Hue::Red), Some(0xd35f5f));
+        assert_eq!(Palette::default().hue(Hue::Cyan), None);
+    }
+
+    #[test]
+    fn faint_muted_falls_back_to_a_readable_mix() {
+        let (colors, _) = parse("background = \"#eff1f5\"\nforeground = \"#4c4f69\"\nmuted = \"#acb0be\"\n");
+        let palette = from_colors(colors, None);
+        assert_ne!(palette.muted, 0xacb0be);
+        assert!(contrast(palette.muted, palette.background) >= 3.0);
     }
 
     #[test]

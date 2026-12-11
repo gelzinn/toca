@@ -3,7 +3,7 @@
 use std::process::Command;
 
 use gpui::{Global, Hsla, Pixels, SharedString, px, rgb};
-use toca_core::theme::{Palette, Rgb, mix};
+use toca_core::theme::{Hue, Palette, Rgb, mix};
 
 #[derive(Clone)]
 pub struct Theme {
@@ -41,7 +41,7 @@ impl Theme {
             hover: color(mix(p.background, p.foreground, 0.07)),
             selection: color(p.selection),
             accent: color(p.accent),
-            error: color(p.colors.get("color1").copied().unwrap_or(0xe06c75)),
+            error: color(p.hue(Hue::Red).unwrap_or(0xe06c75)),
             radius: px(rounding),
             font,
             text_size: px(13.),
@@ -60,13 +60,9 @@ impl Theme {
         self.radius.min(px(4.))
     }
 
-    /// One of the palette's terminal colors (`color1` through `color15`), for icon tints.
-    pub fn ansi(&self, n: u8) -> Hsla {
-        self.palette
-            .colors
-            .get(&format!("color{n}"))
-            .map(|&c| color(c))
-            .unwrap_or(self.muted)
+    /// A palette hue for icon tints; themes that don't name it get the muted color.
+    pub fn hue(&self, hue: Hue) -> Hsla {
+        self.palette.hue(hue).map(color).unwrap_or(self.muted)
     }
 }
 
