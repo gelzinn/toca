@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Builds target/fixture/projeto: a made-up project folder to look at the app with, and to take
+# the README's screenshot from. Nothing in it comes from anyone's real files.
+#
+#   scripts/fixture        rebuild it from scratch
+#
+# Needs ImageMagick (magick) and ffmpeg for the pictures and the video.
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)/target/fixture/projeto"
+rm -rf "$root"
+mkdir -p "$root"/{assets,docs/guias,src/ui,node_modules/left-pad,.git}
+cd "$root"
+
+magick -size 1600x1067 gradient:'#5ab4ff'-'#f6dca5' \
+  -fill '#f7f2e8' -draw 'rectangle 0,760 1600,1067' \
+  -fill '#ffd34d' -draw 'circle 1180,300 1180,390' foto-praia-02.jpg
+magick -size 1200x800 gradient:'#ff9a62'-'#5b3a8c' \
+  -fill '#2b1d40' -draw 'polygon 0,800 380,420 700,800' -draw 'polygon 500,800 900,360 1200,800' \
+  foto-praia-10.jpg
+magick -size 256x256 xc:none -fill '#7aa2f7' -draw 'roundrectangle 16,16 240,240 48,48' \
+  -fill white -draw 'circle 128,128 128,180' assets/logo.png
+magick -size 1920x1080 gradient:'#1e2030'-'#3b4261' assets/fundo.png
+head -c 4096 /dev/urandom > foto-corrompida.jpg
+
+ffmpeg -loglevel error -f lavfi -i testsrc2=size=640x360:rate=24 -t 2 -pix_fmt yuv420p video-ferias.mp4
+magick -size 595x842 xc:white -fill '#222' -pointsize 34 -annotate +60+120 'Relatório trimestral' \
+  -pointsize 18 -annotate +60+170 'Vendas, metas e próximos passos' relatorio.pdf
+
+cat > README.md <<'EOF'
+# Projeto
+
+Um projeto de exemplo para conhecer o toca.
+EOF
+cat > notas.txt <<'EOF'
+Comprar café
+Revisar o relatório até sexta
+Ligar para a gráfica
+EOF
+cat > Cargo.toml <<'EOF'
+[package]
+name = "projeto"
+version = "0.1.0"
+edition = "2024"
+EOF
+printf '# This file is generated.\nversion = 4\n' > Cargo.lock
+printf '#!/bin/sh\necho "publicando..."\n' > deploy.sh && chmod +x deploy.sh
+printf 'API_URL=http://localhost:3000\n' > .env
+printf 'node_modules\n' > .gitignore
+printf 'fn main() {\n    println!("olá");\n}\n' > src/main.rs
+printf 'pub fn botao() {}\n' > src/ui/botao.rs
+printf 'pub fn lista() {}\n' > src/ui/lista.rs
+printf '# Instalar\n\nRode `cargo build`.\n' > docs/guias/instalar.md
+printf '# Mudanças\n\n## 0.1.0\n\n- Primeira versão\n' > docs/changelog.md
+printf 'module.exports = s => s\n' > node_modules/left-pad/index.js
+head -c 5300000 /dev/urandom > backup.tar.gz
+
+# Dates spread out, so the Modified column shows its different forms.
+touch -d '2025-03-02 10:15' backup.tar.gz
+touch -d "$(date -d 'yesterday' '+%F') 18:20" relatorio.pdf
+touch -d "$(date '+%Y')-07-14 09:30" video-ferias.mp4
+echo "$root"

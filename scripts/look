@@ -73,7 +73,10 @@ sleep 0.3
 
 mkdir -p "$(dirname "$out")"
 app_log=$root/target/look-app.log
+# Thumbnails made during a look go to a throwaway cache, never the user's.
+mkdir -p "$run/cache"
 env -u DISPLAY -u HYPRLAND_INSTANCE_SIGNATURE WAYLAND_DISPLAY="$sock" XDG_CURRENT_DESKTOP=sway \
+  XDG_CACHE_HOME="$run/cache" \
   TOCA_EXIT_AFTER=$((wait_s + 3)) "$bin" "$@" >"$app_log" 2>&1 &
 app_pid=$!
 
