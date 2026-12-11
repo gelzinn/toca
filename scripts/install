@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Installs toca for this user: a release build in ~/.local/bin, and the launcher entry and icon
+# in ~/.local/share, so it shows in the app launcher. It leaves the default file manager alone;
+# `xdg-mime default toca.desktop inode/directory` makes toca the one folders open in.
+#
+#   scripts/install            install, or update after a pull
+#   scripts/install --remove   take it all out again
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+bin=$HOME/.local/bin
+data=${XDG_DATA_HOME:-$HOME/.local/share}
+
+if [[ ${1:-} == --remove ]]; then
+  rm -f "$bin/toca" "$data/applications/toca.desktop" "$data/icons/hicolor/scalable/apps/toca.svg"
+  exit
+fi
+
+cargo build --release --locked --manifest-path "$root/Cargo.toml" -p toca
+install -Dm755 "$root/target/release/toca" "$bin/toca"
+install -Dm644 "$root/share/toca.desktop" "$data/applications/toca.desktop"
+install -Dm644 "$root/share/toca.svg" "$data/icons/hicolor/scalable/apps/toca.svg"
+echo "Installed $bin/toca; it's in the app launcher as toca."

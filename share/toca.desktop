@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=toca
+GenericName=File Manager
+Comment=Browse, find and manage files
+Exec=toca %f
+Icon=toca
+Terminal=false
+StartupWMClass=toca
+Categories=System;FileTools;FileManager;
+MimeType=inode/directory;
+Keywords=files;folders;explorer;browser;
