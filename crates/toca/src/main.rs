@@ -37,7 +37,7 @@ fn main() {
         context_menu::bind_keys(cx);
         bind_keys(cx);
         text_input::bind_keys(cx);
-        cx.on_action(|_: &Quit, cx| cx.quit());
+        cx.on_action(|_: &Quit, cx| file_ops::quit(cx));
 
         let bounds = Bounds::centered(None, size(px(1100.), px(720.)), cx);
         let opening = cx.open_window(
@@ -47,6 +47,7 @@ fn main() {
                 ..Default::default()
             },
             |window, cx| {
+                window.on_window_should_close(cx, |_, cx| file_ops::may_close(cx));
                 let workspace = cx.new(|cx| Workspace::new(dir, select, cx));
                 let focus = workspace.read(cx).active_browser().read(cx).focus_handle(cx);
                 focus.focus(window, cx);
@@ -59,7 +60,7 @@ fn main() {
         if let Some(secs) = std::env::var("TOCA_EXIT_AFTER").ok().and_then(|s| s.parse().ok()) {
             cx.spawn(async move |cx| {
                 cx.background_executor().timer(Duration::from_secs(secs)).await;
-                cx.update(|cx| cx.quit());
+                cx.update(file_ops::quit);
             })
             .detach();
         }

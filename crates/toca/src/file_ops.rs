@@ -26,6 +26,29 @@ pub struct Ops(pub Entity<FileOps>);
 
 impl Global for Ops {}
 
+/// Quits, first stopping a copy or move in progress and letting it put its unfinished file in
+/// the trash.
+pub fn quit(cx: &mut App) {
+    if may_close(cx) {
+        cx.quit();
+    }
+}
+
+/// Whether the window can close now. With a copy running it can't yet: the copy is stopped,
+/// and the app quits once it has cleaned up.
+pub fn may_close(cx: &mut App) -> bool {
+    let ops = cx.global::<Ops>().0.clone();
+    ops.update(cx, |ops, cx| {
+        if ops.job.is_none() {
+            return true;
+        }
+        ops.stop();
+        ops.quit_when_done = true;
+        ops.tell("Stopping the copy before quitting…", cx);
+        false
+    })
+}
+
 pub fn init(cx: &mut App) {
     let ops = cx.new(|_| FileOps {
         clipboard: None,
@@ -34,6 +57,7 @@ pub fn init(cx: &mut App) {
         notice: None,
         _notice: None,
         busy: false,
+        quit_when_done: false,
         home_trash: Trash::home(),
     });
     cx.set_global(Ops(ops));
@@ -74,6 +98,9 @@ pub struct FileOps {
     _notice: Option<Task<()>>,
     /// An undo or a trash is running; another one waits rather than interleave with it.
     busy: bool,
+    /// Quitting waits for a stopped copy to clean up, or a half-written file would be left
+    /// under its final name.
+    quit_when_done: bool,
     home_trash: Trash,
 }
 
@@ -226,8 +253,10 @@ impl FileOps {
         if done.skipped > 0 {
             message.push_str(&format!("; skipped {} special files", done.skipped));
         }
-        if let Some(Partial::LeftAt(path)) = &done.partial {
-            message.push_str(&format!("; the unfinished copy is at {}", path.display()));
+        match &done.partial {
+            Some(Partial::LeftAt(path)) => message.push_str(&format!("; the unfinished copy is at {}", path.display())),
+            Some(Partial::Trashed(_)) => message.push_str("; the unfinished copy went to the trash"),
+            None => {}
         }
         if !done.placed.is_empty() || !done.trashed.is_empty() {
             self.remember(Undo::Transferred { mode, done });
@@ -235,6 +264,9 @@ impl FileOps {
         self.tell(message, cx);
         if !placed.is_empty() {
             cx.emit(OpsEvent::Placed(placed));
+        }
+        if self.quit_when_done {
+            cx.quit();
         }
     }
 

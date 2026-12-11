@@ -365,6 +365,9 @@ impl Browser {
         if self.search.take().is_some() {
             self.refocus_list = true;
         }
+        if self.renaming.take().is_some() {
+            self.refocus_list = true;
+        }
     }
 
     /// Reads the drives again, keeping the selected one. With nothing selected yet, it lands on
@@ -508,7 +511,20 @@ impl Browser {
             self.flash("Open a folder first", cx);
             return None;
         }
+        if !self.can_change(&self.dir.clone(), cx) {
+            return None;
+        }
         Some(self.dir.clone())
+    }
+
+    /// Files in a trash stay as they are: each has a note beside it saying where it came from,
+    /// and renaming it, or adding files next to it, would leave the note pointing at nothing.
+    fn can_change(&mut self, path: &Path, cx: &mut Context<Self>) -> bool {
+        let allowed = !trash::is_in_trash(path);
+        if !allowed {
+            self.flash("Files in the trash can't be changed", cx);
+        }
+        allowed
     }
 
     fn selected_paths(&self) -> Vec<PathBuf> {
@@ -520,6 +536,9 @@ impl Browser {
     }
 
     fn put_on_clipboard(&mut self, mode: Mode, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        if mode == Mode::Move && paths.iter().any(|p| !self.can_change(p, cx)) {
+            return;
+        }
         self.ops.update(cx, |ops, cx| ops.put_on_clipboard(mode, paths, cx));
     }
 
@@ -546,6 +565,9 @@ impl Browser {
     /// Edits the entry's name in its row, with the part before the extension selected so
     /// typing replaces only that.
     fn start_rename(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.can_change(&path, cx) {
+            return;
+        }
         let Some(name) = path.file_name().map(|n| n.to_string_lossy().into_owned()) else { return };
         let stem = if path.is_dir() { name.len() } else { ops::split_extension(&name).0.len() };
         let input = cx.new(|cx| {
@@ -673,6 +695,12 @@ impl Browser {
         let tools = cx.global::<DevTools>();
         let editors = tools.editors.clone();
         let omarchy_editor = tools.omarchy_editor.clone();
+        let in_trash = trash::is_in_trash(&self.dir);
+        if let Some(mode) = copying {
+            let label = if mode == Mode::Move { "Stop Moving" } else { "Stop Copying" };
+            menu.entry(label, Some("Esc"), |this, _, cx| this.ops.update(cx, |ops, _| ops.stop()));
+            menu.separator();
+        }
         let entry = if on_entry { self.selected_entry().cloned() } else { None };
         match entry {
             Some(entry) => {
@@ -699,18 +727,23 @@ impl Browser {
                     });
                 }
                 menu.separator();
-                let path = entry.path.clone();
-                menu.entry("Cut", Some("Ctrl+X"), move |this, _, cx| this.put_on_clipboard(Mode::Move, vec![path.clone()], cx));
+                let changeable = !trash::is_in_trash(&entry.path);
+                if changeable {
+                    let path = entry.path.clone();
+                    menu.entry("Cut", Some("Ctrl+X"), move |this, _, cx| {
+                        this.put_on_clipboard(Mode::Move, vec![path.clone()], cx)
+                    });
+                }
                 let path = entry.path.clone();
                 menu.entry("Copy", Some("Ctrl+C"), move |this, _, cx| this.put_on_clipboard(Mode::Copy, vec![path.clone()], cx));
-                if entry.is_dir() && has_clipboard {
+                if entry.is_dir() && has_clipboard && changeable {
                     let dir = entry.path.clone();
                     menu.entry("Paste Into Folder", None, move |this, _, cx| this.paste_into(dir.clone(), cx));
                 }
-                menu.separator();
-                let path = entry.path.clone();
-                menu.entry("Rename…", Some("F2"), move |this, window, cx| this.start_rename(path.clone(), window, cx));
-                if !trash::is_in_trash(&entry.path) {
+                if changeable {
+                    menu.separator();
+                    let path = entry.path.clone();
+                    menu.entry("Rename…", Some("F2"), move |this, window, cx| this.start_rename(path.clone(), window, cx));
                     let path = entry.path.clone();
                     menu.entry("Move to Trash", Some("Delete"), move |this, _, cx| this.trash(vec![path.clone()], cx));
                 }
@@ -724,17 +757,15 @@ impl Browser {
             }
             None => {
                 let dir = self.dir.clone();
-                menu.entry("New Folder", Some("Ctrl+Shift+N"), |this, window, cx| this.new_folder(window, cx));
-                if has_clipboard {
-                    let dir = dir.clone();
-                    menu.entry("Paste", Some("Ctrl+V"), move |this, _, cx| this.paste_into(dir.clone(), cx));
+                if !in_trash {
+                    menu.entry("New Folder", Some("Ctrl+Shift+N"), |this, window, cx| this.new_folder(window, cx));
+                    if has_clipboard {
+                        let dir = dir.clone();
+                        menu.entry("Paste", Some("Ctrl+V"), move |this, _, cx| this.paste_into(dir.clone(), cx));
+                    }
                 }
                 if can_undo {
                     menu.entry("Undo", Some("Ctrl+Z"), |this, _, cx| this.undo(cx));
-                }
-                if let Some(mode) = copying {
-                    let label = if mode == Mode::Move { "Stop Moving" } else { "Stop Copying" };
-                    menu.entry(label, None, |this, _, cx| this.ops.update(cx, |ops, _| ops.stop()));
                 }
                 menu.separator();
                 menu.entry("Open Terminal Here", Some("Ctrl+Alt+T"), {
@@ -1625,6 +1656,20 @@ impl Browser {
         let ops = self.ops.read(cx);
         let job = ops.job_line();
         let notice = ops.notice.clone();
+        let stop = job.is_some().then(|| {
+            div()
+                .id("stop-job")
+                .flex_shrink_0()
+                .px_1p5()
+                .rounded(theme.small_radius())
+                .border_1()
+                .border_color(theme.border)
+                .text_color(theme.fg)
+                .cursor_pointer()
+                .hover(|s| s.bg(theme.hover))
+                .on_click(cx.listener(|this, _, _, cx| this.ops.update(cx, |ops, _| ops.stop())))
+                .child("Stop  Esc")
+        });
         let right = job.as_ref().map(|(line, _)| line.clone().into()).or(notice).or(drive.map(Into::into)).unwrap_or_else(|| {
             self.selected_entry()
                 .map(|e| match &self.search {
@@ -1657,7 +1702,7 @@ impl Browser {
             .text_color(theme.muted)
             .children(bar)
             .child(div().flex_shrink_0().child(left))
-            .child(div().min_w_0().truncate().child(right))
+            .child(div().min_w_0().flex().items_center().gap_2().child(div().min_w_0().truncate().child(right)).children(stop))
     }
 }
 
@@ -1741,6 +1786,16 @@ impl Render for Browser {
             .key_context("Browser")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key_down))
+            // A click anywhere but the name field ends renaming, keeping the new name: most of
+            // the view takes no focus, so the field wouldn't notice otherwise.
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    if this.renaming.is_some() {
+                        this.commit_rename(false, window, cx);
+                    }
+                }),
+            )
             .on_action(cx.listener(|this, _: &SelectNext, _, cx| this.step(1, cx)))
             .on_action(cx.listener(|this, _: &SelectPrev, _, cx| this.step(-1, cx)))
             .on_action(cx.listener(|this, _: &PageDown, _, cx| this.step(PAGE as isize, cx)))
@@ -1789,7 +1844,13 @@ impl Render for Browser {
                 this.copy_text(path.display().to_string(), "Copied the path", cx);
             }))
             .on_action(cx.listener(|this, _: &Find, window, cx| this.open_search(window, cx)))
-            .on_action(cx.listener(|this, _: &CloseSearch, _, cx| this.close_search(cx)))
+            .on_action(cx.listener(|this, _: &CloseSearch, _, cx| {
+                if this.search.is_some() {
+                    this.close_search(cx);
+                } else {
+                    this.ops.update(cx, |ops, _| ops.stop());
+                }
+            }))
             .on_action(cx.listener(|this, _: &Reveal, _, cx| this.reveal_selected(cx)))
             .on_action(cx.listener(|this, _: &TogglePreview, _, cx| {
                 this.show_preview = !this.show_preview;
