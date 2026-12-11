@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""A mouse for scripts/look's private sway, through the wlr-virtual-pointer protocol.
+
+    look-pointer SOCKET WIDTHxHEIGHT < commands
+
+Commands, one a line:
+
+    move X Y                 put the pointer at X,Y on the output
+    click left|right|middle [COUNT]
+    down|up left|right|middle
+    scroll STEPS             wheel steps, positive scrolls down
+
+It speaks the Wayland wire protocol itself, so it needs nothing beyond Python, and it only
+ever connects to the socket it is given: the user's own pointer and compositor are never
+touched, unlike uinput tools such as ydotool. The pointer exists while this runs, so the seat
+has one before the app connects, as the keyboard wtype holds open does.
+"""
+
+import socket
+import struct
+import sys
+import time
+
+BUTTONS = {"left": 0x110, "right": 0x111, "middle": 0x112}
+
+
+def wl_string(text):
+    data = text.encode() + b"\0"
+    return struct.pack("<I", len(data)) + data + b"\0" * (-len(data) % 4)
+
+
+def fixed(value):
+    return int(value * 256)
+
+
+class Connection:
+    def __init__(self, path):
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.connect(path)
+        self.last_id = 1
+        self.pending = b""
+
+    def new_id(self):
+        self.last_id += 1
+        return self.last_id
+
+    def send(self, obj, opcode, payload=b""):
+        header = struct.pack("<II", obj, ((8 + len(payload)) << 16) | opcode)
+        self.sock.sendall(header + payload)
+
+    def roundtrip(self, on_event=lambda obj, opcode, body: None):
+        done = self.new_id()
+        self.send(1, 0, struct.pack("<I", done))
+        while True:
+            while len(self.pending) >= 8:
+                obj, word = struct.unpack_from("<II", self.pending)
+                size = word >> 16
+                if len(self.pending) < size:
+                    break
+                body, self.pending = self.pending[8:size], self.pending[size:]
+                opcode = word & 0xFFFF
+                if obj == done and opcode == 0:
+                    return
+                if obj == 1 and opcode == 0:
+                    target, code, length = struct.unpack_from("<III", body)
+                    message = body[12 : 12 + length - 1].decode(errors="replace")
+                    sys.exit(f"look-pointer: protocol error {code} on object {target}: {message}")
+                on_event(obj, opcode, body)
+            data = self.sock.recv(65536)
+            if not data:
+                sys.exit("look-pointer: the compositor closed the connection")
+            self.pending += data
+
+
+def main():
+    path, size = sys.argv[1], sys.argv[2]
+    width, height = (int(n) for n in size.split("x"))
+    wl = Connection(path)
+
+    registry = wl.new_id()
+    wl.send(1, 1, struct.pack("<I", registry))
+    globals_ = {}
+
+    def on_global(obj, opcode, body):
+        if obj != registry or opcode != 0:
+            return
+        name, length = struct.unpack_from("<II", body)
+        interface = body[8 : 8 + length - 1].decode()
+        (version,) = struct.unpack_from("<I", body, 8 + length + (-length % 4))
+        globals_[interface] = (name, version)
+
+    wl.roundtrip(on_global)
+    if "zwlr_virtual_pointer_manager_v1" not in globals_:
+        sys.exit("look-pointer: the compositor has no virtual pointers")
+    name, _ = globals_["zwlr_virtual_pointer_manager_v1"]
+    manager = wl.new_id()
+    wl.send(registry, 0, struct.pack("<I", name) + wl_string("zwlr_virtual_pointer_manager_v1") + struct.pack("<II", 1, manager))
+    pointer = wl.new_id()
+    wl.send(manager, 0, struct.pack("<II", 0, pointer))
+    wl.roundtrip()
+
+    def now():
+        return int(time.monotonic() * 1000) & 0xFFFFFFFF
+
+    def frame():
+        wl.send(pointer, 4)
+
+    def button(which, pressed):
+        wl.send(pointer, 2, struct.pack("<III", now(), BUTTONS[which], 1 if pressed else 0))
+        frame()
+
+    for line in sys.stdin:
+        words = line.split()
+        if not words:
+            continue
+        command, args = words[0], words[1:]
+        if command == "move":
+            x, y = (int(n) for n in args)
+            wl.send(pointer, 1, struct.pack("<IIIII", now(), x, y, width, height))
+            frame()
+        elif command in ("down", "up"):
+            button(args[0], command == "down")
+        elif command == "click":
+            for i in range(int(args[1]) if len(args) > 1 else 1):
+                if i:
+                    time.sleep(0.06)
+                button(args[0], True)
+                time.sleep(0.03)
+                button(args[0], False)
+        elif command == "scroll":
+            steps = int(args[0])
+            wl.send(pointer, 5, struct.pack("<I", 0))
+            wl.send(pointer, 7, struct.pack("<IIii", now(), 0, fixed(15 * steps), steps))
+            frame()
+        else:
+            print(f"look-pointer: unknown command {command!r}", file=sys.stderr)
+            continue
+        wl.roundtrip()
+
+
+if __name__ == "__main__":
+    main()

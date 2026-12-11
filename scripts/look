@@ -7,7 +7,8 @@
 #
 # -k presses keys in the window before the screenshot, through wtype on the private sway only:
 # a word is an XKB key name (Down, Return, BackSpace), `ctrl+h` holds a modifier, and `:text`
-# types text. -x runs a command against the private sway after the keys, as `wl-paste` to read
+# types text. The same list drives a mouse (scripts/look-pointer): `@X,Y` moves it, and
+# `click`, `rclick`, `mclick`, `dclick` and `ctrl+click` press its buttons there. -x runs a command against the private sway after the keys, as `wl-paste` to read
 # what the app copied; its output goes to stdout.
 #
 # Programs the app starts (terminal, editors, xdg-open) are stand-ins that only note their
@@ -43,7 +44,10 @@ run=$(mktemp -d -t toca-look-XXXXXX)
 chmod 700 "$run"
 sway_pid=
 kbd_pid=
+ptr_pid=
 cleanup() {
+  exec 3>&- 2>/dev/null
+  [[ -n $ptr_pid ]] && kill "$ptr_pid" 2>/dev/null
   [[ -n $kbd_pid ]] && kill "$kbd_pid" 2>/dev/null
   [[ -n $sway_pid ]] && kill "$sway_pid" 2>/dev/null && wait "$sway_pid" 2>/dev/null
   rm -rf "$run"
@@ -78,6 +82,11 @@ fi
 # the seat has a keyboard before the app connects.
 WAYLAND_DISPLAY=$sock wtype -s 3600000 -k Shift_L >/dev/null 2>&1 &
 kbd_pid=$!
+# The same for the mouse: a virtual pointer that lives as long as the session.
+mkfifo "$run/pointer"
+python3 -I "$root/scripts/look-pointer" "$sock" "$res" <"$run/pointer" >"$run/pointer.log" 2>&1 &
+ptr_pid=$!
+exec 3>"$run/pointer"
 sleep 0.3
 
 mkdir -p "$(dirname "$out")"
@@ -101,6 +110,16 @@ if [[ -n $keys ]]; then
   for key in $keys; do
     case $key in
       :*) WAYLAND_DISPLAY=$sock wtype -- "${key#:}" ;;
+      @*,*) xy=${key#@}; echo "move ${xy%,*} ${xy#*,}" >&3 ;;
+      click) echo "click left" >&3 ;;
+      rclick) echo "click right" >&3 ;;
+      mclick) echo "click middle" >&3 ;;
+      dclick) echo "click left 2" >&3 ;;
+      ctrl+click)
+        WAYLAND_DISPLAY=$sock wtype -M ctrl -s 700 -m ctrl &
+        sleep 0.2
+        echo "click left" >&3
+        wait $! ;;
       *+*)
         mods=() k=$key
         while [[ $k == *+* ]]; do mods+=(-M "${k%%+*}"); k=${k#*+}; done
