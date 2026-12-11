@@ -10,8 +10,9 @@ use std::{
 
 use futures::StreamExt;
 use gpui::{
-    App, ClickEvent, Context, Div, FocusHandle, Stateful, Focusable, KeyDownEvent, ScrollStrategy, SharedString,
-    Task, UniformListScrollHandle, Window, actions, div, prelude::*, px, uniform_list,
+    App, ClickEvent, Context, Div, EventEmitter, FocusHandle, Focusable, KeyDownEvent, MouseButton,
+    ScrollStrategy, SharedString, Stateful, Task, UniformListScrollHandle, Window, actions, div,
+    prelude::*, px, uniform_list,
 };
 use jiff::Zoned;
 use notify::{EventKind, RecursiveMode, Watcher};
@@ -33,6 +34,7 @@ actions!(
         PageDown,
         PageUp,
         Open,
+        OpenInNewTab,
         GoParent,
         GoBack,
         GoForward,
@@ -48,6 +50,11 @@ const TYPEAHEAD_RESET: Duration = Duration::from_millis(900);
 /// A build or a copy can touch a folder hundreds of times a second; one reload per burst is
 /// enough.
 const WATCH_DEBOUNCE: Duration = Duration::from_millis(150);
+
+/// What a folder view asks of the window around it.
+pub enum BrowserEvent {
+    OpenInNewTab(PathBuf),
+}
 
 /// Which row to select once a folder has been read.
 enum Focus {
@@ -256,6 +263,15 @@ impl Browser {
         }
     }
 
+    /// Opens the selected folder in a new tab; a file has nowhere else to open, so it opens as
+    /// usual.
+    fn open_selected_in_new_tab(&mut self, cx: &mut Context<Self>) {
+        match self.selected_entry() {
+            Some(entry) if entry.is_dir() => cx.emit(BrowserEvent::OpenInNewTab(entry.path.clone())),
+            _ => self.open_selected(cx),
+        }
+    }
+
     fn go_parent(&mut self, cx: &mut Context<Self>) {
         let Some(parent) = self.dir.parent().map(Path::to_path_buf) else { return };
         let child = self.dir.file_name().map(|n| n.to_string_lossy().into_owned());
@@ -341,10 +357,19 @@ impl Browser {
                     .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                         this.focus.focus(window, cx);
                         this.select(ix, cx);
-                        if event.click_count() >= 2 {
+                        if event.modifiers().control {
+                            this.open_selected_in_new_tab(cx);
+                        } else if event.click_count() >= 2 {
                             this.open_selected(cx);
                         }
                     }))
+                    .on_mouse_down(
+                        MouseButton::Middle,
+                        cx.listener(move |this, _, _, cx| {
+                            this.select(ix, cx);
+                            this.open_selected_in_new_tab(cx);
+                        }),
+                    )
                     .child(div().w(px(18.)).flex_shrink_0().text_color(tint).child(glyph))
                     .child(div().flex_1().min_w_0().truncate().child(entry.name.clone()))
                     .child(div().w(px(84.)).flex_shrink_0().text_right().text_color(theme.muted).child(size))
@@ -472,6 +497,8 @@ impl Browser {
     }
 }
 
+impl EventEmitter<BrowserEvent> for Browser {}
+
 impl Focusable for Browser {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
@@ -523,6 +550,7 @@ impl Render for Browser {
             .on_action(cx.listener(|this, _: &SelectFirst, _, cx| this.select(0, cx)))
             .on_action(cx.listener(|this, _: &SelectLast, _, cx| this.select(usize::MAX, cx)))
             .on_action(cx.listener(|this, _: &Open, _, cx| this.open_selected(cx)))
+            .on_action(cx.listener(|this, _: &OpenInNewTab, _, cx| this.open_selected_in_new_tab(cx)))
             .on_action(cx.listener(|this, _: &GoParent, _, cx| this.go_parent(cx)))
             .on_action(cx.listener(|this, _: &GoBack, _, cx| this.go_history(true, cx)))
             .on_action(cx.listener(|this, _: &GoForward, _, cx| this.go_history(false, cx)))

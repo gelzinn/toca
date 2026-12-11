@@ -1,34 +1,162 @@
-//! The window: the sidebar of places beside the folder view.
+//! The window: the sidebar of places beside the open tabs.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use gpui::{Context, Entity, Focusable, Window, div, prelude::*, px};
+use gpui::{
+    Context, Entity, Focusable, MouseButton, Subscription, Window, actions, div, prelude::*, px,
+};
 use toca_core::places::{self, Place, Places};
 
-use crate::{browser::Browser, icons, theme::Theme};
+use crate::{
+    browser::{Browser, BrowserEvent},
+    icons,
+    theme::Theme,
+};
+
+actions!(workspace, [NewTab, CloseTab, NextTab, PrevTab]);
+
+struct Tab {
+    browser: Entity<Browser>,
+    _subscriptions: [Subscription; 2],
+}
 
 pub struct Workspace {
-    browser: Entity<Browser>,
+    tabs: Vec<Tab>,
+    active: usize,
+    /// Set when the active tab changes; the next render moves keyboard focus to it, since
+    /// the actions that switch tabs don't all have the window at hand.
+    focus_active: bool,
     places: Places,
 }
 
 impl Workspace {
     pub fn new(dir: PathBuf, select: Option<String>, cx: &mut Context<Self>) -> Self {
+        let mut this = Self { tabs: Vec::new(), active: 0, focus_active: false, places: places::load() };
         let browser = cx.new(|cx| Browser::new(dir, select, cx));
-        // The title follows the open folder.
-        cx.observe(&browser, |_, _, cx| cx.notify()).detach();
-        Self { browser, places: places::load() }
+        this.push_tab(browser, cx);
+        this
     }
 
-    pub fn browser(&self) -> &Entity<Browser> {
-        &self.browser
+    pub fn active_browser(&self) -> &Entity<Browser> {
+        &self.tabs[self.active].browser
+    }
+
+    fn push_tab(&mut self, browser: Entity<Browser>, cx: &mut Context<Self>) {
+        let subscriptions = [
+            // The tab titles and the window title follow each tab's folder.
+            cx.observe(&browser, |_, _, cx| cx.notify()),
+            cx.subscribe(&browser, |this, _, event: &BrowserEvent, cx| match event {
+                BrowserEvent::OpenInNewTab(dir) => this.open_tab(dir.clone(), false, cx),
+            }),
+        ];
+        self.tabs.push(Tab { browser, _subscriptions: subscriptions });
+    }
+
+    /// A tab opened from a folder in the list stays in the background, the way a middle click
+    /// works in a browser; Ctrl+T switches to the new tab.
+    fn open_tab(&mut self, dir: PathBuf, activate: bool, cx: &mut Context<Self>) {
+        let browser = cx.new(|cx| Browser::new(dir, None, cx));
+        let at = self.active + 1;
+        self.push_tab(browser, cx);
+        let tab = self.tabs.pop().expect("just pushed");
+        self.tabs.insert(at, tab);
+        if activate {
+            self.active = at;
+            self.focus_active = true;
+        }
+        cx.notify();
+    }
+
+    fn close_tab(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tabs.len() == 1 {
+            window.remove_window();
+            return;
+        }
+        self.tabs.remove(ix);
+        if self.active > ix || self.active == self.tabs.len() {
+            self.active -= 1;
+        }
+        self.focus_active = true;
+        cx.notify();
+    }
+
+    fn activate(&mut self, ix: usize, cx: &mut Context<Self>) {
+        self.active = ix % self.tabs.len();
+        self.focus_active = true;
+        cx.notify();
+    }
+
+    fn navigate_active(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let browser = self.active_browser().clone();
+        browser.update(cx, |browser, cx| browser.navigate(path, cx));
+        browser.read(cx).focus_handle(cx).focus(window, cx);
+    }
+
+    fn render_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.global::<Theme>().clone();
+        div()
+            .h(px(38.))
+            .px_2()
+            .pt_1p5()
+            .gap_1()
+            .flex()
+            .items_end()
+            .flex_shrink_0()
+            .border_b_1()
+            .border_color(theme.border)
+            .children(self.tabs.iter().enumerate().map(|(ix, tab)| {
+                let active = ix == self.active;
+                let name = folder_name(tab.browser.read(cx).dir());
+                div()
+                    .id(("tab", ix))
+                    .group("tab")
+                    .h_full()
+                    .min_w(px(110.))
+                    .max_w(px(220.))
+                    .flex_1()
+                    .pl_3()
+                    .pr_1()
+                    .gap_2()
+                    .flex()
+                    .items_center()
+                    .rounded_t(theme.small_radius())
+                    .cursor_pointer()
+                    .when(active, |tab| tab.bg(theme.selection).text_color(theme.fg))
+                    .when(!active, |tab| tab.text_color(theme.muted).hover(|tab| tab.bg(theme.hover)))
+                    .on_click(cx.listener(move |this, _, _, cx| this.activate(ix, cx)))
+                    .on_mouse_down(
+                        MouseButton::Middle,
+                        cx.listener(move |this, _, window, cx| this.close_tab(ix, window, cx)),
+                    )
+                    .child(div().text_color(if active { theme.accent } else { theme.muted }).child(icons::FOLDER))
+                    .child(div().flex_1().min_w_0().truncate().child(name))
+                    .child(
+                        div()
+                            .id(("close-tab", ix))
+                            .size(px(20.))
+                            .flex()
+                            .flex_shrink_0()
+                            .items_center()
+                            .justify_center()
+                            .rounded(theme.small_radius())
+                            .text_size(px(11.))
+                            .text_color(theme.muted)
+                            .when(!active, |close| close.invisible().group_hover("tab", |close| close.visible()))
+                            .hover(|close| close.bg(theme.hover).text_color(theme.fg))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.close_tab(ix, window, cx);
+                            }))
+                            .child(icons::CLOSE),
+                    )
+            }))
     }
 
     fn render_section(
         &self,
         title: &'static str,
         items: &[Place],
-        current: &std::path::Path,
+        current: &Path,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let theme = cx.global::<Theme>().clone();
@@ -50,6 +178,7 @@ impl Workspace {
             .children(items.iter().enumerate().map(|(i, place)| {
                 let active = place.path == current;
                 let path = place.path.clone();
+                let middle_path = place.path.clone();
                 div()
                     .id((title, i))
                     .h(px(28.))
@@ -62,12 +191,17 @@ impl Workspace {
                     .cursor_pointer()
                     .when(active, |row| row.bg(theme.selection))
                     .when(!active, |row| row.hover(|row| row.bg(theme.hover)))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        let path = path.clone();
-                        this.browser.update(cx, |browser, cx| browser.navigate(path, cx));
-                        let focus = this.browser.read(cx).focus_handle(cx);
-                        focus.focus(window, cx);
+                    .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                        if event.modifiers().control {
+                            this.open_tab(path.clone(), false, cx);
+                        } else {
+                            this.navigate_active(path.clone(), window, cx);
+                        }
                     }))
+                    .on_mouse_down(
+                        MouseButton::Middle,
+                        cx.listener(move |this, _, _, cx| this.open_tab(middle_path.clone(), false, cx)),
+                    )
                     .child(
                         div()
                             .w(px(16.))
@@ -83,12 +217,12 @@ impl Workspace {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<Theme>().clone();
-        let current = self.browser.read(cx).dir().to_path_buf();
-        let name = current
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| current.display().to_string());
-        window.set_window_title(&name);
+        let browser = self.active_browser().clone();
+        if std::mem::take(&mut self.focus_active) {
+            browser.read(cx).focus_handle(cx).focus(window, cx);
+        }
+        let current = browser.read(cx).dir().to_path_buf();
+        window.set_window_title(&folder_name(&current));
 
         let sidebar = div()
             .id("sidebar")
@@ -106,7 +240,26 @@ impl Render for Workspace {
             .child(self.render_section("Bookmarks", &self.places.bookmarks.clone(), &current, cx))
             .child(self.render_section("Drives", &self.places.drives.clone(), &current, cx));
 
+        let content = div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .when(self.tabs.len() > 1, |content| content.child(self.render_tabs(cx)))
+            .child(div().flex_1().min_h_0().child(browser));
+
         div()
+            .key_context("Workspace")
+            .on_action(cx.listener(|this, _: &NewTab, _, cx| {
+                let dir = this.active_browser().read(cx).dir().to_path_buf();
+                this.open_tab(dir, true, cx);
+            }))
+            .on_action(cx.listener(|this, _: &CloseTab, window, cx| this.close_tab(this.active, window, cx)))
+            .on_action(cx.listener(|this, _: &NextTab, _, cx| this.activate(this.active + 1, cx)))
+            .on_action(cx.listener(|this, _: &PrevTab, _, cx| {
+                this.activate(this.active + this.tabs.len() - 1, cx)
+            }))
             .size_full()
             .flex()
             .bg(theme.bg)
@@ -114,6 +267,15 @@ impl Render for Workspace {
             .font_family(theme.font.clone())
             .text_size(theme.text_size)
             .child(sidebar)
-            .child(div().flex_1().min_w_0().h_full().child(self.browser.clone()))
+            .child(content)
     }
+}
+
+fn folder_name(dir: &Path) -> String {
+    if dir == places::home() {
+        return "Home".into();
+    }
+    dir.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| dir.display().to_string())
 }

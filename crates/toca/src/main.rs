@@ -9,7 +9,11 @@ use std::{path::PathBuf, time::Duration};
 use gpui::{App, Bounds, Focusable, KeyBinding, WindowBounds, WindowOptions, actions, prelude::*, px, size};
 use gpui_platform::application;
 
-use crate::{browser::*, theme::Theme, workspace::Workspace};
+use crate::{
+    browser::*,
+    theme::Theme,
+    workspace::{CloseTab, NewTab, NextTab, PrevTab, Workspace},
+};
 
 actions!(toca, [Quit]);
 
@@ -32,7 +36,7 @@ fn main() {
             },
             |window, cx| {
                 let workspace = cx.new(|cx| Workspace::new(dir, select, cx));
-                let focus = workspace.read(cx).browser().read(cx).focus_handle(cx);
+                let focus = workspace.read(cx).active_browser().read(cx).focus_handle(cx);
                 focus.focus(window, cx);
                 workspace
             },
@@ -77,6 +81,7 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("home", SelectFirst, list),
         KeyBinding::new("end", SelectLast, list),
         KeyBinding::new("enter", Open, list),
+        KeyBinding::new("ctrl-enter", OpenInNewTab, list),
         KeyBinding::new("backspace", GoParent, list),
         KeyBinding::new("alt-up", GoParent, list),
         KeyBinding::new("alt-left", GoBack, list),
@@ -86,5 +91,11 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("f5", Reload, list),
         KeyBinding::new("ctrl-r", Reload, list),
         KeyBinding::new("ctrl-q", Quit, None),
+        KeyBinding::new("ctrl-t", NewTab, Some("Workspace")),
+        KeyBinding::new("ctrl-w", CloseTab, Some("Workspace")),
+        KeyBinding::new("ctrl-tab", NextTab, Some("Workspace")),
+        KeyBinding::new("ctrl-pagedown", NextTab, Some("Workspace")),
+        KeyBinding::new("ctrl-shift-tab", PrevTab, Some("Workspace")),
+        KeyBinding::new("ctrl-pageup", PrevTab, Some("Workspace")),
     ]);
 }

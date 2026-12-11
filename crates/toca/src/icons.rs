@@ -12,7 +12,8 @@ pub const UP: &str = "\u{f062}";
 pub const CHEVRON: &str = "\u{f105}";
 pub const SORT_UP: &str = "\u{f0de}";
 pub const SORT_DOWN: &str = "\u{f0dd}";
-
+pub const CLOSE: &str = "\u{f00d}";
+pub 
 const FOLDER: &str = "\u{f07b}";
 const FOLDER_LINK: &str = "\u{f482}";
 const FILE: &str = "\u{f15b}";
