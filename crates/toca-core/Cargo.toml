@@ -6,6 +6,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+ignore = "0.4"
 jiff = "0.2"
 
 [dev-dependencies]

@@ -48,16 +48,27 @@ impl Entry {
     }
 
     fn from_dir_entry(dirent: &fs::DirEntry) -> io::Result<Self> {
-        let path = dirent.path();
-        let name = dirent.file_name().to_string_lossy().into_owned();
-        let file_type = dirent.file_type()?;
-        let symlink = file_type.is_symlink();
+        let symlink = dirent.file_type()?.is_symlink();
+        let metadata = if symlink { None } else { Some(dirent.metadata()?) };
+        Self::build(dirent.path(), symlink, metadata)
+    }
+
+    /// The entry for one path, for results that don't come from reading a whole folder.
+    pub fn from_path(path: &Path) -> io::Result<Self> {
+        let symlink = fs::symlink_metadata(path)?.file_type().is_symlink();
+        Self::build(path.to_path_buf(), symlink, None)
+    }
+
+    fn build(path: PathBuf, symlink: bool, metadata: Option<fs::Metadata>) -> io::Result<Self> {
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.display().to_string());
         // A symlink shows what it points to: a link to a folder opens like a folder. A broken
         // link falls back to the link itself, so it still lists and can be deleted.
-        let metadata = if symlink {
-            fs::metadata(&path).or_else(|_| fs::symlink_metadata(&path))?
-        } else {
-            dirent.metadata()?
+        let metadata = match metadata {
+            Some(metadata) => metadata,
+            None => fs::metadata(&path).or_else(|_| fs::symlink_metadata(&path))?,
         };
         let kind = if metadata.is_dir() {
             Kind::Dir

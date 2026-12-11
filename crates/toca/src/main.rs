@@ -1,6 +1,7 @@
 mod browser;
 mod desktop_watch;
 mod icons;
+mod text_input;
 mod theme;
 mod workspace;
 
@@ -25,6 +26,7 @@ fn main() {
         cx.set_global(Theme::from_desktop());
         desktop_watch::start(cx);
         bind_keys(cx);
+        text_input::bind_keys(cx);
         cx.on_action(|_: &Quit, cx| cx.quit());
 
         let bounds = Bounds::centered(None, size(px(1100.), px(720.)), cx);
@@ -90,6 +92,11 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-h", ToggleHidden, list),
         KeyBinding::new("f5", Reload, list),
         KeyBinding::new("ctrl-r", Reload, list),
+        KeyBinding::new("ctrl-f", Find, list),
+        // Bare "/" only from the list: typed into a text field, it's a character.
+        KeyBinding::new("/", Find, Some("Browser && !TextInput")),
+        KeyBinding::new("escape", CloseSearch, list),
+        KeyBinding::new("alt-enter", Reveal, list),
         KeyBinding::new("ctrl-q", Quit, None),
         KeyBinding::new("ctrl-t", NewTab, Some("Workspace")),
         KeyBinding::new("ctrl-w", CloseTab, Some("Workspace")),

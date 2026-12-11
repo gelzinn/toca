@@ -7,4 +7,5 @@ pub mod launch;
 pub mod listing;
 pub mod natural;
 pub mod places;
+pub mod search;
 pub mod theme;
