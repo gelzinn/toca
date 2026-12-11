@@ -2,7 +2,7 @@
 
 use std::{
     cell::Cell,
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet},
     ops::Range,
     path::{Path, PathBuf},
     rc::Rc,
@@ -33,6 +33,7 @@ use toca_core::{
     ops::{self, Mode},
     places,
     search::{self, Hit, Query},
+    sizes,
     theme::Hue,
     thumbnails::Size,
     trash,
@@ -198,12 +199,12 @@ pub struct Browser {
     git: Option<RepoStatus>,
     git_states: HashMap<String, FileState>,
     _git: Option<Task<()>>,
-    /// How much each folder in the list holds, when the preference for it is on, counted one
-    /// folder after another in the background.
+    /// How much each folder in the list holds, when the preference for it is on: what was
+    /// remembered of it at first, then its fresh count once that's in.
     folder_sizes: HashMap<PathBuf, u64>,
-    size_queue: VecDeque<PathBuf>,
-    /// The folder being counted now.
-    counting: Option<PathBuf>,
+    /// Folders being counted, and those counted since this folder was opened.
+    counting: HashSet<PathBuf>,
+    counted: HashSet<PathBuf>,
     sizing: Option<SizeJob>,
     _prefs: Subscription,
     menu: Option<Menu>,
@@ -264,8 +265,8 @@ impl Browser {
             git_states: HashMap::new(),
             _git: None,
             folder_sizes: HashMap::new(),
-            size_queue: VecDeque::new(),
-            counting: None,
+            counting: HashSet::new(),
+            counted: HashSet::new(),
             sizing: None,
             _prefs: cx.observe_global::<prefs::Prefs>(|this, cx| this.apply_prefs(cx)),
             menu: None,

@@ -2,9 +2,11 @@
 
 use super::*;
 
-/// Folders being counted. Dropping it, as leaving the folder does, stops the count midway.
+/// The counts started for the folder open now. Dropping it, as leaving the folder does, stops
+/// them midway and lets their results go.
 pub(super) struct SizeJob {
     stop: Arc<AtomicBool>,
+    counts: smol::channel::Sender<(PathBuf, u64)>,
     _task: Task<()>,
 }
 
@@ -18,82 +20,107 @@ impl Browser {
     /// A preference changed, perhaps in another tab: what it governs starts or stops here too.
     pub(super) fn apply_prefs(&mut self, cx: &mut Context<Self>) {
         if !prefs::get(cx).folder_sizes {
-            self.folder_sizes.clear();
+            self.forget_sizes();
         }
         self.count_folders(cx);
         self.refresh_git(cx);
         cx.notify();
     }
 
-    /// Queues the folders on screen that aren't counted yet, and counts the queue one folder
-    /// after another. A new listing of the same folder adds to the queue rather than starting
-    /// over, so a folder that keeps changing doesn't keep a big count from finishing.
+    /// Gives each folder on screen what it held last time at once, and counts again, all at
+    /// the same time, those not counted since this folder was opened. A new listing of the same
+    /// folder only adds the folders that are new, so one that keeps changing doesn't keep a big
+    /// count from finishing.
     pub(super) fn count_folders(&mut self, cx: &mut Context<Self>) {
         if !prefs::get(cx).folder_sizes || self.computer.is_some() {
-            self.stop_counting();
+            self.forget_sizes();
             return;
         }
-        for &ix in &self.visible {
-            let entry = &self.entries[ix];
-            if entry.is_dir()
-                && !entry.symlink
-                && !self.folder_sizes.contains_key(&entry.path)
-                && self.counting.as_ref() != Some(&entry.path)
-                && !self.size_queue.contains(&entry.path)
-            {
-                self.size_queue.push_back(entry.path.clone());
+        let mut wanted = Vec::new();
+        let mut recalled = false;
+        {
+            let remembered = sizes::remembered();
+            for &ix in &self.visible {
+                let entry = &self.entries[ix];
+                if !entry.is_dir()
+                    || entry.symlink
+                    || self.counted.contains(&entry.path)
+                    || self.counting.contains(&entry.path)
+                {
+                    continue;
+                }
+                if !self.folder_sizes.contains_key(&entry.path)
+                    && let Some(size) = remembered.get(&entry.path)
+                {
+                    self.folder_sizes.insert(entry.path.clone(), size);
+                    recalled = true;
+                }
+                wanted.push(entry.path.clone());
             }
         }
-        if self.sizing.is_some() || self.size_queue.is_empty() {
+        // Ordered by size, the list takes the remembered sizes now and moves once more, when
+        // the counts are all in, rather than with each.
+        if recalled && layout::saved(cx).sort.key == SortKey::Size {
+            self.resort(cx);
+        }
+        if wanted.is_empty() {
             return;
         }
-        let stop = Arc::new(AtomicBool::new(false));
-        let task = cx.spawn({
-            let stop = stop.clone();
-            async move |this, cx| {
-                loop {
-                    let next = this.update(cx, |this, cx| {
-                        this.counting = this.size_queue.pop_front();
-                        if this.counting.is_none() {
-                            this.sizing = None;
-                            // The order by size waits for the counts rather than moving with each.
-                            if layout::saved(cx).sort.key == SortKey::Size {
-                                this.resort(cx);
-                            }
-                        }
-                        this.counting.clone()
-                    });
-                    let Ok(Some(folder)) = next else { return };
-                    let size = cx
-                        .background_spawn({
-                            let (folder, stop) = (folder.clone(), stop.clone());
-                            async move { listing::folder_size(&folder, &stop) }
-                        })
-                        .await;
-                    let Some(size) = size else { return };
-                    let counted = this.update(cx, |this, cx| {
-                        this.counting = None;
-                        this.folder_sizes.insert(folder, size);
-                        cx.notify();
-                    });
-                    if counted.is_err() {
-                        return;
-                    }
+        self.counting.extend(wanted.iter().cloned());
+        let job = match &self.sizing {
+            Some(job) => job,
+            None => self.sizing.insert(Self::size_job(cx)),
+        };
+        let counts = job.counts.clone();
+        sizes::spawn(wanted, job.stop.clone(), move |folder, size| {
+            let _ = counts.try_send((folder, size));
+        });
+    }
+
+    /// Takes the counts in as they come, all those that came in together at once, so a hundred
+    /// small folders counted in the same moment redraw the list once.
+    fn size_job(cx: &mut Context<Self>) -> SizeJob {
+        let (counts, arriving) = smol::channel::unbounded::<(PathBuf, u64)>();
+        let task = cx.spawn(async move |this, cx| {
+            while let Ok(first) = arriving.recv().await {
+                let mut batch = vec![first];
+                while let Ok(next) = arriving.try_recv() {
+                    batch.push(next);
+                }
+                if this.update(cx, |this, cx| this.take_counts(batch, cx)).is_err() {
+                    return;
                 }
             }
         });
-        self.sizing = Some(SizeJob { stop, _task: task });
+        SizeJob { stop: Arc::new(AtomicBool::new(false)), counts, _task: task }
     }
 
-    /// Stops the count midway and forgets what was waiting for it.
-    pub(super) fn stop_counting(&mut self) {
+    fn take_counts(&mut self, batch: Vec<(PathBuf, u64)>, cx: &mut Context<Self>) {
+        for (folder, size) in batch {
+            self.counting.remove(&folder);
+            self.folder_sizes.insert(folder.clone(), size);
+            self.counted.insert(folder);
+        }
+        if self.counting.is_empty() {
+            sizes::save();
+            if layout::saved(cx).sort.key == SortKey::Size {
+                self.resort(cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Stops the counts midway and forgets the sizes shown, for another folder or with the
+    /// preference off. What was counted stays remembered for next time.
+    pub(super) fn forget_sizes(&mut self) {
         self.sizing = None;
-        self.counting = None;
-        self.size_queue.clear();
+        self.counting.clear();
+        self.counted.clear();
+        self.folder_sizes.clear();
     }
 
     /// What a folder holds, for the list: nothing with the preference off, an ellipsis until
-    /// it's counted.
+    /// it's known.
     pub(super) fn folder_size_text(&self, entry: &Entry, cx: &App) -> Option<String> {
         if !prefs::get(cx).folder_sizes || entry.symlink {
             return None;

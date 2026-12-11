@@ -5093,6 +5093,7 @@ dependencies = [
  "jiff 0.2.46",
  "md-5 0.10.6",
  "png",
+ "rayon",
  "rustix",
  "serde",
  "serde_json",

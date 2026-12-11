@@ -149,8 +149,7 @@ impl Browser {
         }
         if !watched {
             self.watch(cx);
-            self.stop_counting();
-            self.folder_sizes.clear();
+            self.forget_sizes();
         } else if layout::saved(cx).sort.key == SortKey::Size && !self.folder_sizes.is_empty() {
             self.resort(cx);
         }

@@ -58,6 +58,9 @@ fn main() -> ExitCode {
         dev_tools::init(cx);
         layout::init(cx);
         prefs::init(cx);
+        if prefs::get(cx).folder_sizes {
+            toca_core::sizes::preload();
+        }
         file_ops::init(cx);
         context_menu::bind_keys(cx);
         shortcuts::bind_keys(cx);

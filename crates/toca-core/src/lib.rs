@@ -17,6 +17,7 @@ pub mod places;
 pub mod preview;
 pub mod search;
 pub mod settings;
+pub mod sizes;
 pub mod store;
 pub mod theme;
 pub mod thumbnails;

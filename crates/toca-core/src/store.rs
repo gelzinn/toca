@@ -24,13 +24,14 @@ pub fn state_dir() -> PathBuf {
     base("XDG_STATE_HOME", ".local/state")
 }
 
-/// Writes beside the file and renames over it, so a crash mid-write leaves the old one.
-pub fn replace(path: &Path, text: &str) -> io::Result<()> {
+/// Writes beside the file and renames over it, so a crash mid-write leaves the old one. What's
+/// written beside is this process's own, as two windows may save the same file at once.
+pub fn replace(path: &Path, contents: impl AsRef<[u8]>) -> io::Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
-    let partial = path.with_extension("partial");
-    fs::write(&partial, text)?;
+    let partial = path.with_extension(format!("partial-{}", std::process::id()));
+    fs::write(&partial, contents)?;
     fs::rename(partial, path)
 }
 

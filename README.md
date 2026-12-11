@@ -27,8 +27,9 @@ sidebar of places, driven from the keyboard, following the desktop's theme as it
 - **For developers.** Open a terminal or an editor (Cursor, Zed, VS Code, or Omarchy's own)
   on a folder, copy paths, and see git's state for every file and the branch in the toolbar.
 - **Preferences.** The gear at the foot of the sidebar turns on what costs more work: folder
-  sizes, counted through every folder inside in the background (off until asked for), and
-  git's state for files.
+  sizes, counted through every folder inside in the background, all folders at once, and
+  remembered, so a folder shows its last size the moment it's listed while it's counted again
+  (off until asked for), and git's state for files.
 - **Careful with files.** Deleting goes to the trash other file managers restore from. A
   copy never replaces a file, a stopped copy leaves nothing half-written behind, and Ctrl+Z
   takes back a trash, rename, new folder, copy or move.

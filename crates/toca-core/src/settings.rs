@@ -44,7 +44,7 @@ pub fn load() -> Settings {
 }
 
 pub fn save(settings: Settings) -> io::Result<()> {
-    store::replace(&store::config_dir().join("settings"), &settings.to_text())
+    store::replace(&store::config_dir().join("settings"), settings.to_text())
 }
 
 #[cfg(test)]

@@ -122,7 +122,7 @@ pub fn load() -> Layout {
 }
 
 pub fn save(layout: Layout) -> io::Result<()> {
-    store::replace(&store::state_dir().join("layout"), &layout.to_text())
+    store::replace(&store::state_dir().join("layout"), layout.to_text())
 }
 
 #[cfg(test)]
