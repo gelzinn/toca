@@ -172,10 +172,11 @@ pub fn sort_entries(entries: &mut [Entry], sort: Sort) {
 /// How much a folder holds: the sizes of the files in it and in every folder below it. Links
 /// aren't followed and other drives mounted inside aren't entered, so `/` doesn't count
 /// `/proc` or a backup disk. What can't be read is left out. `None` when `stop` is set midway,
-/// because the folder is no longer on screen.
+/// because the folder is no longer on screen. A folder gone meanwhile holds nothing.
 pub fn folder_size(path: &Path, stop: &AtomicBool) -> Option<u64> {
     use std::os::unix::fs::MetadataExt;
-    let device = fs::symlink_metadata(path).ok()?.dev();
+    let Ok(metadata) = fs::symlink_metadata(path) else { return Some(0) };
+    let device = metadata.dev();
     let mut total = 0;
     let mut folders = vec![path.to_path_buf()];
     while let Some(folder) = folders.pop() {

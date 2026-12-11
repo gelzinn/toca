@@ -2,7 +2,7 @@
 
 use std::{
     cell::Cell,
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     ops::Range,
     path::{Path, PathBuf},
     rc::Rc,
@@ -289,6 +289,9 @@ pub struct Browser {
     /// How much each folder in the list holds, when the preference for it is on, counted one
     /// folder after another in the background.
     folder_sizes: HashMap<PathBuf, u64>,
+    size_queue: VecDeque<PathBuf>,
+    /// The folder being counted now.
+    counting: Option<PathBuf>,
     sizing: Option<SizeJob>,
     _prefs: Subscription,
     menu: Option<Menu>,
@@ -348,6 +351,8 @@ impl Browser {
             git_states: HashMap::new(),
             _git: None,
             folder_sizes: HashMap::new(),
+            size_queue: VecDeque::new(),
+            counting: None,
             sizing: None,
             _prefs: cx.observe_global::<prefs::Prefs>(|this, cx| this.apply_prefs(cx)),
             menu: None,
@@ -527,7 +532,10 @@ impl Browser {
         }
         if !watched {
             self.watch(cx);
+            self.stop_counting();
             self.folder_sizes.clear();
+        } else if layout::saved(cx).sort.key == SortKey::Size && !self.folder_sizes.is_empty() {
+            self.resort(cx);
         }
         self.refresh_git(cx);
         self.count_folders(cx);
@@ -537,7 +545,6 @@ impl Browser {
     /// A preference changed, perhaps in another tab: what it governs starts or stops here too.
     fn apply_prefs(&mut self, cx: &mut Context<Self>) {
         if !prefs::get(cx).folder_sizes {
-            self.sizing = None;
             self.folder_sizes.clear();
         }
         self.count_folders(cx);
@@ -545,26 +552,45 @@ impl Browser {
         cx.notify();
     }
 
-    /// Counts the folders not counted yet, one after another. A new listing of the same folder
-    /// keeps what was counted, so a file saved beside them doesn't start it all over.
+    /// Queues the folders on screen that aren't counted yet, and counts the queue one folder
+    /// after another. A new listing of the same folder adds to the queue rather than starting
+    /// over, so a folder that keeps changing doesn't keep a big count from finishing.
     fn count_folders(&mut self, cx: &mut Context<Self>) {
         if !prefs::get(cx).folder_sizes || self.computer.is_some() {
+            self.stop_counting();
             return;
         }
-        let folders: Vec<PathBuf> = self
-            .entries
-            .iter()
-            .filter(|e| e.is_dir() && !e.symlink && !self.folder_sizes.contains_key(&e.path))
-            .map(|e| e.path.clone())
-            .collect();
-        if folders.is_empty() {
+        for &ix in &self.visible {
+            let entry = &self.entries[ix];
+            if entry.is_dir()
+                && !entry.symlink
+                && !self.folder_sizes.contains_key(&entry.path)
+                && self.counting.as_ref() != Some(&entry.path)
+                && !self.size_queue.contains(&entry.path)
+            {
+                self.size_queue.push_back(entry.path.clone());
+            }
+        }
+        if self.sizing.is_some() || self.size_queue.is_empty() {
             return;
         }
         let stop = Arc::new(AtomicBool::new(false));
         let task = cx.spawn({
             let stop = stop.clone();
             async move |this, cx| {
-                for folder in folders {
+                loop {
+                    let next = this.update(cx, |this, cx| {
+                        this.counting = this.size_queue.pop_front();
+                        if this.counting.is_none() {
+                            this.sizing = None;
+                            // The order by size waits for the counts rather than moving with each.
+                            if layout::saved(cx).sort.key == SortKey::Size {
+                                this.resort(cx);
+                            }
+                        }
+                        this.counting.clone()
+                    });
+                    let Ok(Some(folder)) = next else { return };
                     let size = cx
                         .background_spawn({
                             let (folder, stop) = (folder.clone(), stop.clone());
@@ -572,17 +598,25 @@ impl Browser {
                         })
                         .await;
                     let Some(size) = size else { return };
-                    let shown = this.update(cx, |this, cx| {
+                    let counted = this.update(cx, |this, cx| {
+                        this.counting = None;
                         this.folder_sizes.insert(folder, size);
                         cx.notify();
                     });
-                    if shown.is_err() {
+                    if counted.is_err() {
                         return;
                     }
                 }
             }
         });
         self.sizing = Some(SizeJob { stop, _task: task });
+    }
+
+    /// Stops the count midway and forgets what was waiting for it.
+    fn stop_counting(&mut self) {
+        self.sizing = None;
+        self.counting = None;
+        self.size_queue.clear();
     }
 
     /// What a folder holds, for the list: nothing with the preference off, an ellipsis until
@@ -842,6 +876,7 @@ impl Browser {
         self.show_hidden = !self.show_hidden;
         let focus = self.folder_entry().map_or(Focus::First, |e| Focus::Name(e.name.clone()));
         self.refilter(focus);
+        self.count_folders(cx);
         self.run_search(cx);
         cx.notify();
     }
@@ -1385,6 +1420,12 @@ impl Browser {
         let sort = layout::saved(cx).sort;
         let focus = self.folder_entry().map_or(Focus::First, |e| Focus::Name(e.name.clone()));
         let mut entries = (*self.entries).clone();
+        // Folders are sorted by what they hold once it's counted.
+        for entry in entries.iter_mut().filter(|e| e.is_dir()) {
+            if let Some(size) = self.folder_sizes.get(&entry.path) {
+                entry.size = *size;
+            }
+        }
         listing::sort_entries(&mut entries, sort);
         self.entries = Arc::new(entries);
         self.sorted_with = sort;
@@ -1396,6 +1437,7 @@ impl Browser {
         self.filter = filter;
         let focus = self.folder_entry().map_or(Focus::First, |e| Focus::Name(e.name.clone()));
         self.refilter(focus);
+        self.count_folders(cx);
         cx.notify();
     }
 
