@@ -122,7 +122,8 @@ pub struct Browser {
     /// closes from code that has no window at hand.
     refocus_list: bool,
     _load: Option<Task<()>>,
-    _watch: Option<(notify::RecommendedWatcher, Task<()>)>,
+    /// The folder being watched, with the watcher and the task that reloads on its events.
+    _watch: Option<(PathBuf, notify::RecommendedWatcher, Task<()>)>,
 }
 
 impl Browser {
@@ -206,7 +207,7 @@ impl Browser {
         focus: Focus,
         cx: &mut Context<Self>,
     ) {
-        let changed_dir = dir != self.dir || self._watch.is_none();
+        let watched = self._watch.as_ref().is_some_and(|(watched, ..)| *watched == dir);
         self.dir = dir;
         self.loading = false;
         self.now = fmt::now();
@@ -221,7 +222,7 @@ impl Browser {
             }
         }
         self.refilter(focus);
-        if changed_dir {
+        if !watched {
             self.watch(cx);
         }
         cx.notify();
@@ -247,7 +248,8 @@ impl Browser {
             }
         });
         let Ok(mut watcher) = watcher else { return };
-        if watcher.watch(&self.dir, RecursiveMode::NonRecursive).is_err() {
+        let dir = self.dir.clone();
+        if watcher.watch(&dir, RecursiveMode::NonRecursive).is_err() {
             return;
         }
         let task = cx.spawn(async move |this, cx| {
@@ -259,7 +261,7 @@ impl Browser {
                 }
             }
         });
-        self._watch = Some((watcher, task));
+        self._watch = Some((dir, watcher, task));
     }
 
     fn refilter(&mut self, focus: Focus) {
