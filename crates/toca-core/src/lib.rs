@@ -10,6 +10,7 @@ pub mod listing;
 pub mod mime;
 pub mod natural;
 pub mod ops;
+pub mod panels;
 pub mod places;
 pub mod search;
 pub mod theme;

@@ -1,21 +1,82 @@
-//! The window: the sidebar of places beside the open tabs.
+//! The window: the sidebar of places, the open tabs, and the preview as a sidebar on the right.
 
 use std::path::{Path, PathBuf};
 
 use gpui::{
-    AnyElement, Context, Div, Entity, Focusable, MouseButton, Subscription, Window, actions, div, prelude::*, px,
+    AnyElement, App, ClickEvent, Context, Div, DragMoveEvent, Entity, Focusable, MouseButton, Subscription, Window,
+    actions, div, prelude::*, px,
 };
-use toca_core::places::{self, Place, Places};
+use toca_core::{
+    panels as widths,
+    places::{self, Place, Places},
+};
 
 use crate::{
     browser::{Browser, BrowserEvent},
     icons,
     mount_watch::Mounts,
+    panels::{self, Panels},
     shortcuts::{Dismissed, Shortcuts},
     theme::Theme,
 };
 
 actions!(workspace, [NewTab, CloseTab, NextTab, PrevTab, ShowShortcuts]);
+
+/// The list keeps at least this much of the window when a pane is dragged wider.
+const LIST_ROOM: f32 = 320.;
+
+#[derive(Clone, Copy)]
+enum Edge {
+    Sidebar,
+    Preview,
+}
+
+/// What a pane's edge carries while it's dragged. It draws nothing under the pointer: the pane
+/// itself follows.
+struct Resizing(Edge);
+
+impl Render for Resizing {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        gpui::Empty
+    }
+}
+
+/// The strip along a pane's inner edge that resizes it: dragged, the pane follows the pointer;
+/// double-clicked, it goes back to its first width.
+fn resize_handle(edge: Edge, theme: &Theme) -> gpui::Stateful<Div> {
+    let (id, group) = match edge {
+        Edge::Sidebar => ("resize-sidebar", "resize-sidebar"),
+        Edge::Preview => ("resize-preview", "resize-preview"),
+    };
+    let line = div().absolute().top_0().bottom_0().w(px(2.)).group_hover(group, |s| s.bg(theme.accent));
+    let handle = div()
+        .id(id)
+        .group(group)
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .w(px(6.))
+        .cursor_col_resize()
+        .on_drag(Resizing(edge), |resizing, _, _, cx| {
+            cx.stop_propagation();
+            cx.new(|_| Resizing(resizing.0))
+        })
+        .on_click(move |event: &ClickEvent, _, cx: &mut App| {
+            if event.click_count() == 2 {
+                let panes = cx.global_mut::<Panels>();
+                match edge {
+                    Edge::Sidebar => panes.widths.sidebar = widths::SIDEBAR,
+                    Edge::Preview => panes.widths.preview = widths::PREVIEW,
+                }
+                panels::save(cx);
+                cx.refresh_windows();
+            }
+        });
+    match edge {
+        Edge::Sidebar => handle.right_0().child(line.right_0()),
+        Edge::Preview => handle.left_0().child(line.left_0()),
+    }
+}
 
 struct Tab {
     browser: Entity<Browser>,
@@ -285,11 +346,12 @@ impl Render for Workspace {
         let current = (!computer).then(|| browser.read(cx).dir().to_path_buf());
         window.set_window_title(&browser.read(cx).title());
 
+        let panes = panels::get(cx);
+        let widths = panes.widths;
+        let previewing = panes.preview && !computer;
         let sidebar = div()
             .id("sidebar")
-            .w(px(200.))
-            .flex_shrink_0()
-            .h_full()
+            .size_full()
             .flex()
             .flex_col()
             .py_1()
@@ -303,6 +365,27 @@ impl Render for Workspace {
                 let computer_row = self.render_computer_row(computer, cx).into_any_element();
                 self.render_section("Drives", &self.places.drives.clone(), current.as_deref(), Some(computer_row), cx)
             });
+        let sidebar = div()
+            .relative()
+            .w(px(widths.sidebar))
+            .flex_shrink_0()
+            .h_full()
+            .child(sidebar)
+            .child(resize_handle(Edge::Sidebar, &theme));
+        // The preview mirrors the sidebar: the same full height and background, on the right.
+        let preview = previewing.then(|| {
+            let contents = browser.update(cx, |browser, cx| browser.render_preview(cx));
+            div()
+                .relative()
+                .w(px(widths.preview))
+                .flex_shrink_0()
+                .h_full()
+                .bg(theme.surface)
+                .border_l_1()
+                .border_color(theme.border)
+                .child(contents)
+                .child(resize_handle(Edge::Preview, &theme))
+        });
 
         let content = div()
             .flex_1()
@@ -330,8 +413,28 @@ impl Render for Workspace {
             .text_color(theme.fg)
             .font_family(theme.font.clone())
             .text_size(theme.text_size)
+            .on_drag_move(cx.listener(|_, event: &DragMoveEvent<Resizing>, window, cx| {
+                let x = f32::from(event.event.position.x);
+                let window_width = f32::from(window.viewport_size().width);
+                let edge = event.drag(cx).0;
+                let panes = cx.global_mut::<Panels>();
+                let preview = if panes.preview { panes.widths.preview } else { 0. };
+                match edge {
+                    Edge::Sidebar => {
+                        let most = window_width - preview - LIST_ROOM;
+                        panes.widths.sidebar = widths::clamp_sidebar(x.min(most));
+                    }
+                    Edge::Preview => {
+                        let most = window_width - panes.widths.sidebar - LIST_ROOM;
+                        panes.widths.preview = widths::clamp_preview((window_width - x).min(most));
+                    }
+                }
+                cx.notify();
+            }))
+            .on_drop(cx.listener(|_, _: &Resizing, _, cx| panels::save(cx)))
             .child(sidebar)
             .child(content)
+            .children(preview)
             .when_some(self.shortcuts.as_ref(), |root, (view, _)| {
                 root.child(div().absolute().inset_0().child(view.clone()))
             })

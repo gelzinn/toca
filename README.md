@@ -8,8 +8,10 @@ sidebar of places, driven from the keyboard, following the desktop's theme as it
 - **Tabs.** Ctrl+Enter or a middle click opens a folder in a tab behind the one you're in.
 - **Thumbnails and preview.** Pictures, videos and PDFs show thumbnails, shared with other
   file managers through the freedesktop cache. A pane beside the list previews the selection
-  (the picture, the start of a text file, what a folder holds). It starts closed: Space or
-  the button in the bottom right corner opens it, for every tab of the window.
+  (the picture, the start of a text file, what a folder holds), in a sidebar on the right that
+  mirrors the places on the left. It starts closed: Space or the button in the bottom right
+  corner opens it, for every tab of the window. Both sidebars resize by dragging their inner
+  edge and keep their widths; a double-click on the edge puts one back as it was.
 - **An address bar.** Each step of the path is a button; a click anywhere else in the bar
   turns it into the full path, selected, to copy or to replace with where to go (`~`, `..`
   and paths of files work too).

@@ -5,6 +5,7 @@ mod dev_tools;
 mod file_ops;
 mod icons;
 mod mount_watch;
+mod panels;
 mod shortcuts;
 mod text_input;
 mod theme;
@@ -34,6 +35,7 @@ fn main() {
         mount_watch::start(cx);
         thumbs::init(cx);
         dev_tools::init(cx);
+        panels::init(cx);
         file_ops::init(cx);
         context_menu::bind_keys(cx);
         shortcuts::bind_keys(cx);

@@ -1,6 +1,7 @@
 //! One folder view: the list, the keyboard on it, and the history behind it.
 
 use std::{
+    cell::Cell,
     collections::HashMap,
     ops::Range,
     path::{Path, PathBuf},
@@ -14,9 +15,9 @@ use std::{
 
 use futures::StreamExt;
 use gpui::{
-    App, ClickEvent, ClipboardItem, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, Global, Hsla,
+    AnyElement, App, ClickEvent, ClipboardItem, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, Hsla,
     KeyDownEvent, MouseButton, MouseDownEvent, ObjectFit, Pixels, Point, ScrollStrategy, SharedString, Stateful,
-    StyledImage, Subscription, Task, UniformListScrollHandle, Window, actions, anchored, deferred, div, img,
+    StyledImage, Subscription, Task, UniformListScrollHandle, Window, actions, anchored, canvas, deferred, div, img,
     prelude::*, px, relative, uniform_list,
 };
 use jiff::Zoned;
@@ -41,6 +42,7 @@ use crate::{
     file_ops::{FileOps, Ops, OpsEvent},
     icons,
     mount_watch::Mounts,
+    panels,
     text_input::{InputEvent, TextInput},
     theme::Theme,
     thumbs::{ThumbStore, Thumbs},
@@ -245,6 +247,8 @@ pub struct Browser {
     _ops: [gpui::Subscription; 2],
     renaming: Option<Renaming>,
     location_edit: Option<LocationEdit>,
+    /// How wide the path's row was when last drawn, to know how many steps fit in it.
+    crumbs_width: Rc<Cell<f32>>,
     preview: Option<PreviewInfo>,
     /// The entry the preview is being read for, so a render doesn't start the same read twice.
     preview_loading: Option<PathBuf>,
@@ -295,6 +299,7 @@ impl Browser {
             ops,
             renaming: None,
             location_edit: None,
+            crumbs_width: Rc::default(),
             preview: None,
             preview_loading: None,
             _preview_load: None,
@@ -1442,17 +1447,19 @@ impl Browser {
                 }
                 let changed = git.changed();
                 bar.child(
+                    // Framed like the address bar beside it, and as tall.
                     div()
-                        .ml_auto()
-                        .mr_1()
-                        .h(px(24.))
-                        .px_2()
+                        .ml_1()
+                        .h(px(30.))
+                        .px_2p5()
                         .gap_1p5()
                         .flex()
                         .flex_shrink_0()
                         .items_center()
                         .rounded(theme.small_radius())
                         .bg(theme.surface)
+                        .border_1()
+                        .border_color(theme.border)
                         .text_size(px(12.))
                         .child(div().text_color(theme.hue(Hue::Magenta)).child(icons::BRANCH))
                         .child(git.branch.clone().unwrap_or_else(|| "detached".into()))
@@ -1506,6 +1513,21 @@ impl Browser {
                 })
                 .child(icons::PARENT),
         );
+        let (measured, this) = (self.crumbs_width.clone(), cx.entity().downgrade());
+        row = row.relative().child(
+            canvas(
+                move |bounds, _, cx| {
+                    let width = f32::from(bounds.size.width);
+                    if (measured.get() - width).abs() > 0.5 {
+                        measured.set(width);
+                        this.update(cx, |_, cx| cx.notify()).ok();
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0(),
+        );
         if self.computer.is_some() {
             return row.child(crumb(("crumb", 0), "Computer".into(), true));
         }
@@ -1520,7 +1542,12 @@ impl Browser {
             let label = git.branch.as_deref().map_or(8, str::len) + 8;
             label as f32 * char_width + 40.
         });
-        let room = f32::from(window.viewport_size().width) - 200. - 80. - 40. - 30. - git;
+        let panes = panels::get(cx);
+        let preview = if panes.preview && self.computer.is_none() { panes.widths.preview } else { 0. };
+        let estimate = f32::from(window.viewport_size().width) - panes.widths.sidebar - preview - 80. - 40. - 30. - git;
+        // Once the row has been drawn its real width is known, less the parent-folder button.
+        let measured = self.crumbs_width.get();
+        let room = if measured > 0. { measured - 30. } else { estimate };
         let mut shown: Vec<usize> = (0..trail.len()).collect();
         let total = |shown: &[usize]| shown.iter().map(|&i| width_of(&trail[i].0)).sum::<f32>();
         let mut collapsed = false;
@@ -1571,32 +1598,30 @@ impl Browser {
         }));
     }
 
-    fn render_preview(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// What the preview pane shows for the selection. The window places it, beside the tabs, as a
+    /// sidebar of its own.
+    pub fn render_preview(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        self.sync_preview(cx);
+        self.preview_contents(cx).into_any_element()
+    }
+
+    fn preview_contents(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<Theme>().clone();
-        let pane = div()
-            .id("preview")
-            .w(px(300.))
-            .flex_shrink_0()
-            .h_full()
-            .border_l_1()
-            .border_color(theme.border)
-            .p_4()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .overflow_y_scroll();
+        let width = panels::get(cx).widths.preview;
+        let pane = div().id("preview").size_full().p_4().flex().flex_col().gap_3().overflow_y_scroll();
         let Some(entry) = self.selected_entry().cloned() else {
             return pane.child(div().text_color(theme.muted).child("Nothing selected"));
         };
         let info = self.preview.as_ref().filter(|p| p.path == entry.path);
         let thumb = self.thumbs.update(cx, |thumbs, cx| thumbs.get(&entry, Size::XLarge, cx));
         let (glyph, tint) = icons::entry(&entry, &theme);
+        // The picture keeps a landscape shape as the pane is made wider or narrower.
         let frame = div()
             .w_full()
-            .h(px(220.))
+            .h(px(((width - 32.) * 0.72).clamp(140., 460.)))
             .flex_shrink_0()
             .rounded(theme.radius.max(px(4.)))
-            .bg(theme.surface)
+            .bg(theme.bg)
             .overflow_hidden()
             .flex();
         let visual = if let Some(image) = thumb {
@@ -1791,7 +1816,7 @@ impl Browser {
     }
 
     fn toggle_preview(&mut self, cx: &mut Context<Self>) {
-        cx.set_global(PreviewPane(!preview_shown(cx)));
+        panels::toggle_preview(cx);
         cx.notify();
     }
 
@@ -1866,7 +1891,7 @@ impl Browser {
                         .into()
                 },
             );
-        let shown = preview_shown(cx);
+        let shown = panels::get(cx).preview;
         // The Computer view has nothing to preview, so it has no switch for it either.
         let toggle = self.computer.is_none().then(|| {
             div()
@@ -1912,16 +1937,6 @@ impl Browser {
     }
 }
 
-/// Whether the pane beside the list previews the selection. It stays closed until asked for, and
-/// it is the window's choice rather than a tab's, so switching tabs doesn't open or close it.
-struct PreviewPane(bool);
-
-impl Global for PreviewPane {}
-
-fn preview_shown(cx: &App) -> bool {
-    cx.try_global::<PreviewPane>().is_some_and(|pane| pane.0)
-}
-
 impl EventEmitter<BrowserEvent> for Browser {}
 
 impl Focusable for Browser {
@@ -1935,10 +1950,6 @@ impl Render for Browser {
         let theme = cx.global::<Theme>().clone();
         if std::mem::take(&mut self.refocus_list) {
             self.restore_focus(window, cx);
-        }
-        let previewing = preview_shown(cx) && self.computer.is_none();
-        if previewing {
-            self.sync_preview(cx);
         }
         let placeholder = |text: String, color| {
             div()
@@ -2094,28 +2105,23 @@ impl Render for Browser {
             .child(self.render_toolbar(window, cx))
             .when_some(self.search.as_ref(), |this, search| this.child(self.render_search_bar(search, window, cx)))
             .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .on_mouse_down(
-                                MouseButton::Right,
-                                cx.listener(|this, event: &MouseDownEvent, window, cx| {
-                                    if this.computer.is_none() {
-                                        this.open_menu(event.position, false, window, cx);
-                                    }
-                                }),
-                            )
-                            .when(self.computer.is_none(), |this| this.child(self.render_header(cx)))
-                            .child(body),
-                    )
-                    .when(previewing, |this| this.child(self.render_preview(cx))),
+                div().flex_1().min_h_0().flex().child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                                if this.computer.is_none() {
+                                    this.open_menu(event.position, false, window, cx);
+                                }
+                            }),
+                        )
+                        .when(self.computer.is_none(), |this| this.child(self.render_header(cx)))
+                        .child(body),
+                ),
             )
             .child(self.render_status(cx))
             .when_some(self.menu.as_ref(), |this, menu| {

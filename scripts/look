@@ -11,7 +11,8 @@
 # -k presses keys in the window before the screenshot, through wtype on the private sway only:
 # a word is an XKB key name (Down, Return, BackSpace), `ctrl+h` holds a modifier, and `:text`
 # types text. The same list drives a mouse (scripts/look-pointer): `@X,Y` moves it, and
-# `click`, `rclick`, `mclick`, `dclick` and `ctrl+click` press its buttons there. `close` asks
+# `click`, `rclick`, `mclick`, `dclick` and `ctrl+click` press its buttons there, and `press`
+# and `release` hold the left one down and let it go, to drag between moves. `close` asks
 # the window to close, as the compositor does on Super+W. -x runs a command against the private sway after the keys, as `wl-paste` to read
 # what the app copied; its output goes to stdout.
 #
@@ -106,8 +107,13 @@ for program in zed zeditor xdg-terminal-exec omarchy-launch-editor xdg-open; do
   printf '#!/bin/sh\necho "%s $*" >>"%s"\n' "$program" "$launched" >"$run/bin/$program"
   chmod +x "$run/bin/$program"
 done
+# toca keeps its panes' widths in the state folder, so the app gets one of its own; the Omarchy
+# theme lives there too, and is linked in to be read as it is.
+mkdir -p "$root/target/look-state"
+ln -sfn "${XDG_STATE_HOME:-$HOME/.local/state}/omarchy" "$root/target/look-state/omarchy"
 env -u DISPLAY -u HYPRLAND_INSTANCE_SIGNATURE WAYLAND_DISPLAY="$sock" XDG_CURRENT_DESKTOP=sway \
-  XDG_CACHE_HOME="$run/cache" XDG_DATA_HOME="$root/target/look-data" PATH="$run/bin:$PATH" \
+  XDG_CACHE_HOME="$run/cache" XDG_DATA_HOME="$root/target/look-data" \
+  XDG_STATE_HOME="$root/target/look-state" PATH="$run/bin:$PATH" \
   ${config:+XDG_CONFIG_HOME=$config} \
   TOCA_EXIT_AFTER=$((wait_s + 3 + $(wc -w <<<"$keys"))) "$bin" "$@" >"$app_log" 2>&1 &
 app_pid=$!
@@ -119,6 +125,8 @@ if [[ -n $keys ]]; then
       :*) WAYLAND_DISPLAY=$sock wtype -- "${key#:}" ;;
       @*,*) xy=${key#@}; echo "move ${xy%,*} ${xy#*,}" >&3 ;;
       click) echo "click left" >&3 ;;
+      press) echo "down left" >&3 ;;
+      release) echo "up left" >&3 ;;
       rclick) echo "click right" >&3 ;;
       close) swaymsg -s "$(find "$run" -maxdepth 1 -name 'sway-ipc.*.sock' -print -quit)" kill >/dev/null ;;
       mclick) echo "click middle" >&3 ;;
