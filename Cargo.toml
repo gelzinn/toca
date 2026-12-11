@@ -11,3 +11,6 @@ publish = false
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+[patch.crates-io]
+gpui_renderer_wgpu = { path = "vendor/gpui_renderer_wgpu" }
