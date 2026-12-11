@@ -7,6 +7,8 @@ use super::{menus::MenuBuilder, *};
 pub struct Picking {
     /// Only folders are listed: the dialog picks one.
     pub folders: bool,
+    /// Several can be picked, with Ctrl, Shift and Ctrl+A.
+    pub multiple: bool,
     /// The program's filters, and which one is in effect.
     pub filters: Vec<FileFilter>,
     pub filter: Option<usize>,
@@ -25,6 +27,80 @@ impl Browser {
     /// The entry selected, for the chooser around the view.
     pub fn selected(&self) -> Option<&Entry> {
         self.selected_entry()
+    }
+
+    /// What's picked, when several are: empty while the selected row alone is the selection.
+    pub fn chosen(&self) -> &[PathBuf] {
+        &self.chosen
+    }
+
+    pub(super) fn picks_many(&self) -> bool {
+        self.picking.as_ref().is_some_and(|picking| picking.multiple)
+    }
+
+    /// Whether the dialog can pick `entry`: a folder when it picks folders, a file otherwise.
+    fn choosable(&self, entry: &Entry) -> bool {
+        self.picking.as_ref().is_some_and(|picking| entry.is_dir() == picking.folders) && self.pickable(entry)
+    }
+
+    /// Ctrl and a click: row `ix` joins what's picked, or leaves it. The first one keeps the row
+    /// selected before it among those picked.
+    pub(super) fn toggle_chosen(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(path) = self.row_entry(ix).filter(|e| self.choosable(e)).map(|e| e.path.clone()) else { return };
+        if self.chosen.is_empty()
+            && let Some(before) = self.selected_entry().filter(|e| self.choosable(e)).map(|e| e.path.clone())
+        {
+            self.chosen.push(before);
+        }
+        match self.chosen.iter().position(|picked| *picked == path) {
+            Some(at) => {
+                self.chosen.remove(at);
+            }
+            None => self.chosen.push(path.clone()),
+        }
+        self.anchor = Some(path);
+        self.place_cursor(ix, cx);
+    }
+
+    /// Shift and a click, or an arrow: what's picked is every row from the last one clicked to
+    /// row `ix`.
+    pub(super) fn choose_range(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let ix = ix.min(self.row_count().saturating_sub(1));
+        let from = self.anchor.as_ref().and_then(|anchor| self.row_of(anchor)).or(self.selected_row()).unwrap_or(ix);
+        let rows = from.min(ix)..=from.max(ix);
+        self.chosen =
+            rows.filter_map(|row| self.row_entry(row)).filter(|e| self.choosable(e)).map(|e| e.path.clone()).collect();
+        self.place_cursor(ix, cx);
+    }
+
+    /// Shift and an arrow: the range grows or shrinks by a row, or a tile's row in the grid.
+    pub(super) fn extend(&mut self, delta: isize, cx: &mut Context<Self>) {
+        if !self.picks_many() {
+            return self.step(delta, cx);
+        }
+        let last = self.row_count().saturating_sub(1) as isize;
+        let next = self.selected_row().map_or(0, |row| row as isize + delta);
+        self.choose_range(next.clamp(0, last) as usize, cx);
+    }
+
+    /// Ctrl+A: everything listed that the dialog can pick.
+    pub(super) fn choose_all(&mut self, cx: &mut Context<Self>) {
+        if !self.picks_many() {
+            return;
+        }
+        self.chosen = (0..self.row_count())
+            .filter_map(|row| self.row_entry(row))
+            .filter(|e| self.choosable(e))
+            .map(|e| e.path.clone())
+            .collect();
+        cx.notify();
+    }
+
+    fn row_of(&self, path: &Path) -> Option<usize> {
+        match &self.search {
+            Some(search) => search.hits.iter().position(|hit| hit.entry.path == path),
+            None => self.visible.iter().position(|&i| self.entries[i].path == path),
+        }
     }
 
     /// The folder a dialog that picks folders picks: a folder found by a search, while it's

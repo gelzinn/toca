@@ -17,7 +17,7 @@ impl Browser {
                     Some(search) => (&search.hits[ix].entry, Some(search.hits[ix].folder.clone())),
                     None => (&self.entries[self.visible[ix]], None),
                 };
-                let selected = self.selected_row() == Some(ix);
+                let selected = self.is_selected(ix);
                 let git = if folder.is_none() { self.git_state(&entry.name) } else { None };
                 let ignored = git == Some(FileState::Ignored);
                 let size = match entry.is_dir() {

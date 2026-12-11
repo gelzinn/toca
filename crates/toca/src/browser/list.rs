@@ -19,7 +19,7 @@ impl Browser {
         range
             .map(|ix| {
                 let entry = &self.entries[self.visible[ix]];
-                let selected = self.selected == Some(ix);
+                let selected = self.is_selected(ix);
                 let git = self.git_state(&entry.name);
                 let ignored = git == Some(FileState::Ignored);
                 let modified = entry.modified.map(|t| fmt::modified(t, &self.now)).unwrap_or_default();

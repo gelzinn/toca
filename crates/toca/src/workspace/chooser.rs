@@ -76,6 +76,8 @@ impl Workspace {
         let mut this = Self::new(request.start_folder(&places::home()), None, cx);
         let picking = Picking {
             folders: request.picks_folders(),
+            // Several files or folders to open; a save names one.
+            multiple: request.multiple && request.mode == Mode::Open,
             filters: request.filters.clone(),
             filter: request.current_filter.or((!request.filters.is_empty()).then_some(0)),
         };
@@ -126,7 +128,10 @@ impl Workspace {
     pub(super) fn chooser_chosen(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let Some(chooser) = &self.chooser else { return };
         match chooser.request.mode {
-            Mode::Open => self.finish(vec![path], cx),
+            Mode::Open => {
+                let chosen = self.active_browser().read(cx).chosen().to_vec();
+                self.finish(if chosen.is_empty() { vec![path] } else { chosen }, cx)
+            }
             Mode::Save => {
                 self.chooser_selected(&path, cx);
                 self.accept(cx);
@@ -143,6 +148,9 @@ impl Workspace {
             let typed = chooser.name.as_ref().map(|n| n.read(cx).text().to_string()).unwrap_or_default();
             let dir = browser.save_folder(&typed);
             self.save_as(dir, &typed, cx);
+        } else if !browser.chosen().is_empty() {
+            let chosen = browser.chosen().to_vec();
+            self.finish(chosen, cx);
         } else if chooser.request.picks_folders() {
             // The open folder is the one picked, or one a search found; opening a folder in the
             // list goes into it.
@@ -272,18 +280,20 @@ impl Workspace {
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .child(name.clone()),
                 ),
-            (None, true) => div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_color(theme.muted)
-                .child(format!("Folder: {}", address::folder_name(&browser.picked_folder(), &places::home()))),
-            (None, false) => div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_color(theme.muted)
-                .child(browser.selected().filter(|e| !e.is_dir()).map(|e| e.name.clone()).unwrap_or_default()),
+            (None, folders) => {
+                let text = match (browser.chosen(), folders) {
+                    ([], true) => {
+                        format!("Folder: {}", address::folder_name(&browser.picked_folder(), &places::home()))
+                    }
+                    ([], false) => {
+                        browser.selected().filter(|e| !e.is_dir()).map(|e| e.name.clone()).unwrap_or_default()
+                    }
+                    ([one], _) => one.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+                    (many, true) => format!("{} folders", many.len()),
+                    (many, false) => format!("{} files", many.len()),
+                };
+                div().flex_1().min_w_0().truncate().text_color(theme.muted).child(text)
+            }
         };
         bar = bar.child(about);
 

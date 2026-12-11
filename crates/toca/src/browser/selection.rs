@@ -15,6 +15,12 @@ impl Browser {
                     && self.pickable(entry)
             })
             .collect();
+        // What was picked stays picked while it's still listed. A search shows other rows, and
+        // keeps its own.
+        if !self.chosen.is_empty() && self.search.is_none() {
+            let listed: HashSet<&Path> = self.visible.iter().map(|&i| self.entries[i].path.as_path()).collect();
+            self.chosen.retain(|path| listed.contains(path.as_path()));
+        }
         let named = |name: &String| self.visible.iter().position(|&i| &self.entries[i].name == name);
         let found = match &focus {
             Focus::Name(name) => named(name),
@@ -70,7 +76,33 @@ impl Browser {
         computer.selected.and_then(|ix| computer.drives.get(ix))
     }
 
+    /// The entry on row `ix` of whatever the list is showing.
+    pub(super) fn row_entry(&self, ix: usize) -> Option<&Entry> {
+        match (&self.computer, &self.search) {
+            (Some(_), _) => None,
+            (None, Some(search)) => search.hits.get(ix).map(|hit| &hit.entry),
+            (None, None) => self.visible.get(ix).map(|&i| &self.entries[i]),
+        }
+    }
+
+    /// Whether row `ix` shows as selected: picked, in a chooser that picks several, or else the
+    /// selected row.
+    pub(super) fn is_selected(&self, ix: usize) -> bool {
+        if self.chosen.is_empty() {
+            return self.selected_row() == Some(ix);
+        }
+        self.row_entry(ix).is_some_and(|entry| self.chosen.contains(&entry.path))
+    }
+
+    /// Selects row `ix` alone.
     pub(super) fn select(&mut self, ix: usize, cx: &mut Context<Self>) {
+        self.chosen.clear();
+        self.place_cursor(ix, cx);
+        self.anchor = self.selected_entry().map(|entry| entry.path.clone());
+    }
+
+    /// Moves the selected row to `ix`, leaving what's picked as it is.
+    pub(super) fn place_cursor(&mut self, ix: usize, cx: &mut Context<Self>) {
         let count = self.row_count();
         if count == 0 {
             return;
@@ -95,6 +127,7 @@ impl Browser {
 
     /// A click on the empty space around the entries lets go of the selection.
     pub(super) fn deselect(&mut self, cx: &mut Context<Self>) {
+        self.chosen.clear();
         match (&mut self.computer, &mut self.search) {
             (Some(computer), _) => computer.selected = None,
             (None, Some(search)) => {

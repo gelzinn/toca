@@ -283,6 +283,29 @@ def main():
             (code, results),
         )
 
+        # Several files at once, when the program asks for several.
+        guias = GLib.Variant("ay", bytes(FIXTURE / "docs/guias") + b"\0")
+        both = sorted((FIXTURE / "docs/guias" / n).as_uri() for n in ["instalar.md", "publicar.md"])
+        several = {**only(markdown), "current_folder": guias, "multiple": GLib.Variant("b", True)}
+        session.type_keys(["ctrl+a", "Return"])
+        code, results = call(session, "OpenFile", ("Attach", several), handle(11))
+        check("Ctrl+A picks every file listed", code == 0 and sorted(results.get("uris", [])) == both, (code, results))
+
+        jpg = ("Photos", [(0, "*.jpg")])
+        photos = {**only(jpg), "multiple": GLib.Variant("b", True)}
+        session.type_keys(["End", "shift+Up", "Return"])
+        code, results = call(session, "OpenFile", ("Attach", photos), handle(12))
+        last_two = sorted((FIXTURE / n).as_uri() for n in ["foto-praia-02.jpg", "foto-praia-10.jpg"])
+        check("Shift and an arrow pick a range", code == 0 and sorted(results.get("uris", [])) == last_two, (code, results))
+
+        session.type_keys(["ctrl+a", "Return"])
+        code, results = call(session, "OpenFile", ("Attach", {**several, "multiple": GLib.Variant("b", False)}), handle(13))
+        check(
+            "one file when the program asks for one",
+            code == 0 and results.get("uris") == [(FIXTURE / "docs/guias/instalar.md").as_uri()],
+            (code, results),
+        )
+
         # The caller withdraws a request while its window is open: it answers cancelled, and
         # the window's process is gone with it.
         answer = {}

@@ -121,6 +121,9 @@ impl Render for Browser {
                 }),
             )
             .on_action(cx.listener(|this, _: &SelectNext, _, cx| this.step(this.columns.max(1) as isize, cx)))
+            .on_action(cx.listener(|this, _: &ExtendNext, _, cx| this.extend(this.columns.max(1) as isize, cx)))
+            .on_action(cx.listener(|this, _: &ExtendPrev, _, cx| this.extend(-(this.columns.max(1) as isize), cx)))
+            .on_action(cx.listener(|this, _: &SelectAll, _, cx| this.choose_all(cx)))
             .on_action(cx.listener(|this, _: &SelectPrev, _, cx| this.step(-(this.columns.max(1) as isize), cx)))
             // Sideways only means something between the tiles of the grid.
             .on_action(cx.listener(|this, _: &SelectLeft, _, cx| {

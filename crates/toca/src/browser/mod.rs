@@ -89,6 +89,9 @@ actions!(
     [
         SelectNext,
         SelectPrev,
+        SelectAll,
+        ExtendNext,
+        ExtendPrev,
         SelectFirst,
         SelectLast,
         PageDown,
@@ -196,6 +199,11 @@ pub struct Browser {
     computer: Option<Computer>,
     /// Set in the file chooser: what it lets through.
     picking: Option<Picking>,
+    /// In a chooser that picks several, those picked, in the order of the list. While it's
+    /// empty, the selected row is the selection.
+    chosen: Vec<PathBuf>,
+    /// The row a range picked with Shift starts from.
+    anchor: Option<PathBuf>,
     thumbs: Entity<Thumbs>,
     /// The repository the folder is in, if any, and the state of each of its entries.
     git: Option<RepoStatus>,
@@ -262,6 +270,8 @@ impl Browser {
             search: None,
             computer: None,
             picking: None,
+            chosen: Vec::new(),
+            anchor: None,
             _thumbs_ready: cx.observe(&thumbs, |_, _, cx| cx.notify()),
             thumbs,
             git: None,

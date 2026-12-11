@@ -131,6 +131,8 @@ fn bind_keys(cx: &mut App) {
     let window = Some("Workspace && !Overlay");
     cx.bind_keys([
         KeyBinding::new("down", SelectNext, list),
+        KeyBinding::new("shift-down", ExtendNext, list),
+        KeyBinding::new("shift-up", ExtendPrev, list),
         KeyBinding::new("left", SelectLeft, list),
         KeyBinding::new("right", SelectRight, list),
         KeyBinding::new("ctrl-1", ViewList, list),
@@ -172,6 +174,7 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-x", CutFiles, not_typing),
         KeyBinding::new("ctrl-c", CopyFiles, not_typing),
         KeyBinding::new("ctrl-v", PasteFiles, not_typing),
+        KeyBinding::new("ctrl-a", SelectAll, not_typing),
         KeyBinding::new("ctrl-z", Undo, not_typing),
         KeyBinding::new("ctrl-shift-n", NewFolder, not_typing),
         KeyBinding::new("ctrl-l", EditLocation, list),

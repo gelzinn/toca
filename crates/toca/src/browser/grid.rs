@@ -25,7 +25,7 @@ impl Browser {
                 let tiles: Vec<_> = (first..last)
                     .map(|ix| {
                         let entry = &self.entries[self.visible[ix]];
-                        let selected = self.selected == Some(ix);
+                        let selected = self.is_selected(ix);
                         let git = self.git_state(&entry.name);
                         let ignored = git == Some(FileState::Ignored);
                         let item = div()

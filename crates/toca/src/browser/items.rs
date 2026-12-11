@@ -13,6 +13,15 @@ impl Browser {
             if this.search.is_none() {
                 this.focus.focus(window, cx);
             }
+            let held = event.modifiers();
+            if this.picks_many() && (held.control || held.shift) {
+                if held.shift {
+                    this.choose_range(ix, cx);
+                } else {
+                    this.toggle_chosen(ix, cx);
+                }
+                return;
+            }
             this.select(ix, cx);
             if event.modifiers().control {
                 this.open_selected_in_new_tab(cx);

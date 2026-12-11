@@ -68,6 +68,8 @@ impl Browser {
         if self.search.take().is_none() {
             return;
         }
+        // What was picked among the results isn't on the rows the folder shows again.
+        self.chosen.clear();
         self.refocus_list = true;
         if let Some(ix) = self.selected {
             self.scroll.scroll_to_item(ix / self.columns.max(1), ScrollStrategy::Center);
@@ -87,6 +89,7 @@ impl Browser {
             ..Default::default()
         };
         let Some(state) = self.search.as_mut() else { return };
+        self.chosen.clear();
         state.cancel.store(true, Ordering::Relaxed);
         let cancel = Arc::new(AtomicBool::new(false));
         state.cancel = cancel.clone();
