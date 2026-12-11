@@ -18,6 +18,8 @@ fi
 
 cargo build --release --locked --manifest-path "$root/Cargo.toml" -p toca
 install -Dm755 "$root/target/release/toca" "$bin/toca"
-install -Dm644 "$root/share/toca.desktop" "$data/applications/toca.desktop"
+# The launcher's PATH may not have ~/.local/bin in it, so the entry names the binary in full.
+mkdir -p "$data/applications"
+sed "s|^Exec=toca |Exec=$bin/toca |" "$root/share/toca.desktop" >"$data/applications/toca.desktop"
 install -Dm644 "$root/share/toca.svg" "$data/icons/hicolor/scalable/apps/toca.svg"
 echo "Installed $bin/toca; it's in the app launcher as toca."
