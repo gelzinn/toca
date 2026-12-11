@@ -23,6 +23,7 @@ use gpui::{
 use jiff::Zoned;
 use notify::{EventKind, RecursiveMode, Watcher};
 use toca_core::{
+    chooser::FileFilter,
     drives::{self, Drive},
     fmt,
     git::{self, FileState, RepoStatus},
@@ -59,6 +60,7 @@ mod items;
 mod list;
 mod menus;
 mod navigation;
+mod picker;
 mod preview;
 mod render;
 mod repo;
@@ -127,7 +129,13 @@ actions!(
 /// What a folder view asks of the window around it.
 pub enum BrowserEvent {
     OpenInNewTab(PathBuf),
+    /// A file opened in the chooser: the one picked.
+    Chosen(PathBuf),
+    /// A file selected in the chooser, which a save takes the name of.
+    Selected(PathBuf),
 }
+
+pub use self::picker::Picking;
 
 /// Where a view can be: a folder, or the Computer view listing the drives.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -183,6 +191,8 @@ pub struct Browser {
     /// Shown instead of the folder while the view is on the Computer view; `dir` keeps the
     /// folder it came from.
     computer: Option<Computer>,
+    /// Set in the file chooser: what it lets through.
+    picking: Option<Picking>,
     thumbs: Entity<Thumbs>,
     /// The repository the folder is in, if any, and the state of each of its entries.
     git: Option<RepoStatus>,
@@ -247,6 +257,7 @@ impl Browser {
             typeahead_at: None,
             search: None,
             computer: None,
+            picking: None,
             _thumbs_ready: cx.observe(&thumbs, |_, _, cx| cx.notify()),
             thumbs,
             git: None,

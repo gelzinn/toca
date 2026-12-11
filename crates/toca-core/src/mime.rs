@@ -8,6 +8,10 @@ pub struct MimeDb {
     extensions: HashMap<String, (u32, String)>,
     /// Whole file names ("Makefile") to type.
     names: HashMap<String, (u32, String)>,
+    /// Each type's broader types: `text/x-rust` is a kind of `text/plain`.
+    parents: HashMap<String, Vec<String>>,
+    /// Old names of types to the names `globs2` uses: `application/x-pdf` is `application/pdf`.
+    aliases: HashMap<String, String>,
 }
 
 impl MimeDb {
@@ -17,6 +21,12 @@ impl MimeDb {
         for dir in data_dirs() {
             if let Ok(text) = fs::read_to_string(dir.join("mime/globs2")) {
                 db.add(&text);
+            }
+            if let Ok(text) = fs::read_to_string(dir.join("mime/subclasses")) {
+                db.add_subclasses(&text);
+            }
+            if let Ok(text) = fs::read_to_string(dir.join("mime/aliases")) {
+                db.add_aliases(&text);
             }
         }
         db
@@ -40,6 +50,60 @@ impl MimeDb {
                 *entry = (weight, mime.to_string());
             }
         }
+    }
+
+    /// Adds the lines of a `subclasses` file: `type broader-type`.
+    pub fn add_subclasses(&mut self, text: &str) {
+        for (child, parent) in text.lines().filter_map(|line| line.split_once(' ')) {
+            let parents = self.parents.entry(child.to_string()).or_default();
+            if !parents.iter().any(|p| p == parent) {
+                parents.push(parent.trim().to_string());
+            }
+        }
+    }
+
+    /// Adds the lines of an `aliases` file: `alias type`.
+    pub fn add_aliases(&mut self, text: &str) {
+        for (alias, mime) in text.lines().filter_map(|line| line.split_once(' ')) {
+            self.aliases.entry(alias.to_string()).or_insert_with(|| mime.trim().to_string());
+        }
+    }
+
+    /// The name `globs2` gives a type that may be written under an older one.
+    pub fn canonical<'a>(&'a self, mime: &'a str) -> &'a str {
+        self.aliases.get(mime).map_or(mime, String::as_str)
+    }
+
+    /// Whether a file of type `mime` is one of `wanted`: the same type, a narrower one, or any
+    /// type under a `image/*` pattern. Every text is plain text, and every file is a stream of
+    /// bytes, as shared-mime-info has it.
+    pub fn is_a(&self, mime: &str, wanted: &str) -> bool {
+        let mime = self.canonical(mime);
+        let wanted = self.canonical(wanted);
+        if wanted == "application/octet-stream" || wanted == "*/*" || wanted == "*" {
+            return true;
+        }
+        if let Some(group) = wanted.strip_suffix("/*") {
+            return mime.split('/').next() == Some(group);
+        }
+        if wanted == "text/plain" && mime.starts_with("text/") {
+            return true;
+        }
+        let mut seen = vec![mime];
+        let mut at = 0;
+        while let Some(&current) = seen.get(at) {
+            if current == wanted {
+                return true;
+            }
+            for parent in self.parents.get(current).into_iter().flatten() {
+                let parent = self.canonical(parent);
+                if !seen.contains(&parent) {
+                    seen.push(parent);
+                }
+            }
+            at += 1;
+        }
+        false
     }
 
     /// The type of a file called `name`, trying the longest extension first, so
@@ -138,5 +202,19 @@ mod tests {
         assert_eq!(db.for_name("Makefile"), Some("text/x-makefile"));
         assert_eq!(db.for_name(".gz"), None);
         assert_eq!(db.for_name("noext"), None);
+    }
+
+    #[test]
+    fn kinds_of_types() {
+        let mut db = db();
+        db.add_subclasses("text/x-csrc text/plain\napplication/x-compressed-tar application/gzip\n");
+        db.add_aliases("application/x-gzip application/gzip\n");
+        assert!(db.is_a("application/x-compressed-tar", "application/gzip"));
+        assert!(db.is_a("application/x-compressed-tar", "application/x-gzip"));
+        assert!(!db.is_a("application/gzip", "application/x-compressed-tar"));
+        assert!(db.is_a("text/x-makefile", "text/plain"));
+        assert!(db.is_a("image/jpeg", "image/*"));
+        assert!(!db.is_a("video/mp4", "image/*"));
+        assert!(db.is_a("video/mp4", "application/octet-stream"));
     }
 }

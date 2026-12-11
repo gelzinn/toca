@@ -7,6 +7,7 @@ mod icons;
 mod ink;
 mod layout;
 mod mount_watch;
+mod portal;
 mod prefs;
 mod shortcuts;
 mod text_input;
@@ -14,7 +15,7 @@ mod theme;
 mod thumbs;
 mod workspace;
 
-use std::{path::PathBuf, time::Duration};
+use std::{path::PathBuf, process::ExitCode, time::Duration};
 
 use gpui::{App, Bounds, Focusable, KeyBinding, WindowBounds, WindowOptions, actions, prelude::*, px, size};
 use gpui_platform::application;
@@ -27,9 +28,27 @@ use crate::{
 
 actions!(toca, [Quit]);
 
-fn main() {
+/// What the process is for: the file manager's window, the chooser window the portal service
+/// opens, or the service itself.
+enum Start {
+    Browse(Option<PathBuf>),
+    Choose(PathBuf),
+}
+
+fn main() -> ExitCode {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
-    let (dir, select) = start_location(std::env::args_os().nth(1).map(PathBuf::from));
+    let mut args = std::env::args_os().skip(1);
+    let start = match args.next() {
+        Some(arg) if arg == "--portal" => return portal::serve(),
+        Some(arg) if arg == "--choose" => match args.next() {
+            Some(dir) => Start::Choose(PathBuf::from(dir)),
+            None => {
+                eprintln!("toca: --choose needs the folder with the request");
+                return ExitCode::from(2);
+            }
+        },
+        first => Start::Browse(first.map(PathBuf::from)),
+    };
 
     application().run(move |cx: &mut App| {
         cx.set_global(Theme::from_desktop());
@@ -46,22 +65,10 @@ fn main() {
         text_input::bind_keys(cx);
         cx.on_action(|_: &Quit, cx| file_ops::quit(cx));
 
-        let bounds = Bounds::centered(None, size(px(1100.), px(720.)), cx);
-        let opening = cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                app_id: Some("toca".into()),
-                ..Default::default()
-            },
-            |window, cx| {
-                window.on_window_should_close(cx, |_, cx| file_ops::may_close(cx));
-                let workspace = cx.new(|cx| Workspace::new(dir, select, cx));
-                let focus = workspace.read(cx).active_browser().read(cx).focus_handle(cx);
-                focus.focus(window, cx);
-                workspace
-            },
-        );
-        opening.detach_and_log_err(cx);
+        match start {
+            Start::Choose(exchange) => workspace::open_chooser(exchange, cx),
+            Start::Browse(arg) => open_browser(arg, cx),
+        }
 
         // Screenshots of the window (scripts/look) need it to close by itself.
         if let Some(secs) = std::env::var("TOCA_EXIT_AFTER").ok().and_then(|s| s.parse().ok()) {
@@ -72,6 +79,27 @@ fn main() {
             .detach();
         }
     });
+    ExitCode::SUCCESS
+}
+
+fn open_browser(arg: Option<PathBuf>, cx: &mut App) {
+    let (dir, select) = start_location(arg);
+    let bounds = Bounds::centered(None, size(px(1100.), px(720.)), cx);
+    let opening = cx.open_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            app_id: Some("toca".into()),
+            ..Default::default()
+        },
+        |window, cx| {
+            window.on_window_should_close(cx, |_, cx| file_ops::may_close(cx));
+            let workspace = cx.new(|cx| Workspace::new(dir, select, cx));
+            let focus = workspace.read(cx).active_browser().read(cx).focus_handle(cx);
+            focus.focus(window, cx);
+            workspace
+        },
+    );
+    opening.detach_and_log_err(cx);
 }
 
 /// Where the window opens: a folder given on the command line, the folder of a file given

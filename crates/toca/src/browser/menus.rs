@@ -83,6 +83,10 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The chooser picks files; what the menu does to them belongs to the file manager.
+        if self.picking.is_some() {
+            return;
+        }
         let mut menu = MenuBuilder::default();
         let (has_clipboard, can_undo, copying) = {
             let ops = self.ops.read(cx);

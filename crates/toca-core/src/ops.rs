@@ -120,7 +120,23 @@ pub fn parse_pasted(text: &str) -> Option<Vec<PathBuf>> {
     usable.then_some(paths)
 }
 
-pub(crate) fn percent_decode(text: &str) -> Option<PathBuf> {
+/// A local path as a `file://` URI, every byte outside the unreserved set and `/` written as
+/// `%XX`, so a name in any encoding comes back exactly through `percent_decode`.
+pub fn file_uri(path: &Path) -> String {
+    use std::os::unix::ffi::OsStrExt;
+    let mut uri = String::from("file://");
+    for &byte in path.as_os_str().as_bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~/".contains(&byte) {
+            uri.push(byte as char);
+        } else {
+            uri.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    uri
+}
+
+/// The path in the rest of a `file://` URI, `%XX` decoded byte by byte.
+pub fn percent_decode(text: &str) -> Option<PathBuf> {
     use std::os::unix::ffi::OsStringExt;
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -633,5 +649,17 @@ mod tests {
         let (done, error) = transfer(Mode::Copy, &[file], &dest, &trash, &now(), &AtomicBool::new(true), &mut |_| {});
         assert!(done.placed.is_empty());
         assert_eq!(error.unwrap().kind(), io::ErrorKind::Interrupted);
+    }
+
+    #[test]
+    fn uris_carry_any_name() {
+        use std::os::unix::ffi::OsStrExt;
+        let path = Path::new("/home/u/Meus Documentos/ação #1?.txt");
+        let uri = file_uri(path);
+        assert_eq!(uri, "file:///home/u/Meus%20Documentos/a%C3%A7%C3%A3o%20%231%3F.txt");
+        assert_eq!(percent_decode(uri.strip_prefix("file://").unwrap()).unwrap(), path);
+        let latin1 = Path::new(std::ffi::OsStr::from_bytes(b"/tmp/caf\xe9"));
+        assert_eq!(file_uri(latin1), "file:///tmp/caf%E9");
+        assert_eq!(percent_decode("/tmp/caf%E9").unwrap(), latin1);
     }
 }

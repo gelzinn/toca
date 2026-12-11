@@ -6,7 +6,11 @@ use super::{
     CloseTab, NewTab, NextTab, PrevTab, ShowShortcuts, Workspace,
     resize::{self, Edge, Resizing, resize_handle},
 };
-use crate::{layout, theme::Theme};
+use crate::{
+    browser::{CloseSearch, OpenInNewTab},
+    layout,
+    theme::Theme,
+};
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -17,7 +21,7 @@ impl Render for Workspace {
         }
         let computer = browser.read(cx).showing_computer();
         let current = (!computer).then(|| browser.read(cx).dir().to_path_buf());
-        window.set_window_title(&browser.read(cx).title());
+        window.set_window_title(&self.chooser_title().unwrap_or_else(|| browser.read(cx).title()));
 
         let window_layout = layout::get(cx);
         let widths = window_layout.saved;
@@ -51,10 +55,16 @@ impl Render for Workspace {
             .flex()
             .flex_col()
             .when(self.tabs.len() > 1, |content| content.child(self.render_tabs(cx)))
-            .child(div().flex_1().min_h_0().child(browser));
+            .child(div().flex_1().min_h_0().child(browser))
+            .children(self.render_chooser_bar(cx));
 
         div()
             .key_context("Workspace")
+            // Escape that nothing inside took, such as a search to close, cancels the chooser.
+            .when(self.choosing(), |root| {
+                root.on_action(cx.listener(|this, _: &CloseSearch, _, cx| this.cancel(cx)))
+                    .on_action(cx.listener(|this, _: &OpenInNewTab, _, cx| this.accept(cx)))
+            })
             .on_action(cx.listener(|this, _: &NewTab, _, cx| {
                 let dir = this.active_browser().read(cx).dir().to_path_buf();
                 this.open_tab(dir, true, cx);

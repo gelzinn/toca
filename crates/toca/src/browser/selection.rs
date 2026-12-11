@@ -12,6 +12,7 @@ impl Browser {
                 let entry = &self.entries[i];
                 (self.show_hidden || !entry.hidden)
                     && (filter == Filter::All || filter.admits(entry.is_dir(), self.mimes.mime.for_name(&entry.name)))
+                    && self.pickable(entry)
             })
             .collect();
         let named = |name: &String| self.visible.iter().position(|&i| &self.entries[i].name == name);
@@ -84,6 +85,11 @@ impl Browser {
             (None, None) => self.selected = Some(ix),
         }
         self.scroll.scroll_to_item(ix / self.columns.max(1), ScrollStrategy::Nearest);
+        if self.picking.is_some()
+            && let Some(entry) = self.selected_entry().filter(|e| !e.is_dir())
+        {
+            cx.emit(BrowserEvent::Selected(entry.path.clone()));
+        }
         cx.notify();
     }
 
@@ -120,6 +126,8 @@ impl Browser {
         let Some(entry) = self.selected_entry().cloned() else { return };
         if entry.is_dir() {
             self.navigate(entry.path, cx);
+        } else if self.picking.is_some() {
+            cx.emit(BrowserEvent::Chosen(entry.path));
         } else if let Err(error) = launch::open(&entry.path) {
             self.flash(format!("Couldn't open {}: {error}", entry.name), cx);
         }

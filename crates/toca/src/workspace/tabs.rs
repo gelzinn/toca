@@ -18,6 +18,8 @@ impl Workspace {
             cx.observe(&browser, |_, _, cx| cx.notify()),
             cx.subscribe(&browser, |this, _, event: &BrowserEvent, cx| match event {
                 BrowserEvent::OpenInNewTab(dir) => this.open_tab(dir.clone(), false, cx),
+                BrowserEvent::Chosen(path) => this.chooser_chosen(path.clone(), cx),
+                BrowserEvent::Selected(path) => this.chooser_selected(path, cx),
             }),
         ];
         self.tabs.push(Tab { browser, _subscriptions: subscriptions });
@@ -26,6 +28,11 @@ impl Workspace {
     /// A tab opened from a folder in the list stays in the background, the way a middle click
     /// works in a browser; Ctrl+T switches to the new tab.
     pub(super) fn open_tab(&mut self, dir: PathBuf, activate: bool, cx: &mut Context<Self>) {
+        // The chooser has one view: a folder opened in a new tab opens in it.
+        if self.choosing() {
+            self.active_browser().update(cx, |browser, cx| browser.navigate(dir, cx));
+            return;
+        }
         let browser = cx.new(|cx| Browser::new(dir, None, cx));
         let at = self.active + 1;
         self.push_tab(browser, cx);
@@ -40,6 +47,10 @@ impl Workspace {
 
     pub(super) fn close_tab(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         if self.tabs.len() == 1 {
+            // The chooser's process lives as long as its window, and the service waits on it.
+            if self.choosing() {
+                super::chooser::leave();
+            }
             window.remove_window();
             return;
         }

@@ -1,0 +1,292 @@
+#!/usr/bin/env python3
+"""Checks `toca --portal` end to end, away from the desktop's own: a private D-Bus with no
+service folders, a private headless sway for the chooser windows, keys typed into them with
+wtype, and this script in the place of xdg-desktop-portal, calling the backend as it would.
+
+    scripts/portal-check            # the debug build
+    TOCA_BIN=/path/to/toca scripts/portal-check
+
+Nothing here reaches the session's bus, the real portal or the screen.
+"""
+
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+import gi
+
+gi.require_version("Gio", "2.0")
+gi.require_version("GLib", "2.0")
+from gi.repository import Gio, GLib  # noqa: E402
+
+ROOT = Path(__file__).resolve().parent.parent
+BIN = os.environ.get("TOCA_BIN", str(ROOT / "target/debug/toca"))
+FIXTURE = ROOT / "target/fixture/projeto"
+NAME = "org.freedesktop.impl.portal.desktop.toca"
+PATH = "/org/freedesktop/portal/desktop"
+IFACE = "org.freedesktop.impl.portal.FileChooser"
+
+failures = []
+
+
+def check(label, ok, detail=""):
+    print(("ok    " if ok else "FAIL  ") + label + (f"  ({detail})" if detail and not ok else ""))
+    if not ok:
+        failures.append(label)
+
+
+class Session:
+    def __init__(self):
+        self.run = Path(tempfile.mkdtemp(prefix="toca-portal-"))
+        self.run.chmod(0o700)
+        self.procs = []
+
+    def start(self):
+        config = self.run / "bus.conf"
+        config.write_text(
+            "<!DOCTYPE busconfig PUBLIC \"-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN\" "
+            "\"http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd\">\n"
+            f"<busconfig><type>session</type><listen>unix:path={self.run}/bus</listen>"
+            "<policy context=\"default\"><allow send_destination=\"*\"/><allow own=\"*\"/>"
+            "<allow receive_sender=\"*\"/></policy></busconfig>\n"
+        )
+        self.spawn(["dbus-daemon", "--nofork", f"--config-file={config}"])
+        self.bus_address = f"unix:path={self.run}/bus"
+        (self.run / "sway.conf").write_text(
+            "output HEADLESS-1 resolution 1200x800 scale 1\nxwayland disable\ndefault_border none\n"
+        )
+        env = {
+            "HOME": os.environ["HOME"],
+            "PATH": os.environ["PATH"],
+            "USER": os.environ.get("USER", ""),
+            "XDG_RUNTIME_DIR": str(self.run),
+            "WLR_BACKENDS": "headless",
+            "WLR_LIBINPUT_NO_DEVICES": "1",
+        }
+        self.spawn(["sway", "-c", str(self.run / "sway.conf")], env=env)
+        for _ in range(50):
+            sockets = [p for p in self.run.glob("wayland-*") if p.is_socket()]
+            if sockets and (self.run / "bus").exists():
+                break
+            time.sleep(0.1)
+        else:
+            raise SystemExit("portal-check: sway or the bus didn't start")
+        self.wayland = str(sockets[0])
+        self.env = env
+        self.keyboard = None
+        self.fresh_keyboard()
+        self.bus = Gio.DBusConnection.new_for_address_sync(
+            self.bus_address,
+            Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION,
+            None,
+            None,
+        )
+
+    def fresh_keyboard(self):
+        """A seat keyboard that lives until the next window. A window has to find one with a
+        keymap when it connects, and once the short-lived keyboards that type keys are gone,
+        sway offers new windows none: GPUI then stops at the first key, on a missing keymap."""
+        if self.keyboard:
+            self.keyboard.terminate()
+            self.keyboard.wait()
+        self.keyboard = self.spawn(
+            ["wtype", "-s", "3600000", "-k", "Shift_L"], env={**self.env, "WAYLAND_DISPLAY": self.wayland}
+        )
+        time.sleep(0.3)
+
+    def spawn(self, argv, env=None):
+        proc = subprocess.Popen(argv, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.procs.append(proc)
+        return proc
+
+    def start_service(self):
+        env = {
+            "HOME": os.environ["HOME"],
+            "PATH": os.environ["PATH"],
+            "XDG_RUNTIME_DIR": str(self.run),
+            "WAYLAND_DISPLAY": self.wayland,
+            "DBUS_SESSION_BUS_ADDRESS": self.bus_address,
+            "XDG_CONFIG_HOME": str(ROOT / "target/fixture/config"),
+            "XDG_CACHE_HOME": str(self.run / "cache"),
+            "XDG_STATE_HOME": str(ROOT / "target/look-state"),
+        }
+        self.log = open(self.run / "service.log", "w")
+        self.service = subprocess.Popen([BIN, "--portal"], env=env, stdout=self.log, stderr=self.log)
+        for _ in range(100):
+            if self.owner(NAME):
+                return
+            time.sleep(0.1)
+        raise SystemExit("portal-check: the service didn't take its name")
+
+    def owner(self, name):
+        reply = self.bus.call_sync(
+            "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameHasOwner",
+            GLib.Variant("(s)", (name,)), GLib.VariantType("(b)"), Gio.DBusCallFlags.NONE, -1, None,
+        )
+        return reply.unpack()[0]
+
+    def type_keys(self, keys, after=3.0):
+        """Types `keys` into the chooser once it has had time to open."""
+        self.fresh_keyboard()
+
+        def later():
+            time.sleep(after)
+            for key in keys:
+                env = {**os.environ, "WAYLAND_DISPLAY": self.wayland, "XDG_RUNTIME_DIR": str(self.run)}
+                if key.startswith(":"):
+                    subprocess.run(["wtype", "--", key[1:]], env=env)
+                elif key.startswith("ctrl+"):
+                    subprocess.run(["wtype", "-M", "ctrl", "-k", key[5:], "-m", "ctrl"], env=env)
+                else:
+                    subprocess.run(["wtype", "-k", key], env=env)
+                time.sleep(0.4)
+
+        threading.Thread(target=later, daemon=True).start()
+
+    def choosers(self):
+        return sorted(self.run.glob("toca-chooser-*"))
+
+    def stop(self):
+        for proc in [getattr(self, "service", None), *reversed(self.procs)]:
+            if proc and proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(3)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+        shutil.rmtree(self.run, ignore_errors=True)
+
+
+def call(session, method, args, handle, timeout=60000):
+    """Calls the backend as xdg-desktop-portal does, waiting for the answer."""
+    params = GLib.Variant("(osssa{sv})", (handle, "org.example.App", "", *args))
+    try:
+        reply = session.bus.call_sync(NAME, PATH, IFACE, method, params, None, Gio.DBusCallFlags.NONE, timeout, None)
+        return reply.unpack()
+    except GLib.Error as error:
+        return ("error", error.message)
+
+
+def handle(n):
+    return f"/org/freedesktop/portal/desktop/request/1_1/check{n}"
+
+
+def filters():
+    pdf = ("PDF Documents", [(1, "application/pdf")])
+    everything = ("All Files", [(0, "*")])
+    return [everything, pdf], pdf
+
+
+def main():
+    if not Path(BIN).exists():
+        raise SystemExit(f"portal-check: no {BIN}; build first")
+    if not FIXTURE.is_dir():
+        subprocess.run([str(ROOT / "scripts/fixture")], check=True, stdout=subprocess.DEVNULL)
+    session = Session()
+    try:
+        session.start()
+        session.start_service()
+
+        # Not the portal frontend: refused before anything opens.
+        result = call(session, "OpenFile", ("Open", {}), handle(0), timeout=5000)
+        check("refuses a caller that isn't the portal", result[0] == "error" and "authorized" in result[1], result)
+        check("opens nothing for it", not session.choosers())
+
+        owned = session.bus.call_sync(
+            "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "RequestName",
+            GLib.Variant("(su)", ("org.freedesktop.portal.Desktop", 4)), GLib.VariantType("(u)"),
+            Gio.DBusCallFlags.NONE, -1, None,
+        )
+        assert owned.unpack()[0] == 1, "couldn't own org.freedesktop.portal.Desktop on the private bus"
+
+        offered, pdf = filters()
+        folder = GLib.Variant("ay", bytes(FIXTURE) + b"\0")
+        options = {
+            "filters": GLib.Variant("a(sa(us))", offered),
+            "current_filter": GLib.Variant("(sa(us))", pdf),
+            "current_folder": folder,
+        }
+        session.type_keys(["End", "Return"])
+        code, results = call(session, "OpenFile", ("Attach", options), handle(1))
+        uris = results.get("uris", [])
+        check("opens the file picked", code == 0 and uris == [(FIXTURE / "relatorio.pdf").as_uri()], (code, results))
+        check("names the filter in effect", results.get("current_filter") == pdf, results.get("current_filter"))
+        check("leaves no request folder behind", not session.choosers(), session.choosers())
+
+        session.type_keys(["Escape"])
+        code, results = call(session, "OpenFile", ("Attach", {"current_folder": folder}), handle(2))
+        check("Escape cancels", code == 1 and not results.get("uris"), (code, results))
+
+        save = {"current_folder": folder, "current_name": GLib.Variant("s", "nova nota.txt")}
+        session.type_keys(["Return"])
+        code, results = call(session, "SaveFile", ("Save", save), handle(3))
+        check(
+            "saves under the name given",
+            code == 0 and results.get("uris") == [(FIXTURE / "nova nota.txt").as_uri()],
+            (code, results),
+        )
+        check("doesn't write the file itself", not (FIXTURE / "nova nota.txt").exists())
+
+        existing = {"current_file": GLib.Variant("ay", bytes(FIXTURE / "notas.txt") + b"\0")}
+        session.type_keys(["Return", "Return"])
+        code, results = call(session, "SaveFile", ("Save", existing), handle(4))
+        check(
+            "replaces an existing file after a second yes",
+            code == 0 and results.get("uris") == [(FIXTURE / "notas.txt").as_uri()],
+            (code, results),
+        )
+
+        many = {"current_folder": folder, "files": GLib.Variant("aay", [b"a.txt\0", b"b c.txt\0"])}
+        session.type_keys(["Down", "Return", "ctrl+Return"])
+        code, results = call(session, "SaveFiles", ("Export", many), handle(5))
+        docs = FIXTURE / "docs"
+        check(
+            "SaveFiles names each file in the folder picked",
+            code == 0 and results.get("uris") == [(docs / "a.txt").as_uri(), (docs / "b c.txt").as_uri()],
+            (code, results),
+        )
+
+        # The caller withdraws a request while its window is open: it answers cancelled, and
+        # the window's process is gone with it.
+        answer = {}
+
+        def pending():
+            answer["result"] = call(session, "OpenFile", ("Attach", {"current_folder": folder}), handle(6))
+
+        session.fresh_keyboard()
+        waiter = threading.Thread(target=pending)
+        waiter.start()
+        time.sleep(3)
+        check("a window is open for the request", len(session.choosers()) == 1, session.choosers())
+        session.bus.call_sync(
+            NAME, handle(6), "org.freedesktop.impl.portal.Request", "Close", None, None,
+            Gio.DBusCallFlags.NONE, 5000, None,
+        )
+        waiter.join(10)
+        result = answer.get("result")
+        check("a closed request answers cancelled", result is not None and result[0] == 1, result)
+        time.sleep(0.5)
+        still = subprocess.run(["pgrep", "-f", f"{session.run}/toca-chooser"], capture_output=True).stdout
+        check("and its window's process is gone", not still, still)
+        check("and its folder", not session.choosers(), session.choosers())
+
+        session.service.wait(45)
+        check("the service leaves once idle", session.service.returncode == 0, session.service.returncode)
+    except subprocess.TimeoutExpired:
+        check("the service leaves once idle", False, "still running after 45 s")
+    finally:
+        log = session.run / "service.log"
+        if failures and log.exists():
+            print("\nservice log:\n" + "".join(log.read_text(errors="replace").splitlines(True)[-40:]))
+        session.stop()
+    print(f"\n{len(failures)} failed" if failures else "\nall passed")
+    sys.exit(1 if failures else 0)
+
+
+if __name__ == "__main__":
+    main()

@@ -278,10 +278,12 @@ version = "0.14.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b60a01f4fbcba6a522ec4d285893bd0ce36f5987a8b3bf636e6aeb2d2acdf8ac"
 dependencies = [
+ "async-trait",
  "bitflags",
  "futures-util",
  "getrandom 0.4.4",
  "serde",
+ "serde_repr",
  "zbus 6.6.0",
 ]
 
@@ -5066,6 +5068,7 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 name = "toca"
 version = "0.1.0"
 dependencies = [
+ "ashpd 0.14.3",
  "env_logger",
  "futures",
  "gpui",
@@ -5074,6 +5077,8 @@ dependencies = [
  "jiff 0.2.46",
  "log",
  "notify",
+ "smol",
+ "tempfile",
  "toca-core",
  "ttf-parser",
  "unicode-segmentation",
@@ -5089,6 +5094,8 @@ dependencies = [
  "md-5 0.10.6",
  "png",
  "rustix",
+ "serde",
+ "serde_json",
  "tempfile",
 ]
 

@@ -3,6 +3,12 @@
 use super::*;
 
 impl Browser {
+    /// What the list is narrowed to beyond hidden files: the type picked in the toolbar, or
+    /// the chooser's filter.
+    fn narrowing(&self) -> Option<String> {
+        (self.filter != Filter::All).then(|| self.filter.label().to_string()).or_else(|| self.pick_narrowing())
+    }
+
     pub(super) fn render_status(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<Theme>();
         let left = match &self.search {
@@ -25,9 +31,9 @@ impl Browser {
                 left
             }
             None if self.loading => "Loading…".to_string(),
-            None if self.filter != Filter::All => {
+            None if let Some(label) = self.narrowing() => {
                 let shown = self.entries.iter().filter(|e| self.show_hidden || !e.hidden).count();
-                format!("{} of {shown}  ·  {}", self.visible.len(), self.filter.label())
+                format!("{} of {shown}  ·  {label}", self.visible.len())
             }
             None => {
                 let hidden = self.entries.len() - self.visible.len();

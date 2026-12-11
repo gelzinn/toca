@@ -3,7 +3,7 @@
 use std::{process::Command, sync::Arc};
 
 use gpui::{Global, Hsla, Pixels, SharedString, px, rgb};
-use toca_core::theme::{Hue, Palette, Rgb, mix};
+use toca_core::theme::{Hue, Palette, Rgb, mix, readable_on};
 
 use crate::ink::GlyphInk;
 
@@ -17,6 +17,8 @@ pub struct Theme {
     pub hover: Hsla,
     pub selection: Hsla,
     pub accent: Hsla,
+    /// Text on the accent, black or white as reads better.
+    pub on_accent: Hsla,
     pub error: Hsla,
     /// Hyprland's window rounding, so panels inside the window match its corners.
     pub radius: Pixels,
@@ -45,6 +47,7 @@ impl Theme {
             hover: color(mix(p.background, p.foreground, 0.07)),
             selection: color(p.selection),
             accent: color(p.accent),
+            on_accent: color(readable_on(p.accent)),
             error: color(p.hue(Hue::Red).unwrap_or(0xe06c75)),
             radius: px(rounding),
             font,

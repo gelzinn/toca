@@ -1,5 +1,6 @@
 //! The window: the sidebar of places, the open tabs, and the preview as a sidebar on the right.
 
+mod chooser;
 mod render;
 mod resize;
 mod sidebar;
@@ -17,6 +18,8 @@ use crate::{
     shortcuts::{Dismissed, Shortcuts},
 };
 
+pub use self::chooser::open_window as open_chooser;
+
 actions!(workspace, [NewTab, CloseTab, NextTab, PrevTab, ShowShortcuts]);
 
 struct Tab {
@@ -32,6 +35,8 @@ pub struct Workspace {
     focus_active: bool,
     places: Places,
     shortcuts: Option<(Entity<Shortcuts>, Subscription)>,
+    /// Set in the window `toca --choose` opens: the file chooser.
+    chooser: Option<chooser::Chooser>,
     _mounts: Subscription,
 }
 
@@ -54,6 +59,7 @@ impl Workspace {
             focus_active: false,
             places: places::load(),
             shortcuts: None,
+            chooser: None,
             _mounts: mounts,
         };
         share_place_folders(&this.places, cx);

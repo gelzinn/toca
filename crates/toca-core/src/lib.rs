@@ -3,6 +3,7 @@
 //! and every piece here is tested without a display.
 
 pub mod address;
+pub mod chooser;
 pub mod drives;
 pub mod fmt;
 pub mod git;

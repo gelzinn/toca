@@ -144,7 +144,14 @@ impl Render for Browser {
             .on_action(cx.listener(|this, _: &SelectFirst, _, cx| this.select(0, cx)))
             .on_action(cx.listener(|this, _: &SelectLast, _, cx| this.select(usize::MAX, cx)))
             .on_action(cx.listener(|this, _: &Open, _, cx| this.open_selected(cx)))
-            .on_action(cx.listener(|this, _: &OpenInNewTab, _, cx| this.open_selected_in_new_tab(cx)))
+            .on_action(cx.listener(|this, _: &OpenInNewTab, _, cx| {
+                // The chooser has no tabs: there, Ctrl+Enter finishes it, which the window does.
+                if this.picking.is_some() {
+                    cx.propagate();
+                } else {
+                    this.open_selected_in_new_tab(cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &GoParent, _, cx| this.go_parent(cx)))
             .on_action(cx.listener(|this, _: &GoBack, _, cx| this.go_history(true, cx)))
             .on_action(cx.listener(|this, _: &GoForward, _, cx| this.go_history(false, cx)))
@@ -191,6 +198,9 @@ impl Render for Browser {
             .on_action(cx.listener(|this, _: &CloseSearch, _, cx| {
                 if this.search.is_some() {
                     this.close_search(cx);
+                } else if this.picking.is_some() {
+                    // Escape in the chooser closes it, which the window around the view does.
+                    cx.propagate();
                 } else {
                     this.ops.update(cx, |ops, _| ops.stop());
                 }
