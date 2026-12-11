@@ -15,7 +15,7 @@ use futures::StreamExt;
 use gpui::{
     App, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent, MouseButton,
     ScrollStrategy, SharedString, Stateful, Subscription, Task, UniformListScrollHandle, Window,
-    actions, div, prelude::*, px, relative, uniform_list,
+    ObjectFit, StyledImage, actions, div, img, prelude::*, px, relative, uniform_list,
 };
 use jiff::Zoned;
 use notify::{EventKind, RecursiveMode, Watcher};
@@ -25,6 +25,7 @@ use toca_core::{
     listing::{self, Entry, Sort, SortKey},
     places,
     search::{self, Hit, Query},
+    thumbnails::{self, Size},
 };
 
 use crate::{
@@ -32,6 +33,7 @@ use crate::{
     mount_watch::Mounts,
     text_input::{InputEvent, TextInput},
     theme::Theme,
+    thumbs::{ThumbStore, Thumbs},
 };
 
 actions!(
@@ -54,6 +56,7 @@ actions!(
         Find,
         CloseSearch,
         Reveal,
+        TogglePreview,
     ]
 );
 
@@ -63,6 +66,12 @@ const TYPEAHEAD_RESET: Duration = Duration::from_millis(900);
 /// A build or a copy can touch a folder hundreds of times a second; one reload per burst is
 /// enough.
 const WATCH_DEBOUNCE: Duration = Duration::from_millis(150);
+/// Moving through a list with the arrow held down doesn't read every file it passes: the
+/// preview waits for the selection to rest.
+const PREVIEW_DELAY: Duration = Duration::from_millis(70);
+/// How much of a text file the preview reads and shows.
+const PREVIEW_BYTES: usize = 8 * 1024;
+const PREVIEW_LINES: usize = 60;
 /// Typing a word doesn't start a walk per letter: the search waits for a short pause.
 const SEARCH_DEBOUNCE: Duration = Duration::from_millis(120);
 
@@ -90,6 +99,17 @@ impl Drop for Search {
     fn drop(&mut self) {
         self.cancel.store(true, Ordering::Relaxed);
     }
+}
+
+/// What the preview pane knows about the selected entry beyond its listing: read from disk off
+/// the UI thread.
+struct PreviewInfo {
+    path: PathBuf,
+    modified: Option<std::time::SystemTime>,
+    kind: Option<String>,
+    dimensions: Option<(u32, u32)>,
+    text: Option<Vec<String>>,
+    items: Option<usize>,
 }
 
 /// Where a view can be: a folder, or the Computer view listing the drives.
@@ -138,6 +158,13 @@ pub struct Browser {
     /// Shown instead of the folder while the view is on the Computer view; `dir` keeps the
     /// folder it came from.
     computer: Option<Computer>,
+    thumbs: Entity<Thumbs>,
+    show_preview: bool,
+    preview: Option<PreviewInfo>,
+    /// The entry the preview is being read for, so a render doesn't start the same read twice.
+    preview_loading: Option<PathBuf>,
+    _preview_load: Option<Task<()>>,
+    _thumbs_ready: gpui::Subscription,
     /// Set when the list should take keyboard focus back at the next render, as when a search
     /// closes from code that has no window at hand.
     refocus_list: bool,
@@ -149,6 +176,7 @@ pub struct Browser {
 
 impl Browser {
     pub fn new(dir: PathBuf, select: Option<String>, cx: &mut Context<Self>) -> Self {
+        let thumbs = cx.global::<ThumbStore>().0.clone();
         let mut this = Self {
             focus: cx.focus_handle(),
             dir: dir.clone(),
@@ -169,6 +197,12 @@ impl Browser {
             typeahead_at: None,
             search: None,
             computer: None,
+            _thumbs_ready: cx.observe(&thumbs, |_, _, cx| cx.notify()),
+            thumbs,
+            show_preview: true,
+            preview: None,
+            preview_loading: None,
+            _preview_load: None,
             refocus_list: false,
             _load: None,
             _watch: None,
@@ -225,6 +259,7 @@ impl Browser {
         match target {
             Location::Folder(dir) => {
                 self.computer = None;
+                self.thumbs.update(cx, |thumbs, _| thumbs.forget_pending());
                 let focus = focus.unwrap_or_else(|| self.remembered.get(&dir).cloned().map_or(Focus::First, Focus::Name));
                 self.dir = dir.clone();
                 self.load(dir, focus, cx);
@@ -699,7 +734,13 @@ impl Browser {
                             this.open_selected_in_new_tab(cx);
                         }),
                     )
-                    .child(div().w(px(18.)).flex_shrink_0().text_color(tint).child(glyph))
+                    .child(match self.thumbs.update(cx, |thumbs, cx| thumbs.get(entry, Size::Normal, cx)) {
+                        Some(image) => div()
+                            .size(px(20.))
+                            .flex_shrink_0()
+                            .child(img(image).size_full().object_fit(ObjectFit::Cover).rounded(px(3.))),
+                        None => div().w(px(20.)).flex_shrink_0().text_color(tint).child(glyph),
+                    })
                     .child(div().flex_1().min_w_0().truncate().child(entry.name.clone()))
                     .when_some(folder, |row, folder| {
                         row.child(div().flex_1().min_w_0().truncate().text_color(theme.muted).child(folder))
@@ -735,7 +776,7 @@ impl Browser {
             .items_center()
             .text_color(theme.muted)
             .text_size(px(12.))
-            .child(div().w(px(18.)).flex_shrink_0());
+            .child(div().w(px(20.)).flex_shrink_0());
         // Results are in order of how well they match, which a click on a column would undo.
         if self.search.is_some() {
             return row
@@ -815,6 +856,108 @@ impl Browser {
                     .on_click(cx.listener(|this, _, _, cx| this.go_parent(cx))),
             )
             .child(div().ml_2().flex().items_center().gap_0p5().overflow_hidden().children(crumbs))
+    }
+
+    /// Starts reading what the preview shows for the selected entry, if it isn't already.
+    fn sync_preview(&mut self, cx: &mut Context<Self>) {
+        let Some(entry) = self.selected_entry().cloned() else {
+            self.preview_loading = None;
+            self._preview_load = None;
+            return;
+        };
+        let current = self.preview.as_ref().is_some_and(|p| p.path == entry.path && p.modified == entry.modified);
+        if current || self.preview_loading.as_ref() == Some(&entry.path) {
+            return;
+        }
+        self.preview_loading = Some(entry.path.clone());
+        let mime = self.thumbs.read(cx).mime_for(&entry.name).map(str::to_string);
+        self._preview_load = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(PREVIEW_DELAY).await;
+            let info = cx.background_spawn(async move { read_preview(&entry, mime) }).await;
+            this.update(cx, |this, cx| {
+                this.preview_loading = None;
+                this.preview = Some(info);
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    fn render_preview(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.global::<Theme>().clone();
+        let pane = div()
+            .id("preview")
+            .w(px(300.))
+            .flex_shrink_0()
+            .h_full()
+            .border_l_1()
+            .border_color(theme.border)
+            .p_4()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .overflow_y_scroll();
+        let Some(entry) = self.selected_entry().cloned() else {
+            return pane.child(div().text_color(theme.muted).child("Nothing selected"));
+        };
+        let info = self.preview.as_ref().filter(|p| p.path == entry.path);
+        let thumb = self.thumbs.update(cx, |thumbs, cx| thumbs.get(&entry, Size::XLarge, cx));
+        let (glyph, tint) = icons::entry(&entry, &theme);
+        let frame = div()
+            .w_full()
+            .h(px(220.))
+            .flex_shrink_0()
+            .rounded(theme.radius.max(px(4.)))
+            .bg(theme.surface)
+            .overflow_hidden()
+            .flex();
+        let visual = if let Some(image) = thumb {
+            frame.p_2().child(img(image).size_full().object_fit(ObjectFit::Contain))
+        } else if let Some(lines) = info.and_then(|i| i.text.as_ref()) {
+            frame.p_3().child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .text_size(px(11.))
+                    .line_height(px(16.))
+                    .text_color(theme.fg)
+                    .children(lines.iter().map(|line| div().whitespace_nowrap().child(line.clone()))),
+            )
+        } else {
+            frame.items_center().justify_center().child(div().text_size(px(64.)).text_color(tint).child(glyph))
+        };
+
+        let mut facts: Vec<(&str, String)> = Vec::new();
+        if let Some(kind) = info.and_then(|i| i.kind.clone()) {
+            facts.push(("Kind", kind));
+        }
+        if entry.is_dir() {
+            if let Some(items) = info.and_then(|i| i.items) {
+                facts.push(("Contains", if items == 1 { "1 item".into() } else { format!("{items} items") }));
+            }
+        } else {
+            facts.push(("Size", fmt::size(entry.size)));
+        }
+        if let Some((w, h)) = info.and_then(|i| i.dimensions) {
+            facts.push(("Dimensions", format!("{w} × {h}")));
+        }
+        if let Some(modified) = entry.modified {
+            facts.push(("Modified", fmt::modified(modified, &self.now)));
+        }
+        if let Some(folder) = entry.path.parent().filter(|p| *p != self.dir) {
+            facts.push(("Folder", folder.display().to_string()));
+        }
+        pane.child(visual)
+            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(entry.name.clone()))
+            .child(div().flex().flex_col().gap_1p5().text_size(px(12.)).children(facts.into_iter().map(
+                |(label, value)| {
+                    div()
+                        .flex()
+                        .gap_3()
+                        .child(div().w(px(76.)).flex_shrink_0().text_color(theme.muted).child(label))
+                        .child(div().flex_1().min_w_0().child(value))
+                },
+            )))
     }
 
     fn render_computer(&self, computer: &Computer, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -1024,6 +1167,10 @@ impl Render for Browser {
         if std::mem::take(&mut self.refocus_list) {
             self.focus.focus(window, cx);
         }
+        let previewing = self.show_preview && self.computer.is_none();
+        if previewing {
+            self.sync_preview(cx);
+        }
         let placeholder = |text: String, color| {
             div().flex_1().flex().items_center().justify_center().text_color(color).child(text).into_any_element()
         };
@@ -1111,13 +1258,31 @@ impl Render for Browser {
             .on_action(cx.listener(|this, _: &Find, window, cx| this.open_search(window, cx)))
             .on_action(cx.listener(|this, _: &CloseSearch, _, cx| this.close_search(cx)))
             .on_action(cx.listener(|this, _: &Reveal, _, cx| this.reveal_selected(cx)))
+            .on_action(cx.listener(|this, _: &TogglePreview, _, cx| {
+                this.show_preview = !this.show_preview;
+                cx.notify();
+            }))
             .size_full()
             .flex()
             .flex_col()
             .child(self.render_toolbar(cx))
             .when_some(self.search.as_ref(), |this, search| this.child(self.render_search_bar(search, window, cx)))
-            .when(self.computer.is_none(), |this| this.child(self.render_header(cx)))
-            .child(body)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .when(self.computer.is_none(), |this| this.child(self.render_header(cx)))
+                            .child(body),
+                    )
+                    .when(previewing, |this| this.child(self.render_preview(cx))),
+            )
             .child(self.render_status(cx))
     }
 }
@@ -1136,6 +1301,70 @@ fn breadcrumbs(dir: &Path) -> Vec<(String, PathBuf)> {
         crumbs.push((part.as_os_str().to_string_lossy().into_owned(), path.clone()));
     }
     crumbs
+}
+
+/// Reads what the preview pane shows about `entry`. Runs off the UI thread: a folder's items
+/// are counted and a text file's start is read.
+fn read_preview(entry: &Entry, mime: Option<String>) -> PreviewInfo {
+    let kind = if entry.is_dir() {
+        Some("Folder".to_string())
+    } else {
+        mime.as_deref().map(|m| toca_core::mime::describe(m).unwrap_or_else(|| m.to_string()))
+    };
+    let image = mime.as_deref().is_some_and(|m| m.starts_with("image/"));
+    PreviewInfo {
+        path: entry.path.clone(),
+        modified: entry.modified,
+        kind,
+        dimensions: image.then(|| thumbnails::image_size(&entry.path)).flatten(),
+        text: (!entry.is_dir() && textual(mime.as_deref(), entry.size)).then(|| read_text(&entry.path)).flatten(),
+        items: entry.is_dir().then(|| std::fs::read_dir(&entry.path).map(|d| d.count()).ok()).flatten(),
+    }
+}
+
+/// Types worth showing as text. A file of no known type gets a look too, if it's small: a
+/// dotfile or a `LICENSE` is text more often than not, and a NUL byte gives a binary away.
+fn textual(mime: Option<&str>, size: u64) -> bool {
+    match mime {
+        Some(m) => {
+            m.starts_with("text/")
+                || matches!(
+                    m,
+                    "application/json"
+                        | "application/xml"
+                        | "application/toml"
+                        | "application/x-shellscript"
+                        | "application/x-yaml"
+                        | "application/yaml"
+                        | "application/javascript"
+                        | "application/sql"
+                        | "application/x-desktop"
+                        | "application/x-wine-extension-ini"
+                )
+        }
+        None => size <= 1024 * 1024,
+    }
+}
+
+fn read_text(path: &Path) -> Option<Vec<String>> {
+    use std::io::Read;
+    let mut bytes = Vec::with_capacity(PREVIEW_BYTES);
+    std::fs::File::open(path).ok()?.take(PREVIEW_BYTES as u64).read_to_end(&mut bytes).ok()?;
+    if bytes.contains(&0) {
+        return None;
+    }
+    // The read may have cut a character in two at the end; what's before it is shown.
+    let text = match std::str::from_utf8(&bytes) {
+        Ok(text) => text,
+        Err(error) if error.error_len().is_none() => std::str::from_utf8(&bytes[..error.valid_up_to()]).ok()?,
+        Err(_) => return None,
+    };
+    Some(
+        text.lines()
+            .take(PREVIEW_LINES)
+            .map(|line| line.replace('\t', "    ").chars().take(200).collect())
+            .collect(),
+    )
 }
 
 pub fn folder_name(dir: &Path) -> String {

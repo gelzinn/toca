@@ -4,6 +4,7 @@ mod icons;
 mod mount_watch;
 mod text_input;
 mod theme;
+mod thumbs;
 mod workspace;
 
 use std::{path::PathBuf, time::Duration};
@@ -27,6 +28,7 @@ fn main() {
         cx.set_global(Theme::from_desktop());
         desktop_watch::start(cx);
         mount_watch::start(cx);
+        thumbs::init(cx);
         bind_keys(cx);
         text_input::bind_keys(cx);
         cx.on_action(|_: &Quit, cx| cx.quit());
@@ -99,6 +101,8 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("/", Find, Some("Browser && !TextInput")),
         KeyBinding::new("escape", CloseSearch, list),
         KeyBinding::new("alt-enter", Reveal, list),
+        KeyBinding::new("space", TogglePreview, Some("Browser && !TextInput")),
+        KeyBinding::new("f3", TogglePreview, list),
         KeyBinding::new("ctrl-q", Quit, None),
         KeyBinding::new("ctrl-t", NewTab, Some("Workspace")),
         KeyBinding::new("ctrl-w", CloseTab, Some("Workspace")),
