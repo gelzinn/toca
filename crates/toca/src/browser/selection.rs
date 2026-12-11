@@ -233,10 +233,12 @@ impl Browser {
 
     /// The keyboard and the search field get back what they had before a menu opened.
     pub(super) fn restore_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
-        match (&self.renaming, &self.search) {
-            (Some(renaming), _) => renaming.input.read(cx).focus_handle(cx).focus(window, cx),
-            (None, Some(search)) => search.input.read(cx).focus_handle(cx).focus(window, cx),
-            (None, None) => self.focus.focus(window, cx),
-        }
+        let field = match (&self.renaming, &self.search, &self.location_edit) {
+            (Some(renaming), _, _) => &renaming.input,
+            (None, Some(search), _) => &search.input,
+            (None, None, Some(edit)) => &edit.input,
+            (None, None, None) => return self.focus.focus(window, cx),
+        };
+        field.read(cx).focus_handle(cx).focus(window, cx);
     }
 }
