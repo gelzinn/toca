@@ -9,6 +9,7 @@ mod layout;
 mod mount_watch;
 mod portal;
 mod prefs;
+mod scrollbar;
 mod shortcuts;
 mod text_input;
 mod theme;

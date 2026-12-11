@@ -63,16 +63,20 @@ impl Browser {
         }
     }
 
-    /// The list around the entries: a click on its empty space lets go of the selection.
+    /// The list around the entries, with its scrollbar over the right edge: a click on its
+    /// empty space lets go of the selection.
     pub(super) fn list_space(&self, list: UniformList, cx: &mut Context<Self>) -> AnyElement {
+        let scrolled = self.scroll.0.borrow().base_handle.clone();
         div()
             .id("list-space")
+            .relative()
             .flex_1()
             .min_h_0()
             .flex()
             .flex_col()
             .on_click(cx.listener(|this, _, _, cx| this.deselect(cx)))
             .child(list.track_scroll(&self.scroll).flex_1().px_1().pb_1())
+            .child(self.scrollbar.render(&scrolled, cx.global::<Theme>().muted))
             .into_any_element()
     }
 
