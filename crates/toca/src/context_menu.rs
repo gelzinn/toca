@@ -90,7 +90,8 @@ impl Render for ContextMenu {
             }
         });
         div()
-            .key_context("ContextMenu")
+            // Overlay: the list's and the window's own keys stay quiet while a menu is open.
+            .key_context("ContextMenu Overlay")
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &MenuNext, _, cx| this.step(1, cx)))
             .on_action(cx.listener(|this, _: &MenuPrev, _, cx| this.step(-1, cx)))

@@ -1,0 +1,148 @@
+//! Every shortcut on one sheet, on `?` or F1, as Omarchy's apps do.
+
+use gpui::{
+    App, Context, EventEmitter, FocusHandle, Focusable, KeyBinding, Window, actions, div, prelude::*, px,
+};
+
+use crate::theme::Theme;
+
+actions!(shortcuts, [CloseShortcuts]);
+
+pub struct Dismissed;
+
+const GROUPS: &[(&str, &[(&str, &str)])] = &[
+    (
+        "Moving around",
+        &[
+            ("Enter", "Open"),
+            ("Ctrl+Enter", "Open in a new tab"),
+            ("Backspace  Alt+Up", "Go up a folder"),
+            ("Alt+Left  Alt+Right", "Back and forward"),
+            ("Alt+Home", "Home folder"),
+            ("Letters", "Jump to a name"),
+            ("/  Ctrl+F", "Find files below this folder"),
+            ("Alt+Enter", "Show a result in its folder"),
+        ],
+    ),
+    (
+        "Files",
+        &[
+            ("F2", "Rename"),
+            ("Delete", "Move to the trash"),
+            ("Ctrl+X  Ctrl+C  Ctrl+V", "Cut, copy, paste"),
+            ("Ctrl+Z", "Undo"),
+            ("Ctrl+Shift+N", "New folder"),
+            ("Esc", "Stop a copy"),
+        ],
+    ),
+    (
+        "View",
+        &[
+            ("Space  F3", "Preview"),
+            ("Ctrl+H", "Hidden and git-ignored files"),
+            ("F5  Ctrl+R", "Reload"),
+            ("Shift+F10", "Menu"),
+        ],
+    ),
+    (
+        "Tabs",
+        &[
+            ("Ctrl+T", "New tab"),
+            ("Ctrl+W", "Close tab"),
+            ("Ctrl+Tab", "Next tab"),
+            ("Ctrl+Shift+Tab", "Previous tab"),
+        ],
+    ),
+    (
+        "Developer",
+        &[
+            ("Ctrl+Alt+T", "Terminal here"),
+            ("Ctrl+Alt+E", "Open the folder in an editor"),
+            ("Ctrl+Shift+C", "Copy the path"),
+        ],
+    ),
+    ("toca", &[("?  F1", "This sheet"), ("Ctrl+Q", "Quit")]),
+];
+
+pub struct Shortcuts {
+    focus: FocusHandle,
+}
+
+impl Shortcuts {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        Self { focus: cx.focus_handle() }
+    }
+}
+
+impl EventEmitter<Dismissed> for Shortcuts {}
+
+impl Focusable for Shortcuts {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Render for Shortcuts {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.global::<Theme>().clone();
+        let group = |title: &str, rows: &[(&str, &str)]| {
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(div().mb_1().text_size(px(11.)).text_color(theme.muted).child(title.to_string()))
+                .children(rows.iter().map(|(keys, what)| {
+                    div()
+                        .flex()
+                        .gap_4()
+                        .child(div().w(px(190.)).flex_shrink_0().text_color(theme.accent).child(keys.to_string()))
+                        .child(div().child(what.to_string()))
+                }))
+        };
+        let (left, right) = GROUPS.split_at(3);
+        let column = |groups: &[(&str, &[(&str, &str)])]| {
+            div().flex().flex_col().gap_5().children(groups.iter().map(|(title, rows)| group(title, rows)))
+        };
+        // The backdrop covers the window: a click on it, Esc, or `?` again closes the sheet.
+        div()
+            .key_context("Shortcuts Overlay")
+            .track_focus(&self.focus)
+            .on_action(cx.listener(|_, _: &CloseShortcuts, _, cx| cx.emit(Dismissed)))
+            .id("shortcuts")
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(theme.bg.opacity(0.75))
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(Dismissed)))
+            .child(
+                div()
+                    .id("sheet")
+                    .on_click(|_, _, cx| cx.stop_propagation())
+                    .p_6()
+                    .flex()
+                    .gap_10()
+                    .bg(theme.surface)
+                    .text_color(theme.fg)
+                    .text_size(px(13.))
+                    .font_family(theme.font.clone())
+                    .border_1()
+                    .border_color(theme.border)
+                    .rounded(theme.radius.max(px(4.)))
+                    .shadow_lg()
+                    .child(column(left))
+                    .child(column(right)),
+            )
+    }
+}
+
+pub fn bind_keys(cx: &mut App) {
+    let context = Some("Shortcuts");
+    cx.bind_keys([
+        KeyBinding::new("escape", CloseShortcuts, context),
+        KeyBinding::new("?", CloseShortcuts, context),
+        KeyBinding::new("shift-/", CloseShortcuts, context),
+        KeyBinding::new("f1", CloseShortcuts, context),
+        KeyBinding::new("enter", CloseShortcuts, context),
+    ]);
+}

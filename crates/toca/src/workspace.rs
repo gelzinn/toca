@@ -12,10 +12,11 @@ use crate::{
     browser::{Browser, BrowserEvent},
     icons,
     mount_watch::Mounts,
+    shortcuts::{Dismissed, Shortcuts},
     theme::Theme,
 };
 
-actions!(workspace, [NewTab, CloseTab, NextTab, PrevTab]);
+actions!(workspace, [NewTab, CloseTab, NextTab, PrevTab, ShowShortcuts]);
 
 struct Tab {
     browser: Entity<Browser>,
@@ -29,6 +30,7 @@ pub struct Workspace {
     /// the actions that switch tabs don't all have the window at hand.
     focus_active: bool,
     places: Places,
+    shortcuts: Option<(Entity<Shortcuts>, Subscription)>,
     _mounts: Subscription,
 }
 
@@ -39,11 +41,31 @@ impl Workspace {
             this.places = places::load();
             cx.notify();
         });
-        let mut this =
-            Self { tabs: Vec::new(), active: 0, focus_active: false, places: places::load(), _mounts: mounts };
+        let mut this = Self {
+            tabs: Vec::new(),
+            active: 0,
+            focus_active: false,
+            places: places::load(),
+            shortcuts: None,
+            _mounts: mounts,
+        };
         let browser = cx.new(|cx| Browser::new(dir, select, cx));
         this.push_tab(browser, cx);
         this
+    }
+
+    fn toggle_shortcuts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.shortcuts.take().is_some() {
+            self.focus_active = true;
+        } else {
+            let view = cx.new(Shortcuts::new);
+            let closed = cx.subscribe_in(&view, window, |this, _, _: &Dismissed, window, cx| {
+                this.toggle_shortcuts(window, cx);
+            });
+            view.read(cx).focus_handle(cx).focus(window, cx);
+            self.shortcuts = Some((view, closed));
+        }
+        cx.notify();
     }
 
     pub fn active_browser(&self) -> &Entity<Browser> {
@@ -311,6 +333,8 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &PrevTab, _, cx| {
                 this.activate(this.active + this.tabs.len() - 1, cx)
             }))
+            .on_action(cx.listener(|this, _: &ShowShortcuts, window, cx| this.toggle_shortcuts(window, cx)))
+            .relative()
             .size_full()
             .flex()
             .bg(theme.bg)
@@ -319,5 +343,8 @@ impl Render for Workspace {
             .text_size(theme.text_size)
             .child(sidebar)
             .child(content)
+            .when_some(self.shortcuts.as_ref(), |root, (view, _)| {
+                root.child(div().absolute().inset_0().child(view.clone()))
+            })
     }
 }

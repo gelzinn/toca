@@ -5,6 +5,7 @@ mod dev_tools;
 mod file_ops;
 mod icons;
 mod mount_watch;
+mod shortcuts;
 mod text_input;
 mod theme;
 mod thumbs;
@@ -18,7 +19,7 @@ use gpui_platform::application;
 use crate::{
     browser::*,
     theme::Theme,
-    workspace::{CloseTab, NewTab, NextTab, PrevTab, Workspace},
+    workspace::{CloseTab, NewTab, NextTab, PrevTab, ShowShortcuts, Workspace},
 };
 
 actions!(toca, [Quit]);
@@ -35,6 +36,7 @@ fn main() {
         dev_tools::init(cx);
         file_ops::init(cx);
         context_menu::bind_keys(cx);
+        shortcuts::bind_keys(cx);
         bind_keys(cx);
         text_input::bind_keys(cx);
         cx.on_action(|_: &Quit, cx| file_ops::quit(cx));
@@ -85,10 +87,11 @@ fn start_location(arg: Option<PathBuf>) -> (PathBuf, Option<String>) {
 }
 
 fn bind_keys(cx: &mut App) {
-    // An open context menu has the keyboard to itself: Delete or F2 there mustn't reach the list.
-    let list = Some("Browser && !ContextMenu");
+    // An open menu or sheet has the keyboard to itself: Delete or F2 there mustn't reach the list.
+    let list = Some("Browser && !Overlay");
     // Single keys and the clipboard shortcuts belong to a text field while one has the keyboard.
-    let not_typing = Some("Browser && !TextInput && !ContextMenu");
+    let not_typing = Some("Browser && !TextInput && !Overlay");
+    let window = Some("Workspace && !Overlay");
     cx.bind_keys([
         KeyBinding::new("down", SelectNext, list),
         KeyBinding::new("up", SelectPrev, list),
@@ -126,11 +129,14 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-z", Undo, not_typing),
         KeyBinding::new("ctrl-shift-n", NewFolder, not_typing),
         KeyBinding::new("ctrl-q", Quit, None),
-        KeyBinding::new("ctrl-t", NewTab, Some("Workspace")),
-        KeyBinding::new("ctrl-w", CloseTab, Some("Workspace")),
-        KeyBinding::new("ctrl-tab", NextTab, Some("Workspace")),
-        KeyBinding::new("ctrl-pagedown", NextTab, Some("Workspace")),
-        KeyBinding::new("ctrl-shift-tab", PrevTab, Some("Workspace")),
-        KeyBinding::new("ctrl-pageup", PrevTab, Some("Workspace")),
+        KeyBinding::new("ctrl-t", NewTab, window),
+        KeyBinding::new("ctrl-w", CloseTab, window),
+        KeyBinding::new("ctrl-tab", NextTab, window),
+        KeyBinding::new("ctrl-pagedown", NextTab, window),
+        KeyBinding::new("ctrl-shift-tab", PrevTab, window),
+        KeyBinding::new("ctrl-pageup", PrevTab, window),
+        KeyBinding::new("f1", ShowShortcuts, window),
+        KeyBinding::new("?", ShowShortcuts, Some("Workspace && !TextInput && !Overlay")),
+        KeyBinding::new("shift-/", ShowShortcuts, Some("Workspace && !TextInput && !Overlay")),
     ]);
 }
