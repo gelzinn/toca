@@ -39,7 +39,7 @@ impl Browser {
                 .rounded(theme.radius.max(px(4.)))
                 .border_1()
                 .cursor_pointer()
-                .when(selected, |tile| tile.bg(theme.selection).border_color(theme.accent))
+                .when(selected, |tile| tile.bg(theme.selection).border_color(theme.selection))
                 .when(!selected, |tile| {
                     tile.bg(theme.surface).border_color(theme.border).hover(|tile| tile.bg(theme.hover))
                 })
