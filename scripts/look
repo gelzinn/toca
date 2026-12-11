@@ -2,11 +2,13 @@
 # Screenshot toca without touching the user's desktop: a private headless sway, its own socket
 # directory, and the app connected only to it.
 #
-#   scripts/look [-o out.png] [-w seconds] [-s WxH] [-k "Down Down Return"] [-- app args...]
+#   scripts/look [-o out.png] [-w seconds] [-s WxH] [-k "Down Down Return"] [-x "command"]
+#                [-- app args...]
 #
 # -k presses keys in the window before the screenshot, through wtype on the private sway only:
 # a word is an XKB key name (Down, Return, BackSpace), `ctrl+h` holds a modifier, and `:text`
-# types text.
+# types text. -x runs a command against the private sway after the keys, as `wl-paste` to read
+# what the app copied; its output goes to stdout.
 #
 # DISPLAY and the Hyprland signature are removed so the app can't fall back to the user's
 # Xwayland or talk to their compositor. dbus-run-session is avoided on purpose: a private bus
@@ -18,12 +20,14 @@ out=$root/target/look.png
 wait_s=3
 res=1200x800
 keys=
+exec_cmd=
 while (($#)); do
   case $1 in
     -o) out=$2; shift 2 ;;
     -w) wait_s=$2; shift 2 ;;
     -s) res=$2; shift 2 ;;
     -k) keys=$2; shift 2 ;;
+    -x) exec_cmd=$2; shift 2 ;;
     --) shift; break ;;
     *) break ;;
   esac
@@ -99,6 +103,9 @@ if ! kill -0 "$app_pid" 2>/dev/null; then
   echo "look: the app exited early; its log:" >&2
   tail -30 "$app_log" >&2
   exit 1
+fi
+if [[ -n $exec_cmd ]]; then
+  WAYLAND_DISPLAY=$sock bash -c "$exec_cmd" || echo "look: -x command failed" >&2
 fi
 WAYLAND_DISPLAY=$sock grim "$out"
 kill "$app_pid" 2>/dev/null || true
