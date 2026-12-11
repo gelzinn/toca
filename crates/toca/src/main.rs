@@ -4,8 +4,8 @@ mod desktop_watch;
 mod dev_tools;
 mod file_ops;
 mod icons;
+mod layout;
 mod mount_watch;
-mod panels;
 mod shortcuts;
 mod text_input;
 mod theme;
@@ -35,7 +35,7 @@ fn main() {
         mount_watch::start(cx);
         thumbs::init(cx);
         dev_tools::init(cx);
-        panels::init(cx);
+        layout::init(cx);
         file_ops::init(cx);
         context_menu::bind_keys(cx);
         shortcuts::bind_keys(cx);
@@ -96,6 +96,15 @@ fn bind_keys(cx: &mut App) {
     let window = Some("Workspace && !Overlay");
     cx.bind_keys([
         KeyBinding::new("down", SelectNext, list),
+        KeyBinding::new("left", SelectLeft, list),
+        KeyBinding::new("right", SelectRight, list),
+        KeyBinding::new("ctrl-1", ViewList, list),
+        KeyBinding::new("ctrl-2", ViewDetails, list),
+        KeyBinding::new("ctrl-3", ViewGrid, list),
+        KeyBinding::new("ctrl-=", ZoomIn, list),
+        KeyBinding::new("ctrl-+", ZoomIn, list),
+        KeyBinding::new("ctrl--", ZoomOut, list),
+        KeyBinding::new("ctrl-0", ZoomReset, list),
         KeyBinding::new("up", SelectPrev, list),
         KeyBinding::new("pagedown", PageDown, list),
         KeyBinding::new("pageup", PageUp, list),

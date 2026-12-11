@@ -27,7 +27,8 @@ use toca_core::{
     fmt,
     git::{self, FileState, RepoStatus},
     launch,
-    listing::{self, Entry, Sort, SortKey},
+    layout::{View, ZOOM_MAX},
+    listing::{self, Entry, Filter, Sort, SortKey},
     ops::{self, Mode},
     places,
     search::{self, Hit, Query},
@@ -40,12 +41,11 @@ use crate::{
     context_menu::{ContextMenu, MenuEvent, MenuItem},
     dev_tools::DevTools,
     file_ops::{FileOps, Ops, OpsEvent},
-    icons,
+    icons, layout,
     mount_watch::Mounts,
-    panels,
     text_input::{InputEvent, TextInput},
     theme::Theme,
-    thumbs::{ThumbStore, Thumbs},
+    thumbs::{self, ThumbStore, Thumbs},
 };
 
 actions!(
@@ -69,6 +69,14 @@ actions!(
         CloseSearch,
         Reveal,
         TogglePreview,
+        ViewList,
+        ViewDetails,
+        ViewGrid,
+        ZoomIn,
+        ZoomOut,
+        ZoomReset,
+        SelectLeft,
+        SelectRight,
         OpenTerminal,
         OpenInEditor,
         CopyPath,
@@ -86,6 +94,13 @@ actions!(
 
 const ROW_HEIGHT: f32 = 28.;
 const PAGE: usize = 15;
+/// Sizes by zoom, from the smallest icons to the largest.
+const LIST_ICON: [f32; 3] = [24., 32., 44.];
+const LIST_HEIGHT: [f32; 3] = [36., 46., 58.];
+const GRID_ICON: [f32; 3] = [48., 72., 112.];
+const GRID_TILE: [f32; 3] = [96., 124., 172.];
+/// A tile's height beyond its icon: padding, and two lines for the name.
+const GRID_EXTRA: f32 = 60.;
 const TYPEAHEAD_RESET: Duration = Duration::from_millis(900);
 /// A build or a copy can touch a folder hundreds of times a second; one reload per burst is
 /// enough.
@@ -149,7 +164,19 @@ impl MenuBuilder {
         hint: Option<&'static str>,
         action: impl Fn(&mut Browser, &mut Window, &mut Context<Browser>) + 'static,
     ) {
-        self.items.push(MenuItem::Entry { label: label.into(), hint: hint.map(Into::into) });
+        self.items.push(MenuItem::Entry { label: label.into(), hint: hint.map(Into::into), checked: None });
+        self.actions.push(Some(Rc::new(action)));
+    }
+
+    /// A choice, marked when it's the one in effect.
+    fn check(
+        &mut self,
+        label: impl Into<SharedString>,
+        checked: bool,
+        hint: Option<&'static str>,
+        action: impl Fn(&mut Browser, &mut Window, &mut Context<Browser>) + 'static,
+    ) {
+        self.items.push(MenuItem::Entry { label: label.into(), hint: hint.map(Into::into), checked: Some(checked) });
         self.actions.push(Some(Rc::new(action)));
     }
 
@@ -221,7 +248,10 @@ pub struct Browser {
     visible: Vec<usize>,
     /// Index into `visible`.
     selected: Option<usize>,
-    sort: Sort,
+    /// The order `entries` is in. The window's order can change under it, from another tab.
+    sorted_with: Sort,
+    /// The type of file the list is narrowed to, in this tab.
+    filter: Filter,
     show_hidden: bool,
     back: Vec<Location>,
     forward: Vec<Location>,
@@ -249,6 +279,11 @@ pub struct Browser {
     location_edit: Option<LocationEdit>,
     /// How wide the path's row was when last drawn, to know how many steps fit in it.
     crumbs_width: Rc<Cell<f32>>,
+    /// How wide the list was when last drawn, and how many tiles a row of the grid held then.
+    list_width: Rc<Cell<f32>>,
+    columns: usize,
+    /// File types by name, for the filter.
+    mimes: Arc<thumbs::Shared>,
     preview: Option<PreviewInfo>,
     /// The entry the preview is being read for, so a render doesn't start the same read twice.
     preview_loading: Option<PathBuf>,
@@ -266,6 +301,7 @@ pub struct Browser {
 impl Browser {
     pub fn new(dir: PathBuf, select: Option<String>, cx: &mut Context<Self>) -> Self {
         let thumbs = cx.global::<ThumbStore>().0.clone();
+        let mimes = thumbs.read(cx).shared();
         let ops = cx.global::<Ops>().0.clone();
         let mut this = Self {
             focus: cx.focus_handle(),
@@ -273,7 +309,8 @@ impl Browser {
             entries: Arc::default(),
             visible: Vec::new(),
             selected: None,
-            sort: Sort::default(),
+            sorted_with: layout::saved(cx).sort,
+            filter: Filter::All,
             show_hidden: false,
             back: Vec::new(),
             forward: Vec::new(),
@@ -300,6 +337,9 @@ impl Browser {
             renaming: None,
             location_edit: None,
             crumbs_width: Rc::default(),
+            list_width: Rc::default(),
+            columns: 1,
+            mimes,
             preview: None,
             preview_loading: None,
             _preview_load: None,
@@ -417,7 +457,7 @@ impl Browser {
     }
 
     fn load(&mut self, dir: PathBuf, focus: Focus, cx: &mut Context<Self>) {
-        let sort = self.sort;
+        let sort = layout::saved(cx).sort;
         self.loading = true;
         cx.notify();
         let read = cx.background_spawn({
@@ -431,7 +471,11 @@ impl Browser {
         });
         self._load = Some(cx.spawn(async move |this, cx| {
             let result = read.await;
-            this.update(cx, |this, cx| this.finish_load(dir, result, focus, cx)).ok();
+            this.update(cx, |this, cx| {
+                this.sorted_with = sort;
+                this.finish_load(dir, result, focus, cx)
+            })
+            .ok();
         }));
     }
 
@@ -749,11 +793,14 @@ impl Browser {
             (state.base_handle.bounds(), state.base_handle.offset())
         };
         let row = self.selected_row();
+        let columns = self.columns.max(1);
+        let tile = f32::from(bounds.size.width) / columns as f32;
         let y = match row {
-            Some(ix) => bounds.origin.y + offset.y + px(ROW_HEIGHT * (ix as f32 + 1.)),
+            Some(ix) => bounds.origin.y + offset.y + px(self.item_height(cx) * ((ix / columns) as f32 + 1.)),
             None => bounds.origin.y + px(8.),
         };
-        let position = gpui::point(bounds.origin.x + px(48.), y.clamp(bounds.top(), bounds.bottom()));
+        let x = bounds.origin.x + px(48. + row.map_or(0., |ix| (ix % columns) as f32 * tile));
+        let position = gpui::point(x, y.clamp(bounds.top(), bounds.bottom()));
         self.open_menu(position, row.is_some(), window, cx);
     }
 
@@ -876,6 +923,10 @@ impl Browser {
                 menu.entry("Reload", Some("F5"), |this, _, cx| this.reload(cx));
             }
         }
+        self.show_menu(menu, position, window, cx);
+    }
+
+    fn show_menu(&mut self, menu: MenuBuilder, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let view = cx.new(|cx| ContextMenu::new(menu.items, cx));
         let events = cx.subscribe_in(&view, window, |this, _, event: &MenuEvent, window, cx| {
             let Some(menu) = this.menu.take() else { return };
@@ -932,7 +983,14 @@ impl Browser {
     }
 
     fn refilter(&mut self, focus: Focus) {
-        self.visible = (0..self.entries.len()).filter(|&i| self.show_hidden || !self.entries[i].hidden).collect();
+        let filter = self.filter;
+        self.visible = (0..self.entries.len())
+            .filter(|&i| {
+                let entry = &self.entries[i];
+                (self.show_hidden || !entry.hidden)
+                    && (filter == Filter::All || filter.admits(entry.is_dir(), self.mimes.mime.for_name(&entry.name)))
+            })
+            .collect();
         let named = |name: &String| self.visible.iter().position(|&i| &self.entries[i].name == name);
         let found = match &focus {
             Focus::Name(name) => named(name),
@@ -948,7 +1006,7 @@ impl Browser {
         {
             let strategy =
                 if matches!(focus, Focus::Keep { .. }) { ScrollStrategy::Nearest } else { ScrollStrategy::Center };
-            self.scroll.scroll_to_item(ix, strategy);
+            self.scroll.scroll_to_item(ix / self.columns.max(1), strategy);
         }
     }
 
@@ -1002,7 +1060,7 @@ impl Browser {
             }
             (None, None) => self.selected = Some(ix),
         }
-        self.scroll.scroll_to_item(ix, ScrollStrategy::Nearest);
+        self.scroll.scroll_to_item(ix / self.columns.max(1), ScrollStrategy::Nearest);
         cx.notify();
     }
 
@@ -1091,7 +1149,7 @@ impl Browser {
         }
         self.refocus_list = true;
         if let Some(ix) = self.selected {
-            self.scroll.scroll_to_item(ix, ScrollStrategy::Center);
+            self.scroll.scroll_to_item(ix / self.columns.max(1), ScrollStrategy::Center);
         }
         cx.notify();
     }
@@ -1193,18 +1251,72 @@ impl Browser {
         self.enter(target, None, cx);
     }
 
+    /// A click on a column: by it, or the other way round if it already sorts.
     fn set_sort(&mut self, key: SortKey, cx: &mut Context<Self>) {
-        self.sort = if self.sort.key == key {
-            Sort { key, descending: !self.sort.descending }
-        } else {
-            Sort { key, descending: false }
-        };
+        self.change_sort(cx, |sort| {
+            sort.descending = sort.key == key && !sort.descending;
+            sort.key = key;
+        });
+    }
+
+    /// Changes the window's order, which every tab follows, and puts this tab's list in it.
+    fn change_sort(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Sort)) {
+        layout::change(cx, |saved| change(&mut saved.sort));
+        self.resort(cx);
+    }
+
+    fn resort(&mut self, cx: &mut Context<Self>) {
+        let sort = layout::saved(cx).sort;
         let focus = self.folder_entry().map_or(Focus::First, |e| Focus::Name(e.name.clone()));
         let mut entries = (*self.entries).clone();
-        listing::sort_entries(&mut entries, self.sort);
+        listing::sort_entries(&mut entries, sort);
         self.entries = Arc::new(entries);
+        self.sorted_with = sort;
         self.refilter(focus);
         cx.notify();
+    }
+
+    fn set_filter(&mut self, filter: Filter, cx: &mut Context<Self>) {
+        self.filter = filter;
+        let focus = self.folder_entry().map_or(Focus::First, |e| Focus::Name(e.name.clone()));
+        self.refilter(focus);
+        cx.notify();
+    }
+
+    fn set_view(&mut self, view: View, cx: &mut Context<Self>) {
+        layout::change(cx, |saved| saved.view = view);
+        cx.notify();
+    }
+
+    fn zoom(&mut self, by: i8, cx: &mut Context<Self>) {
+        layout::change(cx, |saved| {
+            saved.zoom = match by {
+                0 => 1,
+                by => saved.zoom.saturating_add_signed(by).min(ZOOM_MAX),
+            }
+        });
+        cx.notify();
+    }
+
+    /// How the list shows what it has: search results keep the table, whose column of folders
+    /// says where each one was found.
+    fn view(&self, cx: &App) -> View {
+        if self.search.is_some() { View::Details } else { layout::saved(cx).view }
+    }
+
+    fn item_height(&self, cx: &App) -> f32 {
+        let zoom = layout::saved(cx).zoom as usize;
+        match self.view(cx) {
+            View::Details => ROW_HEIGHT,
+            View::List => LIST_HEIGHT[zoom],
+            View::Grid => GRID_ICON[zoom] + GRID_EXTRA + 4.,
+        }
+    }
+
+    /// About a page of the list's height, in entries: rows, or rows of tiles.
+    fn page(&self, cx: &App) -> isize {
+        let rows = ((PAGE as f32 * ROW_HEIGHT) / self.item_height(cx)).floor().max(1.) as usize;
+        (rows * self.columns.max(1)) as isize
     }
 
     /// Typing a name jumps to it, as in most file managers; a pause starts a new name.
@@ -1239,19 +1351,19 @@ impl Browser {
 
     fn render_rows(&mut self, range: Range<usize>, _: &mut Window, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
         let theme = cx.global::<Theme>().clone();
+        let thumbnails = layout::saved(cx).thumbnails;
         range
             .map(|ix| {
                 let (entry, folder) = match &self.search {
                     Some(search) => (&search.hits[ix].entry, Some(search.hits[ix].folder.clone())),
                     None => (&self.entries[self.visible[ix]], None),
                 };
-                let (glyph, tint) = icons::entry(entry, &theme);
                 let selected = self.selected_row() == Some(ix);
                 let git = if folder.is_none() { self.git_state(&entry.name) } else { None };
                 let ignored = git == Some(FileState::Ignored);
                 let size = if entry.is_dir() { String::new() } else { fmt::size(entry.size) };
                 let modified = entry.modified.map(|t| fmt::modified(t, &self.now)).unwrap_or_default();
-                div()
+                let row = div()
                     .id(ix)
                     .w_full()
                     .h(px(ROW_HEIGHT))
@@ -1262,65 +1374,11 @@ impl Browser {
                     .rounded(theme.small_radius())
                     .when(selected, |row| row.bg(theme.selection))
                     .when(!selected, |row| row.hover(|row| row.bg(theme.hover)))
-                    .when(entry.hidden || ignored, |row| row.opacity(0.6))
-                    .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                        // While searching, the field keeps the keyboard, so typing goes on.
-                        if this.search.is_none() {
-                            this.focus.focus(window, cx);
-                        }
-                        this.select(ix, cx);
-                        if event.modifiers().control {
-                            this.open_selected_in_new_tab(cx);
-                        } else if event.click_count() >= 2 {
-                            this.open_selected(cx);
-                        }
-                    }))
-                    .on_mouse_down(
-                        MouseButton::Middle,
-                        cx.listener(move |this, _, _, cx| {
-                            this.select(ix, cx);
-                            this.open_selected_in_new_tab(cx);
-                        }),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                            cx.stop_propagation();
-                            this.select(ix, cx);
-                            this.open_menu(event.position, true, window, cx);
-                        }),
-                    )
-                    .child(match self.thumbs.update(cx, |thumbs, cx| thumbs.get(entry, Size::Normal, cx)) {
-                        Some(image) => div()
-                            .size(px(20.))
-                            .flex_shrink_0()
-                            .child(img(image).size_full().object_fit(ObjectFit::Cover).rounded(px(3.))),
-                        // Glyphs are narrower than the box a thumbnail fills, so they sit in its middle.
-                        None => div()
-                            .size(px(20.))
-                            .flex()
-                            .flex_shrink_0()
-                            .items_center()
-                            .justify_center()
-                            .text_color(tint)
-                            .child(glyph),
-                    })
-                    .child(match self.renaming.as_ref().filter(|r| r.path == entry.path) {
-                        Some(renaming) => div()
-                            .flex_1()
-                            .min_w_0()
-                            .h(px(22.))
-                            .px_1()
-                            .flex()
-                            .items_center()
-                            .rounded(theme.small_radius())
-                            .border_1()
-                            .border_color(theme.accent)
-                            .bg(theme.bg)
-                            // A click in the field places the caret; it isn't a click on the row.
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .child(renaming.input.clone()),
+                    .when(entry.hidden || ignored, |row| row.opacity(0.6));
+                Self::item_events(row, ix, cx)
+                    .child(self.render_icon(entry, 20., Size::Normal, thumbnails, &theme, cx))
+                    .child(match self.rename_field(entry, &theme) {
+                        Some(field) => div().flex_1().min_w_0().child(field),
                         None => div().flex_1().min_w_0().truncate().child(entry.name.clone()),
                     })
                     .when_some(git.filter(|s| *s != FileState::Ignored), |row, state| {
@@ -1343,11 +1401,216 @@ impl Browser {
             .collect()
     }
 
+    /// What the mouse does to an entry, in every view: a click selects it, a double click opens
+    /// it, the middle button or Ctrl opens a folder in a new tab, the right one shows its menu.
+    fn item_events(item: Stateful<Div>, ix: usize, cx: &mut Context<Self>) -> Stateful<Div> {
+        item.on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+            // While searching, the field keeps the keyboard, so typing goes on.
+            if this.search.is_none() {
+                this.focus.focus(window, cx);
+            }
+            this.select(ix, cx);
+            if event.modifiers().control {
+                this.open_selected_in_new_tab(cx);
+            } else if event.click_count() >= 2 {
+                this.open_selected(cx);
+            }
+        }))
+        .on_mouse_down(
+            MouseButton::Middle,
+            cx.listener(move |this, _, _, cx| {
+                this.select(ix, cx);
+                this.open_selected_in_new_tab(cx);
+            }),
+        )
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                this.select(ix, cx);
+                this.open_menu(event.position, true, window, cx);
+            }),
+        )
+    }
+
+    /// An entry's thumbnail, or the glyph for its type in the middle of the same square.
+    fn render_icon(
+        &self,
+        entry: &Entry,
+        side: f32,
+        size: Size,
+        thumbnails: bool,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let frame = div().size(px(side)).flex().flex_shrink_0().items_center().justify_center();
+        let thumb = if thumbnails { self.thumbs.update(cx, |thumbs, cx| thumbs.get(entry, size, cx)) } else { None };
+        match thumb {
+            // A small thumbnail fills its square; a large one keeps the picture's shape.
+            Some(image) if side <= 20. => {
+                frame.child(img(image).size_full().object_fit(ObjectFit::Cover).rounded(px(3.)))
+            }
+            Some(image) => frame.child(img(image).size_full().object_fit(ObjectFit::Contain).rounded(px(4.))),
+            None => {
+                let (glyph, tint) = icons::entry(entry, theme);
+                frame.text_color(tint).when(side > 24., |frame| frame.text_size(px(side * 0.6))).child(glyph)
+            }
+        }
+    }
+
+    /// The name field when this entry is being renamed.
+    fn rename_field(&self, entry: &Entry, theme: &Theme) -> Option<gpui::AnyElement> {
+        let renaming = self.renaming.as_ref().filter(|r| r.path == entry.path)?;
+        Some(
+            div()
+                .w_full()
+                .min_w_0()
+                .h(px(22.))
+                .px_1()
+                .flex()
+                .items_center()
+                .rounded(theme.small_radius())
+                .border_1()
+                .border_color(theme.accent)
+                .bg(theme.bg)
+                .text_size(theme.text_size)
+                // A click in the field places the caret; it isn't a click on the entry.
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(renaming.input.clone())
+                .into_any_element(),
+        )
+    }
+
+    /// The List view: a larger icon, the name, and a line with the size and the date.
+    fn render_list_rows(&mut self, range: Range<usize>, _: &mut Window, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
+        let theme = cx.global::<Theme>().clone();
+        let saved = layout::saved(cx);
+        let zoom = saved.zoom as usize;
+        range
+            .map(|ix| {
+                let entry = &self.entries[self.visible[ix]];
+                let selected = self.selected == Some(ix);
+                let git = self.git_state(&entry.name);
+                let ignored = git == Some(FileState::Ignored);
+                let modified = entry.modified.map(|t| fmt::modified(t, &self.now)).unwrap_or_default();
+                let about = match entry.is_dir() {
+                    true => format!("Folder  ·  {modified}"),
+                    false => format!("{}  ·  {modified}", fmt::size(entry.size)),
+                };
+                let row = div()
+                    .id(ix)
+                    .w_full()
+                    .h(px(LIST_HEIGHT[zoom]))
+                    .px_2()
+                    .gap_3()
+                    .flex()
+                    .items_center()
+                    .rounded(theme.small_radius())
+                    .when(selected, |row| row.bg(theme.selection))
+                    .when(!selected, |row| row.hover(|row| row.bg(theme.hover)))
+                    .when(entry.hidden || ignored, |row| row.opacity(0.6));
+                let name = self
+                    .rename_field(entry, &theme)
+                    .unwrap_or_else(|| div().truncate().child(entry.name.clone()).into_any_element());
+                Self::item_events(row, ix, cx)
+                    .child(self.render_icon(entry, LIST_ICON[zoom], Size::Normal, saved.thumbnails, &theme, cx))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(name)
+                            .child(div().text_size(px(12.)).text_color(theme.muted).truncate().child(about)),
+                    )
+                    .when_some(git.filter(|s| *s != FileState::Ignored), |row, state| {
+                        row.child(
+                            div()
+                                .w(px(14.))
+                                .flex_shrink_0()
+                                .text_size(px(11.))
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .text_color(git_color(state, &theme))
+                                .child(state.letter()),
+                        )
+                    })
+            })
+            .collect()
+    }
+
+    /// The Grid view: rows of tiles, each a large thumbnail or icon with the name under it.
+    fn render_grid_rows(&mut self, range: Range<usize>, _: &mut Window, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
+        let theme = cx.global::<Theme>().clone();
+        let saved = layout::saved(cx);
+        let zoom = saved.zoom as usize;
+        let (icon, columns) = (GRID_ICON[zoom], self.columns.max(1));
+        // The tiles share the row's width, so the grid has no ragged gap on the right.
+        let measured = self.list_width.get();
+        let tile = if measured > 0. { ((measured - 8.) / columns as f32).floor() } else { GRID_TILE[zoom] };
+        let size = if icon > 100. { Size::Large } else { Size::Normal };
+        range
+            .map(|row_ix| {
+                let first = row_ix * columns;
+                let last = (first + columns).min(self.visible.len());
+                let tiles: Vec<_> = (first..last)
+                    .map(|ix| {
+                        let entry = &self.entries[self.visible[ix]];
+                        let selected = self.selected == Some(ix);
+                        let git = self.git_state(&entry.name);
+                        let ignored = git == Some(FileState::Ignored);
+                        let item = div()
+                            .id(("tile", ix))
+                            .relative()
+                            .w(px(tile))
+                            .h(px(icon + GRID_EXTRA))
+                            .flex_shrink_0()
+                            .p_2()
+                            .gap_1p5()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .rounded(theme.radius.max(px(4.)))
+                            .when(selected, |tile| tile.bg(theme.selection))
+                            .when(!selected, |tile| tile.hover(|tile| tile.bg(theme.hover)))
+                            .when(entry.hidden || ignored, |tile| tile.opacity(0.6));
+                        let name = self.rename_field(entry, &theme).unwrap_or_else(|| {
+                            div()
+                                .w_full()
+                                .text_center()
+                                .text_size(px(12.))
+                                .line_height(px(16.))
+                                .line_clamp(2)
+                                .child(entry.name.clone())
+                                .into_any_element()
+                        });
+                        Self::item_events(item, ix, cx)
+                            .child(self.render_icon(entry, icon, size, saved.thumbnails, &theme, cx))
+                            .child(name)
+                            .when_some(git.filter(|s| *s != FileState::Ignored), |tile, state| {
+                                tile.child(
+                                    div()
+                                        .absolute()
+                                        .top_1()
+                                        .right_2()
+                                        .text_size(px(11.))
+                                        .font_weight(gpui::FontWeight::BOLD)
+                                        .text_color(git_color(state, &theme))
+                                        .child(state.letter()),
+                                )
+                            })
+                    })
+                    .collect();
+                div().id(("grid-row", row_ix)).w_full().h(px(icon + GRID_EXTRA + 4.)).flex().children(tiles)
+            })
+            .collect()
+    }
+
     fn render_header(&self, cx: &mut Context<Self>) -> Div {
+        let sort = layout::saved(cx).sort;
         let theme = cx.global::<Theme>();
         let column = |id: &'static str, label: &'static str, key: SortKey| {
-            let arrow =
-                (self.sort.key == key).then_some(if self.sort.descending { icons::SORT_DOWN } else { icons::SORT_UP });
+            let arrow = (sort.key == key).then_some(if sort.descending { icons::SORT_DOWN } else { icons::SORT_UP });
             div()
                 .id(id)
                 .flex()
@@ -1479,6 +1742,128 @@ impl Browser {
                         }),
                 )
             })
+            .when(self.computer.is_none(), |bar| bar.child(self.render_view_buttons(cx)))
+    }
+
+    /// The buttons for how the list shows the folder: filter and order, the three views, the
+    /// preview, and the options for icons.
+    fn render_view_buttons(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.global::<Theme>().clone();
+        let window_layout = layout::get(cx);
+        let (saved, preview) = (window_layout.saved, window_layout.preview);
+        let button = |id: &'static str, on: bool| {
+            div()
+                .id(id)
+                .size(px(28.))
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .justify_center()
+                .rounded(theme.small_radius())
+                .cursor_pointer()
+                .text_color(if on { theme.fg } else { theme.muted })
+                .when(on, |b| b.bg(theme.hover))
+                .hover(|s| s.bg(theme.hover).text_color(theme.fg))
+        };
+        let divider = || div().w(px(1.)).h(px(16.)).mx_1().flex_shrink_0().bg(theme.border);
+        let view_button = |id: &'static str, glyph: &'static str, view: View| {
+            button(id, saved.view == view)
+                .on_click(cx.listener(move |this, _, _, cx| this.set_view(view, cx)))
+                .child(glyph)
+        };
+        let filtered = self.filter != Filter::All;
+        div()
+            .ml_1()
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .gap_0p5()
+            .child(
+                button("filter", filtered)
+                    .when(filtered, |b| b.text_color(theme.accent))
+                    .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
+                        this.open_filter_menu(event.position(), window, cx)
+                    }))
+                    .child(icons::FILTER),
+            )
+            .child({
+                let glyph = if saved.sort.descending { icons::SORTED_DOWN } else { icons::SORTED_UP };
+                button("sort", false)
+                    .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
+                        this.open_sort_menu(event.position(), window, cx)
+                    }))
+                    .child(glyph)
+            })
+            .child(divider())
+            .child(view_button("view-list", icons::VIEW_LIST, View::List))
+            .child(view_button("view-details", icons::VIEW_DETAILS, View::Details))
+            .child(view_button("view-grid", icons::VIEW_GRID, View::Grid))
+            .child(divider())
+            .child(
+                button("toolbar-preview", preview)
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_preview(cx)))
+                    .child(icons::PREVIEW_PANE),
+            )
+            .child(
+                button("view-options", false)
+                    .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
+                        this.open_options_menu(event.position(), window, cx)
+                    }))
+                    .child(icons::OPTIONS),
+            )
+    }
+
+    /// Menus open under the button that asked for them.
+    fn below(position: Point<Pixels>) -> Point<Pixels> {
+        gpui::point(position.x - px(12.), position.y + px(18.))
+    }
+
+    fn open_filter_menu(&mut self, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let mut menu = MenuBuilder::default();
+        for filter in Filter::ALL {
+            menu.check(filter.label(), self.filter == filter, None, move |this, _, cx| this.set_filter(filter, cx));
+            if filter == Filter::Folders {
+                menu.separator();
+            }
+        }
+        menu.separator();
+        menu.check("Hidden Files", self.show_hidden, Some("Ctrl+H"), |this, _, cx| this.toggle_hidden(cx));
+        self.show_menu(menu, Self::below(position), window, cx);
+    }
+
+    fn open_sort_menu(&mut self, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let sort = layout::saved(cx).sort;
+        let mut menu = MenuBuilder::default();
+        for key in SortKey::ALL {
+            menu.check(key.label(), sort.key == key, None, move |this, _, cx| this.change_sort(cx, |s| s.key = key));
+        }
+        menu.separator();
+        menu.check("Ascending", !sort.descending, None, |this, _, cx| this.change_sort(cx, |s| s.descending = false));
+        menu.check("Descending", sort.descending, None, |this, _, cx| this.change_sort(cx, |s| s.descending = true));
+        menu.separator();
+        menu.check("Folders First", sort.folders_first, None, |this, _, cx| {
+            this.change_sort(cx, |s| s.folders_first = !s.folders_first)
+        });
+        self.show_menu(menu, Self::below(position), window, cx);
+    }
+
+    fn open_options_menu(&mut self, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let saved = layout::saved(cx);
+        let mut menu = MenuBuilder::default();
+        for (zoom, label, hint) in
+            [(0, "Small Icons", "Ctrl+-"), (1, "Medium Icons", "Ctrl+0"), (2, "Large Icons", "Ctrl+=")]
+        {
+            menu.check(label, saved.zoom == zoom, Some(hint), move |_, _, cx| {
+                layout::change(cx, |saved| saved.zoom = zoom);
+                cx.notify();
+            });
+        }
+        menu.separator();
+        menu.check("Thumbnails", saved.thumbnails, None, |_, _, cx| {
+            layout::change(cx, |saved| saved.thumbnails = !saved.thumbnails);
+            cx.notify();
+        });
+        self.show_menu(menu, Self::below(position), window, cx);
     }
 
     /// The path as buttons, with the parent-folder button before them. A path too long for the
@@ -1550,9 +1935,9 @@ impl Browser {
             let label = git.branch.as_deref().map_or(8, str::len) + 8;
             label as f32 * char_width + 40.
         });
-        let panes = panels::get(cx);
-        let preview = if panes.preview && self.computer.is_none() { panes.widths.preview } else { 0. };
-        let estimate = f32::from(window.viewport_size().width) - panes.widths.sidebar - preview - 80. - 40. - 30. - git;
+        let panes = layout::get(cx);
+        let preview = if panes.preview && self.computer.is_none() { panes.saved.preview } else { 0. };
+        let estimate = f32::from(window.viewport_size().width) - panes.saved.sidebar - preview - 80. - 40. - 30. - git;
         // Once the row has been drawn its real width is known, less the parent-folder button.
         let measured = self.crumbs_width.get();
         let room = if measured > 0. { measured - 30. } else { estimate };
@@ -1615,7 +2000,7 @@ impl Browser {
 
     fn preview_contents(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<Theme>().clone();
-        let width = panels::get(cx).widths.preview;
+        let width = layout::saved(cx).preview;
         let pane = div().id("preview").size_full().p_4().flex().flex_col().gap_3().overflow_y_scroll();
         let Some(entry) = self.selected_entry().cloned() else {
             return pane.child(div().text_color(theme.muted).child("Nothing selected"));
@@ -1824,7 +2209,7 @@ impl Browser {
     }
 
     fn toggle_preview(&mut self, cx: &mut Context<Self>) {
-        panels::toggle_preview(cx);
+        layout::toggle_preview(cx);
         cx.notify();
     }
 
@@ -1850,6 +2235,10 @@ impl Browser {
                 left
             }
             None if self.loading => "Loading…".to_string(),
+            None if self.filter != Filter::All => {
+                let shown = self.entries.iter().filter(|e| self.show_hidden || !e.hidden).count();
+                format!("{} of {shown}  ·  {}", self.visible.len(), self.filter.label())
+            }
             None => {
                 let hidden = self.entries.len() - self.visible.len();
                 let mut left = match self.visible.len() {
@@ -1899,7 +2288,7 @@ impl Browser {
                         .into()
                 },
             );
-        let shown = panels::get(cx).preview;
+        let shown = layout::get(cx).preview;
         // The Computer view has nothing to preview, so it has no switch for it either.
         let toggle = self.computer.is_none().then(|| {
             div()
@@ -1958,6 +2347,22 @@ impl Render for Browser {
         let theme = cx.global::<Theme>().clone();
         if std::mem::take(&mut self.refocus_list) {
             self.restore_focus(window, cx);
+        }
+        if layout::saved(cx).sort != self.sorted_with && !self.loading {
+            self.resort(cx);
+        }
+        let view = self.view(cx);
+        let zoom = layout::saved(cx).zoom as usize;
+        let columns = if view == View::Grid && self.computer.is_none() {
+            ((self.list_width.get() - 8.) / GRID_TILE[zoom]).floor().max(1.) as usize
+        } else {
+            1
+        };
+        if columns != self.columns {
+            self.columns = columns;
+            if let Some(ix) = self.selected {
+                self.scroll.scroll_to_item(ix / columns, ScrollStrategy::Nearest);
+            }
         }
         let placeholder = |text: String, color| {
             div()
@@ -2018,16 +2423,25 @@ impl Render for Browser {
                 .child("This folder is empty")
                 .into_any_element()
         } else {
-            uniform_list(
-                "entries",
-                self.visible.len(),
-                cx.processor(|this, range: Range<usize>, window, cx| this.render_rows(range, window, cx)),
-            )
-            .track_scroll(&self.scroll)
-            .flex_1()
-            .px_1()
-            .pb_1()
-            .into_any_element()
+            let count = self.visible.len();
+            let list = match view {
+                View::Details => uniform_list(
+                    "entries",
+                    count,
+                    cx.processor(|this, range: Range<usize>, window, cx| this.render_rows(range, window, cx)),
+                ),
+                View::List => uniform_list(
+                    "entries-list",
+                    count,
+                    cx.processor(|this, range: Range<usize>, window, cx| this.render_list_rows(range, window, cx)),
+                ),
+                View::Grid => uniform_list(
+                    "entries-grid",
+                    count.div_ceil(columns),
+                    cx.processor(|this, range: Range<usize>, window, cx| this.render_grid_rows(range, window, cx)),
+                ),
+            };
+            list.track_scroll(&self.scroll).flex_1().px_1().pb_1().into_any_element()
         };
 
         div()
@@ -2047,10 +2461,27 @@ impl Render for Browser {
                     }
                 }),
             )
-            .on_action(cx.listener(|this, _: &SelectNext, _, cx| this.step(1, cx)))
-            .on_action(cx.listener(|this, _: &SelectPrev, _, cx| this.step(-1, cx)))
-            .on_action(cx.listener(|this, _: &PageDown, _, cx| this.step(PAGE as isize, cx)))
-            .on_action(cx.listener(|this, _: &PageUp, _, cx| this.step(-(PAGE as isize), cx)))
+            .on_action(cx.listener(|this, _: &SelectNext, _, cx| this.step(this.columns.max(1) as isize, cx)))
+            .on_action(cx.listener(|this, _: &SelectPrev, _, cx| this.step(-(this.columns.max(1) as isize), cx)))
+            // Sideways only means something between the tiles of the grid.
+            .on_action(cx.listener(|this, _: &SelectLeft, _, cx| {
+                if this.columns > 1 {
+                    this.step(-1, cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &SelectRight, _, cx| {
+                if this.columns > 1 {
+                    this.step(1, cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &PageDown, _, cx| this.step(this.page(cx), cx)))
+            .on_action(cx.listener(|this, _: &PageUp, _, cx| this.step(-this.page(cx), cx)))
+            .on_action(cx.listener(|this, _: &ViewList, _, cx| this.set_view(View::List, cx)))
+            .on_action(cx.listener(|this, _: &ViewDetails, _, cx| this.set_view(View::Details, cx)))
+            .on_action(cx.listener(|this, _: &ViewGrid, _, cx| this.set_view(View::Grid, cx)))
+            .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.zoom(1, cx)))
+            .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.zoom(-1, cx)))
+            .on_action(cx.listener(|this, _: &ZoomReset, _, cx| this.zoom(0, cx)))
             .on_action(cx.listener(|this, _: &SelectFirst, _, cx| this.select(0, cx)))
             .on_action(cx.listener(|this, _: &SelectLast, _, cx| this.select(usize::MAX, cx)))
             .on_action(cx.listener(|this, _: &Open, _, cx| this.open_selected(cx)))
@@ -2115,6 +2546,7 @@ impl Render for Browser {
             .child(
                 div().flex_1().min_h_0().flex().child(
                     div()
+                        .relative()
                         .flex_1()
                         .min_w_0()
                         .flex()
@@ -2127,8 +2559,26 @@ impl Render for Browser {
                                 }
                             }),
                         )
-                        .when(self.computer.is_none(), |this| this.child(self.render_header(cx)))
-                        .child(body),
+                        .when(self.computer.is_none() && view == View::Details, |this| {
+                            this.child(self.render_header(cx))
+                        })
+                        .child(body)
+                        .child({
+                            // The grid fits as many tiles in a row as the list's width holds.
+                            let (measured, this) = (self.list_width.clone(), cx.entity().downgrade());
+                            canvas(
+                                move |bounds, _, cx| {
+                                    let width = f32::from(bounds.size.width);
+                                    if (measured.get() - width).abs() > 0.5 {
+                                        measured.set(width);
+                                        this.update(cx, |_, cx| cx.notify()).ok();
+                                    }
+                                },
+                                |_, _, _, _| {},
+                            )
+                            .absolute()
+                            .inset_0()
+                        }),
                 ),
             )
             .child(self.render_status(cx))

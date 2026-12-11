@@ -7,15 +7,15 @@ use gpui::{
     Subscription, Window, actions, div, prelude::*, px,
 };
 use toca_core::{
-    panels as widths,
+    layout as widths,
     places::{self, Place, Places},
 };
 
 use crate::{
     browser::{Browser, BrowserEvent},
     icons,
+    layout::{self, WindowLayout},
     mount_watch::Mounts,
-    panels::{self, Panels},
     shortcuts::{Dismissed, Shortcuts},
     theme::Theme,
 };
@@ -63,12 +63,10 @@ fn resize_handle(edge: Edge, theme: &Theme) -> gpui::Stateful<Div> {
         })
         .on_click(move |event: &ClickEvent, _, cx: &mut App| {
             if event.click_count() == 2 {
-                let panes = cx.global_mut::<Panels>();
-                match edge {
-                    Edge::Sidebar => panes.widths.sidebar = widths::SIDEBAR,
-                    Edge::Preview => panes.widths.preview = widths::PREVIEW,
-                }
-                panels::save(cx);
+                layout::change(cx, |saved| match edge {
+                    Edge::Sidebar => saved.sidebar = widths::SIDEBAR,
+                    Edge::Preview => saved.preview = widths::PREVIEW,
+                });
                 cx.refresh_windows();
             }
         });
@@ -350,9 +348,9 @@ impl Render for Workspace {
         let current = (!computer).then(|| browser.read(cx).dir().to_path_buf());
         window.set_window_title(&browser.read(cx).title());
 
-        let panes = panels::get(cx);
-        let widths = panes.widths;
-        let previewing = panes.preview && !computer;
+        let window_layout = layout::get(cx);
+        let widths = window_layout.saved;
+        let previewing = window_layout.preview && !computer;
         let sidebar = div()
             .id("sidebar")
             .size_full()
@@ -421,21 +419,21 @@ impl Render for Workspace {
                 let x = f32::from(event.event.position.x);
                 let window_width = f32::from(window.viewport_size().width);
                 let edge = event.drag(cx).0;
-                let panes = cx.global_mut::<Panels>();
-                let preview = if panes.preview { panes.widths.preview } else { 0. };
+                let panes = cx.global_mut::<WindowLayout>();
+                let preview = if panes.preview { panes.saved.preview } else { 0. };
                 match edge {
                     Edge::Sidebar => {
                         let most = window_width - preview - LIST_ROOM;
-                        panes.widths.sidebar = widths::clamp_sidebar(x.min(most));
+                        panes.saved.sidebar = widths::clamp_sidebar(x.min(most));
                     }
                     Edge::Preview => {
-                        let most = window_width - panes.widths.sidebar - LIST_ROOM;
-                        panes.widths.preview = widths::clamp_preview((window_width - x).min(most));
+                        let most = window_width - panes.saved.sidebar - LIST_ROOM;
+                        panes.saved.preview = widths::clamp_preview((window_width - x).min(most));
                     }
                 }
                 cx.notify();
             }))
-            .on_drop(cx.listener(|_, _: &Resizing, _, cx| panels::save(cx)))
+            .on_drop(cx.listener(|_, _: &Resizing, _, cx| layout::save(cx)))
             // The mouse's side buttons go back and forward wherever the pointer is in the window.
             .on_mouse_down(
                 MouseButton::Navigate(NavigationDirection::Back),

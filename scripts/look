@@ -14,8 +14,9 @@
 # `click`, `rclick`, `mclick`, `dclick` and `ctrl+click` press its buttons there, and `press`
 # and `release` hold the left one down and let it go, to drag between moves. `backclick` and
 # `forwardclick` press the side buttons a mouse has for going back and forward. `close` asks
-# the window to close, as the compositor does on Super+W. -x runs a command against the private sway after the keys, as `wl-paste` to read
-# what the app copied; its output goes to stdout.
+# the window to close, as the compositor does on Super+W. -x runs a command against the
+# private sway after the keys, as `wl-paste` to read what the app copied; its output goes to
+# stdout.
 #
 # Programs the app starts (terminal, editors, xdg-open) are stand-ins that only note their
 # arguments in target/look-launched.log, so nothing opens on the user's screen. The trash is

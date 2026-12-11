@@ -12,6 +12,11 @@ sidebar of places, driven from the keyboard, following the desktop's theme as it
   mirrors the places on the left. It starts closed: Space or the button in the bottom right
   corner opens it, for every tab of the window. Both sidebars resize by dragging their inner
   edge and keep their widths; a double-click on the edge puts one back as it was.
+- **Three views.** Details is a table whose columns sort, List gives each entry a larger icon
+  and a line about it, and Grid lays out large thumbnails. The buttons on the right of the
+  toolbar switch between them, sort by name, size, date or type (with folders first or mixed
+  in), narrow the folder to images, videos, audio, documents, archives or code, and size the
+  icons. The window keeps the view, the icon size and the order for next time.
 - **An address bar.** Each step of the path is a button; a click anywhere else in the bar
   turns it into the full path, selected, to copy or to replace with where to go (`~`, `..`
   and paths of files work too).
@@ -34,7 +39,7 @@ sidebar of places, driven from the keyboard, following the desktop's theme as it
 | Enter, double click | Open |
 | Ctrl+Enter, middle click | Open in a new tab |
 | Backspace, Alt+Up | Go up a folder; from `/`, to Computer |
-| Alt+Left, Alt+Right | Back and forward |
+| Alt+Left, Alt+Right, the mouse's side buttons | Back and forward |
 | Alt+Home | Home folder |
 | Letters | Jump to a name |
 | Ctrl+L, Alt+D, click the address bar | Type a path, or copy this one |
@@ -46,6 +51,8 @@ sidebar of places, driven from the keyboard, following the desktop's theme as it
 | Ctrl+Z | Undo |
 | Ctrl+Shift+N | New folder |
 | Esc | Stop a copy |
+| Ctrl+1, Ctrl+2, Ctrl+3 | List, details, grid |
+| Ctrl+=, Ctrl+-, Ctrl+0 | Larger, smaller, usual icons |
 | Space, F3 | Show or hide the preview |
 | Ctrl+H | Hidden and git-ignored files |
 | F5, Ctrl+R | Reload |

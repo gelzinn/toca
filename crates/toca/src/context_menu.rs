@@ -15,7 +15,12 @@ pub enum MenuEvent {
 }
 
 pub enum MenuItem {
-    Entry { label: SharedString, hint: Option<SharedString> },
+    /// `checked` is set for a choice: a mark shows the one in effect.
+    Entry {
+        label: SharedString,
+        hint: Option<SharedString>,
+        checked: Option<bool>,
+    },
     Separator,
 }
 
@@ -60,9 +65,11 @@ impl ContextMenu {
 impl Render for ContextMenu {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<Theme>().clone();
+        // Choices line their labels up after the column where the mark goes.
+        let any_checks = self.items.iter().any(|item| matches!(item, MenuItem::Entry { checked: Some(_), .. }));
         let rows = self.items.iter().enumerate().map(|(ix, item)| match item {
             MenuItem::Separator => div().my_1().h(px(1.)).bg(theme.border).into_any_element(),
-            MenuItem::Entry { label, hint } => {
+            MenuItem::Entry { label, hint, checked } => {
                 let selected = self.selected == Some(ix);
                 div()
                     .id(ix)
@@ -83,7 +90,22 @@ impl Render for ContextMenu {
                         }
                     }))
                     .on_click(cx.listener(move |_, _, _, cx| cx.emit(MenuEvent::Confirm(ix))))
-                    .child(label.clone())
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .when(any_checks, |row| {
+                                row.child(
+                                    div()
+                                        .w(px(12.))
+                                        .flex_shrink_0()
+                                        .text_color(theme.accent)
+                                        .child(if *checked == Some(true) { "\u{f00c}" } else { "" }),
+                                )
+                            })
+                            .child(label.clone()),
+                    )
                     .children(hint.clone().map(|hint| div().text_size(px(11.)).text_color(theme.muted).child(hint)))
                     .into_any_element()
             }
@@ -101,6 +123,8 @@ impl Render for ContextMenu {
             }))
             .on_action(cx.listener(|_, _: &MenuCancel, _, cx| cx.emit(MenuEvent::Dismiss)))
             .on_mouse_down_out(cx.listener(|_, _, _, cx| cx.emit(MenuEvent::Dismiss)))
+            // Clicks on the menu stay on it, rather than also reaching the row underneath.
+            .occlude()
             .min_w(px(230.))
             .py_1()
             .flex()

@@ -86,6 +86,11 @@ impl Thumbs {
         self.shared.mime.for_name(name)
     }
 
+    /// The file types and thumbnailers, for work that runs without the store at hand.
+    pub fn shared(&self) -> Arc<Shared> {
+        self.shared.clone()
+    }
+
     /// Whether a thumbnail can be made for this entry at all, so the caller knows whether to
     /// ask for one rather than show its icon.
     pub fn can_thumbnail(&self, entry: &Entry) -> bool {

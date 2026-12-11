@@ -37,6 +37,8 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
     (
         "View",
         &[
+            ("Ctrl+1  Ctrl+2  Ctrl+3", "List, details, grid"),
+            ("Ctrl+=  Ctrl+-  Ctrl+0", "Icon size"),
             ("Space  F3", "Show or hide the preview"),
             ("Ctrl+H", "Hidden and git-ignored files"),
             ("F5  Ctrl+R", "Reload"),
