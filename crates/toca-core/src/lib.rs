@@ -1,0 +1,10 @@
+//! Everything toca does that has no window: listing folders, sorting, the sidebar's places,
+//! the Omarchy theme, and handing files to other programs. The GUI crate draws on top of this,
+//! and every piece here is tested without a display.
+
+pub mod fmt;
+pub mod launch;
+pub mod listing;
+pub mod natural;
+pub mod places;
+pub mod theme;

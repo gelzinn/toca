@@ -1,0 +1,88 @@
+mod browser;
+mod icons;
+mod theme;
+mod workspace;
+
+use std::{path::PathBuf, time::Duration};
+
+use gpui::{App, Bounds, Focusable, KeyBinding, WindowBounds, WindowOptions, actions, prelude::*, px, size};
+use gpui_platform::application;
+
+use crate::{browser::*, theme::Theme, workspace::Workspace};
+
+actions!(toca, [Quit]);
+
+fn main() {
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
+    let (dir, select) = start_location(std::env::args_os().nth(1).map(PathBuf::from));
+
+    application().run(move |cx: &mut App| {
+        cx.set_global(Theme::from_desktop());
+        bind_keys(cx);
+        cx.on_action(|_: &Quit, cx| cx.quit());
+
+        let bounds = Bounds::centered(None, size(px(1100.), px(720.)), cx);
+        let opening = cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                app_id: Some("toca".into()),
+                ..Default::default()
+            },
+            |window, cx| {
+                let workspace = cx.new(|cx| Workspace::new(dir, select, cx));
+                let focus = workspace.read(cx).browser().read(cx).focus_handle(cx);
+                focus.focus(window, cx);
+                workspace
+            },
+        );
+        opening.detach_and_log_err(cx);
+
+        // Screenshots of the window (scripts/look) need it to close by itself.
+        if let Some(secs) = std::env::var("TOCA_EXIT_AFTER").ok().and_then(|s| s.parse().ok()) {
+            cx.spawn(async move |cx| {
+                cx.background_executor().timer(Duration::from_secs(secs)).await;
+                cx.update(|cx| cx.quit());
+            })
+            .detach();
+        }
+    });
+}
+
+/// Where the window opens: a folder given on the command line, the folder of a file given
+/// there (with the file selected), or home.
+fn start_location(arg: Option<PathBuf>) -> (PathBuf, Option<String>) {
+    let Some(path) = arg.and_then(|p| std::path::absolute(p).ok()) else {
+        return (toca_core::places::home(), None);
+    };
+    if path.is_dir() {
+        return (path, None);
+    }
+    match (path.parent(), path.file_name()) {
+        (Some(parent), Some(name)) if parent.is_dir() => {
+            (parent.to_path_buf(), Some(name.to_string_lossy().into_owned()))
+        }
+        _ => (toca_core::places::home(), None),
+    }
+}
+
+fn bind_keys(cx: &mut App) {
+    let list = Some("Browser");
+    cx.bind_keys([
+        KeyBinding::new("down", SelectNext, list),
+        KeyBinding::new("up", SelectPrev, list),
+        KeyBinding::new("pagedown", PageDown, list),
+        KeyBinding::new("pageup", PageUp, list),
+        KeyBinding::new("home", SelectFirst, list),
+        KeyBinding::new("end", SelectLast, list),
+        KeyBinding::new("enter", Open, list),
+        KeyBinding::new("backspace", GoParent, list),
+        KeyBinding::new("alt-up", GoParent, list),
+        KeyBinding::new("alt-left", GoBack, list),
+        KeyBinding::new("alt-right", GoForward, list),
+        KeyBinding::new("alt-home", GoHome, list),
+        KeyBinding::new("ctrl-h", ToggleHidden, list),
+        KeyBinding::new("f5", Reload, list),
+        KeyBinding::new("ctrl-r", Reload, list),
+        KeyBinding::new("ctrl-q", Quit, None),
+    ]);
+}

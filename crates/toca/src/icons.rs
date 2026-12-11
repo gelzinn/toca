@@ -1,0 +1,70 @@
+//! File icons as Nerd Font glyphs: they come with Omarchy's font, scale with the text and take
+//! the theme's colors.
+
+use gpui::Hsla;
+use toca_core::{listing::Entry, places::PlaceKind};
+
+use crate::theme::Theme;
+
+pub const BACK: &str = "\u{f053}";
+pub const FORWARD: &str = "\u{f054}";
+pub const UP: &str = "\u{f062}";
+pub const CHEVRON: &str = "\u{f105}";
+pub const SORT_UP: &str = "\u{f0de}";
+pub const SORT_DOWN: &str = "\u{f0dd}";
+
+const FOLDER: &str = "\u{f07b}";
+const FOLDER_LINK: &str = "\u{f482}";
+const FILE: &str = "\u{f15b}";
+const TEXT: &str = "\u{f15c}";
+const IMAGE: &str = "\u{f1c5}";
+const VIDEO: &str = "\u{f1c8}";
+const AUDIO: &str = "\u{f1c7}";
+const ARCHIVE: &str = "\u{f1c6}";
+const PDF: &str = "\u{f1c1}";
+const CODE: &str = "\u{f1c9}";
+const EXEC: &str = "\u{f489}";
+const LINK: &str = "\u{f0c1}";
+
+pub fn entry(entry: &Entry, theme: &Theme) -> (&'static str, Hsla) {
+    if entry.is_dir() {
+        return (if entry.symlink { FOLDER_LINK } else { FOLDER }, theme.accent);
+    }
+    let ext = entry.extension();
+    match ext.as_deref() {
+        Some("png" | "jpg" | "jpeg" | "gif" | "webp" | "avif" | "heic" | "svg" | "bmp" | "ico" | "tiff") => {
+            (IMAGE, theme.ansi(5))
+        }
+        Some("mp4" | "mkv" | "webm" | "mov" | "avi" | "m4v") => (VIDEO, theme.ansi(1)),
+        Some("mp3" | "flac" | "ogg" | "opus" | "wav" | "m4a" | "aac") => (AUDIO, theme.ansi(6)),
+        Some("zip" | "tar" | "gz" | "tgz" | "xz" | "zst" | "bz2" | "7z" | "rar" | "deb" | "rpm" | "iso") => {
+            (ARCHIVE, theme.ansi(3))
+        }
+        Some("pdf") => (PDF, theme.ansi(1)),
+        Some(
+            "rs" | "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "py" | "go" | "c" | "h" | "cpp" | "hpp"
+            | "java" | "kt" | "swift" | "rb" | "php" | "lua" | "zig" | "dart" | "sql" | "html" | "css"
+            | "scss" | "vue" | "svelte" | "json" | "toml" | "yaml" | "yml" | "xml" | "qml" | "nix",
+        ) => (CODE, theme.ansi(4)),
+        Some("sh" | "bash" | "zsh" | "fish") => (EXEC, theme.ansi(2)),
+        Some("md" | "txt" | "rst" | "org" | "log" | "csv" | "ini" | "conf" | "env") => (TEXT, theme.muted),
+        _ if entry.symlink => (LINK, theme.muted),
+        _ if entry.executable => (EXEC, theme.ansi(2)),
+        _ => (FILE, theme.muted),
+    }
+}
+
+pub fn place(kind: PlaceKind) -> &'static str {
+    match kind {
+        PlaceKind::Home => "\u{f015}",
+        PlaceKind::Documents => "\u{f15c}",
+        PlaceKind::Downloads => "\u{f019}",
+        PlaceKind::Pictures => "\u{f03e}",
+        PlaceKind::Videos => "\u{f03d}",
+        PlaceKind::Music => "\u{f001}",
+        PlaceKind::Bookmark => "\u{f07b}",
+        PlaceKind::Drive => "\u{f0a0}",
+        PlaceKind::Root => "\u{f0c9}",
+        PlaceKind::Trash => "\u{f1f8}",
+    }
+}
