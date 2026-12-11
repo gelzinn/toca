@@ -211,7 +211,6 @@ impl Render for Browser {
             .flex()
             .flex_col()
             .child(self.render_toolbar(window, cx))
-            .when_some(self.search.as_ref(), |this, search| this.child(self.render_search_bar(search, window, cx)))
             .child(
                 div().flex_1().min_h_0().flex().child(
                     div()

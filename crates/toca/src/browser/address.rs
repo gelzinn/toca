@@ -15,6 +15,8 @@ impl Browser {
         if self.location_edit.is_some() {
             return;
         }
+        // Typing a path takes the bar back from a search.
+        self.close_search(cx);
         let text = if self.computer.is_some() { String::new() } else { self.dir.display().to_string() };
         let input = cx.new(|cx| {
             let mut input = TextInput::new("Type a folder's path", cx);

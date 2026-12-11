@@ -32,6 +32,8 @@ impl Browser {
         if self.computer.is_some() {
             return;
         }
+        // The search takes the address bar's place.
+        self.location_edit = None;
         if let Some(search) = &self.search {
             let input = search.input.clone();
             input.update(cx, |input, cx| input.select_everything(cx));
@@ -143,41 +145,28 @@ impl Browser {
         cx.notify();
     }
 
-    pub(super) fn render_search_bar(
-        &self,
-        search: &Search,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let theme = cx.global::<Theme>().clone();
-        let focused = search.input.read(cx).focus_handle(cx).is_focused(window);
+    /// The search in the address bar's place: the glass, then the field.
+    pub(super) fn render_search_field(&self, search: &Search, focused: bool, theme: &Theme) -> Div {
         div()
-            .h(px(34.))
-            .mx_2()
-            .mb_1()
-            .px_2p5()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .px_1p5()
             .gap_2()
             .flex()
-            .flex_shrink_0()
             .items_center()
-            .rounded(theme.small_radius())
-            .bg(theme.surface)
-            .border_1()
-            .border_color(if focused { theme.accent } else { theme.border })
+            // Clicks in the field place the caret, and don't reach the bar around it.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(div().text_color(if focused { theme.accent } else { theme.muted }).child(icons::SEARCH))
             .child(search.input.clone())
-            .child(
-                div()
-                    .id("close-search")
-                    .flex_shrink_0()
-                    .px_1p5()
-                    .rounded(theme.small_radius())
-                    .text_size(px(11.))
-                    .text_color(theme.muted)
-                    .cursor_pointer()
-                    .hover(|s| s.bg(theme.hover).text_color(theme.fg))
-                    .on_click(cx.listener(|this, _, _, cx| this.close_search(cx)))
-                    .child("Esc"),
-            )
+    }
+
+    /// The glass beside the address bar: it turns the bar into a search, and back.
+    pub(super) fn toggle_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.search.is_some() {
+            self.close_search(cx);
+        } else {
+            self.open_search(window, cx);
+        }
     }
 }

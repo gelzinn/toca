@@ -18,7 +18,12 @@ impl Browser {
                 .when(enabled, |b| b.cursor_pointer().hover(|s| s.bg(theme.hover)))
                 .child(glyph)
         };
+        let searching = self.search.as_ref().map(|search| {
+            let focused = search.input.read(cx).focus_handle(cx).is_focused(window);
+            (self.render_search_field(search, focused, &theme), focused)
+        });
         let location = match &self.location_edit {
+            _ if searching.is_some() => div().into_any_element(),
             Some(edit) => div()
                 .flex_1()
                 .min_w_0()
@@ -29,7 +34,12 @@ impl Browser {
                 .into_any_element(),
             None => self.render_crumbs(window, cx).into_any_element(),
         };
-        let editing = self.location_edit.is_some();
+        let (field, search_focused) = match searching {
+            Some((field, focused)) => (Some(field), focused),
+            None => (None, false),
+        };
+        let searching = field.is_some();
+        let editing = self.location_edit.is_some() || search_focused;
         div()
             .h(px(44.))
             .px_2()
@@ -61,11 +71,36 @@ impl Browser {
                     .bg(theme.surface)
                     .border_1()
                     .border_color(if editing { theme.accent } else { theme.border })
-                    .when(!editing, |bar| {
+                    .when(!editing && !searching, |bar| {
                         bar.cursor_text().on_click(cx.listener(|this, _, window, cx| this.edit_location(window, cx)))
                     })
-                    .child(location),
+                    .when(searching && !editing, |bar| {
+                        bar.cursor_text().on_click(cx.listener(|this, _, window, cx| this.open_search(window, cx)))
+                    })
+                    .map(|bar| match field {
+                        Some(field) => bar.child(field),
+                        None => bar.child(location),
+                    }),
             )
+            // The glass turns the address bar into a search under this folder, and back.
+            .when(self.computer.is_none(), |bar| {
+                bar.child(
+                    div()
+                        .id("toolbar-search")
+                        .size(px(28.))
+                        .flex()
+                        .flex_shrink_0()
+                        .items_center()
+                        .justify_center()
+                        .rounded(theme.small_radius())
+                        .cursor_pointer()
+                        .text_color(if searching { theme.accent } else { theme.muted })
+                        .when(searching, |b| b.bg(theme.hover))
+                        .hover(|s| s.bg(theme.hover).text_color(theme.fg))
+                        .on_click(cx.listener(|this, _, window, cx| this.toggle_search(window, cx)))
+                        .child(icons::glyph(icons::SEARCH, theme.text_size, &theme)),
+                )
+            })
             .when_some(self.git.as_ref().filter(|_| self.computer.is_none()), |bar, git| {
                 let mut counts = Vec::new();
                 if git.ahead > 0 {
