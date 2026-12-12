@@ -264,14 +264,14 @@ impl Browser {
                     Self::bookmark_entry(&mut menu, dir.clone());
                 }
                 let path = dir.display().to_string();
-                menu.entry("Copy Folder Path", None, move |this, _, cx| {
+                menu.entry("Copy Folder Path", Some("Ctrl+Shift+C"), move |this, _, cx| {
                     this.copy_text(path.clone(), "Copied the folder's path", cx)
                 });
                 let hidden = if self.show_hidden { "Hide Hidden Files" } else { "Show Hidden Files" };
                 menu.entry(hidden, Some("Ctrl+H"), |this, _, cx| this.toggle_hidden(cx));
                 menu.entry("Reload", Some("F5"), |this, _, cx| this.reload(cx));
                 menu.separator();
-                menu.entry("Properties", None, |this, window, cx| this.show_properties(false, window, cx));
+                menu.entry("Properties", Some("Ctrl+I"), |this, window, cx| this.show_properties(false, window, cx));
             }
         }
         self.show_menu(menu, position, Anchor::TopLeft, window, cx);
