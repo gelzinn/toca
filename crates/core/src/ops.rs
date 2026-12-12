@@ -373,6 +373,11 @@ fn copy_tree(
             copy_tree(&entry.path(), &dst.join(entry.file_name()), state, done, cancel, progress)?;
         }
         fs::set_permissions(dst, meta.permissions())?;
+    } else if kind.is_file() && meta.len() == 0 && cloud::in_drive_account(src) {
+        // A Google document, Docs, Sheets or Slides, is made into a file only when it's asked
+        // for: read through the mount it would arrive empty, and a move would then trash the
+        // original. rclone brings it down made into one.
+        cloud::copy_document_to(src, dst)?;
     } else if kind.is_file() {
         let from = fs::File::open(src)?;
         // create_new: even a race can't make this write over an existing file.
