@@ -17,7 +17,7 @@ impl Browser {
             .collect();
         // What was picked stays picked while it's still listed. A search shows other rows, and
         // keeps its own.
-        if !self.chosen.is_empty() && self.search.is_none() {
+        if !self.chosen.is_empty() && self.results().is_none() {
             let listed: HashSet<&Path> = self.visible.iter().map(|&i| self.entries[i].path.as_path()).collect();
             self.chosen.retain(|path| listed.contains(path.as_path()));
         }
@@ -32,7 +32,7 @@ impl Browser {
         // The list is showing search results, which a reload of the folder doesn't move. A
         // re-read of the same folder only scrolls if the selection went out of sight.
         if let Some(ix) = self.selected
-            && self.search.is_none()
+            && self.results().is_none()
         {
             let strategy =
                 if matches!(focus, Focus::Keep { .. }) { ScrollStrategy::Nearest } else { ScrollStrategy::Center };
@@ -48,7 +48,7 @@ impl Browser {
     /// The selected row of whatever the list is showing. The Computer view lists drives, not
     /// entries, so there is none there, rather than the hidden folder's.
     pub(super) fn selected_entry(&self) -> Option<&Entry> {
-        match (&self.computer, &self.search) {
+        match (&self.computer, self.results()) {
             (Some(_), _) => None,
             (None, Some(search)) => search.selected.map(|ix| &search.hits[ix].entry),
             (None, None) => self.folder_entry(),
@@ -56,7 +56,7 @@ impl Browser {
     }
 
     pub(super) fn row_count(&self) -> usize {
-        match (&self.computer, &self.search) {
+        match (&self.computer, self.results()) {
             (Some(computer), _) => computer.drives.len(),
             (None, Some(search)) => search.hits.len(),
             (None, None) => self.visible.len(),
@@ -64,7 +64,7 @@ impl Browser {
     }
 
     pub(super) fn selected_row(&self) -> Option<usize> {
-        match (&self.computer, &self.search) {
+        match (&self.computer, self.results()) {
             (Some(computer), _) => computer.selected,
             (None, Some(search)) => search.selected,
             (None, None) => self.selected,
@@ -78,7 +78,7 @@ impl Browser {
 
     /// The entry on row `ix` of whatever the list is showing.
     pub(super) fn row_entry(&self, ix: usize) -> Option<&Entry> {
-        match (&self.computer, &self.search) {
+        match (&self.computer, self.results()) {
             (Some(_), _) => None,
             (None, Some(search)) => search.hits.get(ix).map(|hit| &hit.entry),
             (None, None) => self.visible.get(ix).map(|&i| &self.entries[i]),
@@ -108,7 +108,7 @@ impl Browser {
             return;
         }
         let ix = ix.min(count - 1);
-        match (&mut self.computer, &mut self.search) {
+        match (&mut self.computer, self.search.as_mut().filter(|search| search.queried)) {
             (Some(computer), _) => computer.selected = Some(ix),
             (None, Some(search)) => {
                 search.selected = Some(ix);
@@ -128,7 +128,7 @@ impl Browser {
     /// A click on the empty space around the entries lets go of the selection.
     pub(super) fn deselect(&mut self, cx: &mut Context<Self>) {
         self.chosen.clear();
-        match (&mut self.computer, &mut self.search) {
+        match (&mut self.computer, self.search.as_mut().filter(|search| search.queried)) {
             (Some(computer), _) => computer.selected = None,
             (None, Some(search)) => {
                 search.selected = None;

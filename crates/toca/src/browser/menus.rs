@@ -108,7 +108,7 @@ impl Browser {
                 if entry.is_dir() {
                     menu.entry("Open in New Tab", Some("Ctrl+Enter"), |this, _, cx| this.open_selected_in_new_tab(cx));
                 }
-                if self.search.is_some() {
+                if self.results().is_some() {
                     menu.entry("Show in Folder", Some("Alt+Enter"), |this, _, cx| this.reveal_selected(cx));
                 }
                 menu.separator();

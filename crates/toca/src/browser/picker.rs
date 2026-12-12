@@ -136,7 +136,7 @@ impl Browser {
     }
 
     fn row_of(&self, path: &Path) -> Option<usize> {
-        match &self.search {
+        match self.results() {
             Some(search) => search.hits.iter().position(|hit| hit.entry.path == path),
             None => self.visible.iter().position(|&i| self.entries[i].path == path),
         }
@@ -145,7 +145,7 @@ impl Browser {
     /// The folder a dialog that picks folders picks: a folder found by a search, while it's
     /// selected among the results, or else the one open.
     pub fn picked_folder(&self) -> PathBuf {
-        match (&self.search, self.selected_entry()) {
+        match (self.results(), self.selected_entry()) {
             (Some(_), Some(found)) if found.is_dir() => found.path.clone(),
             _ => self.dir.clone(),
         }
@@ -154,7 +154,7 @@ impl Browser {
     /// The folder a save called `name` goes in: that of the file a search found, when it's the
     /// one selected under that name, to write over it where it is; or else the one open.
     pub fn save_folder(&self, name: &str) -> PathBuf {
-        match (&self.search, self.selected_entry()) {
+        match (self.results(), self.selected_entry()) {
             (Some(_), Some(found)) if !found.is_dir() && found.name == name => {
                 found.path.parent().map_or_else(|| self.dir.clone(), Path::to_path_buf)
             }

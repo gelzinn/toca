@@ -38,21 +38,16 @@ impl Render for Browser {
         };
         let body = if let Some(computer) = &self.computer {
             self.render_computer(computer, cx)
-        } else if let Some(search) = &self.search {
+        } else if let Some(search) = self.results() {
             if search.hits.is_empty() {
-                let typed = !search.input.read(cx).text().trim().is_empty();
-                let place = toca_core::address::breadcrumbs(&self.dir, &places::home())
-                    .pop()
-                    .map_or_else(String::new, |(label, _)| label);
                 let left_out = if self.show_hidden {
                     ""
                 } else {
                     "\nHidden files and those git ignores are left out: Ctrl+H includes them"
                 };
-                let text = match (typed, search.running) {
-                    (false, _) => format!("Type to find files in {place} and the folders inside it{left_out}"),
-                    (true, true) => "Searching…".to_string(),
-                    (true, false) => format!("Nothing matches{left_out}"),
+                let text = match search.running {
+                    true => "Searching…".to_string(),
+                    false => format!("Nothing matches{left_out}"),
                 };
                 placeholder(text, theme.muted)
             } else {

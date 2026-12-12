@@ -15,6 +15,9 @@ pub(super) struct Search {
     /// better ones arrive.
     pub(super) moved: bool,
     pub(super) running: bool,
+    /// Whether something has been typed to look for. Until then the list goes on showing the
+    /// folder, and the keys and the mouse act on it.
+    pub(super) queried: bool,
     cancel: Arc<AtomicBool>,
     _run: Option<Task<()>>,
     _input_events: Subscription,
@@ -56,11 +59,11 @@ impl Browser {
             selected: None,
             moved: false,
             running: false,
+            queried: false,
             cancel: Arc::default(),
             _run: None,
             _input_events: events,
         });
-        self.scroll.scroll_to_item(0, ScrollStrategy::Top);
         cx.notify();
     }
 
@@ -89,19 +92,29 @@ impl Browser {
             ..Default::default()
         };
         let Some(state) = self.search.as_mut() else { return };
-        self.chosen.clear();
         state.cancel.store(true, Ordering::Relaxed);
         let cancel = Arc::new(AtomicBool::new(false));
         state.cancel = cancel.clone();
         state.hits.clear();
         state.selected = None;
         state.moved = false;
-        let Some(query) = Query::new(state.input.read(cx).text()) else {
+        let query = Query::new(state.input.read(cx).text());
+        let was_queried = std::mem::replace(&mut state.queried, query.is_some());
+        let Some(query) = query else {
             state.running = false;
             state._run = None;
+            // The field emptied: the folder is back, as it was left.
+            if was_queried {
+                self.chosen.clear();
+                if let Some(ix) = self.selected {
+                    self.scroll.scroll_to_item(ix / self.columns.max(1), ScrollStrategy::Center);
+                }
+            }
             cx.notify();
             return;
         };
+        // What was picked, among the folder's rows or the last results, isn't on the new ones.
+        self.chosen.clear();
         state.running = true;
         state._run = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SEARCH_DEBOUNCE).await;
@@ -151,6 +164,12 @@ impl Browser {
             self.scroll.scroll_to_item(0, ScrollStrategy::Top);
         }
         cx.notify();
+    }
+
+    /// The search, while the list shows what it found rather than the folder: from the first
+    /// thing typed until the field is emptied or closed.
+    pub(super) fn results(&self) -> Option<&Search> {
+        self.search.as_ref().filter(|search| search.queried)
     }
 
     /// The search in the address bar's place: the glass, then the field.

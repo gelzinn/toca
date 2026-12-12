@@ -11,7 +11,7 @@ impl Browser {
 
     pub(super) fn render_status(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<Theme>();
-        let left = match &self.search {
+        let left = match self.results() {
             _ if let Some(computer) = &self.computer => match computer.drives.len() {
                 _ if computer.loading => "Loading…".to_string(),
                 1 => "1 drive".to_string(),
@@ -75,7 +75,7 @@ impl Browser {
             job.as_ref().map(|(line, _)| line.clone().into()).or(notice).or(drive.map(Into::into)).unwrap_or_else(
                 || {
                     self.selected_entry()
-                        .map(|e| match &self.search {
+                        .map(|e| match self.results() {
                             Some(_) => e.path.strip_prefix(&self.dir).unwrap_or(&e.path).display().to_string(),
                             None if e.is_dir() => e.name.clone(),
                             None => format!("{}  ·  {}", e.name, fmt::size(e.size)),

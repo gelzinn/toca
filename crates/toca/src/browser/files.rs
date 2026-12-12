@@ -22,7 +22,7 @@ impl Browser {
             return;
         }
         match event {
-            OpsEvent::Placed(paths) if self.search.is_none() => {
+            OpsEvent::Placed(paths) if self.results().is_none() => {
                 if let Some(name) =
                     paths.iter().find(|p| p.parent() == Some(self.dir.as_path())).and_then(|p| p.file_name())
                 {
@@ -40,7 +40,7 @@ impl Browser {
     /// Where pasting and new folders go: the folder on screen, unless it's showing search
     /// results or drives.
     pub(super) fn paste_target(&mut self, cx: &mut Context<Self>) -> Option<PathBuf> {
-        if self.computer.is_some() || self.search.is_some() {
+        if self.computer.is_some() || self.results().is_some() {
             self.flash("Open a folder first", cx);
             return None;
         }

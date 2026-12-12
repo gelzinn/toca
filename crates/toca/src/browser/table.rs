@@ -13,7 +13,7 @@ impl Browser {
         let thumbnails = layout::saved(cx).thumbnails;
         range
             .map(|ix| {
-                let (entry, folder) = match &self.search {
+                let (entry, folder) = match self.results() {
                     Some(search) => (&search.hits[ix].entry, Some(search.hits[ix].folder.clone())),
                     None => (&self.entries[self.visible[ix]], None),
                 };
@@ -100,7 +100,7 @@ impl Browser {
             .text_size(px(12.))
             .child(div().w(icon_column(20., theme)).flex_shrink_0());
         // Results are in order of how well they match, which a click on a column would undo.
-        if self.search.is_some() {
+        if self.results().is_some() {
             return row
                 .child(div().flex_1().child("Name"))
                 .child(div().flex_1().child("Folder"))

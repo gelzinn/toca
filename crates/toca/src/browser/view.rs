@@ -69,7 +69,7 @@ impl Browser {
     /// How the list shows what it has: search results keep the table, whose column of folders
     /// says where each one was found.
     pub(super) fn view(&self, cx: &App) -> View {
-        if self.search.is_some() { View::Details } else { layout::saved(cx).view }
+        if self.results().is_some() { View::Details } else { layout::saved(cx).view }
     }
 
     pub(super) fn item_height(&self, cx: &App) -> f32 {
