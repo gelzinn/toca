@@ -47,7 +47,12 @@ impl Browser {
             return pane.child(div().text_color(theme.muted).child("Nothing selected"));
         };
         let info = self.preview.as_ref().filter(|p| p.path == entry.path);
-        let thumb = self.thumbs.update(cx, |thumbs, cx| thumbs.get(&entry, Size::XLarge, cx));
+        // A picture in a cloud account would be fetched whole to make its thumbnail.
+        let thumb = if self.in_cloud {
+            None
+        } else {
+            self.thumbs.update(cx, |thumbs, cx| thumbs.get(&entry, Size::XLarge, cx))
+        };
         let (glyph, tint) = icons::entry_in(&entry, &theme, cx);
         // The picture keeps a landscape shape as the pane is made wider or narrower.
         let frame = div()
