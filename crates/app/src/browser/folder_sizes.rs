@@ -120,10 +120,10 @@ impl Browser {
         self.folder_sizes.clear();
     }
 
-    /// What a folder holds, for the list: nothing with the preference off, an ellipsis until
-    /// it's known.
+    /// What a folder holds, for the list: nothing with the preference off or in a cloud
+    /// account, where folders aren't counted, and an ellipsis until it's known.
     pub(super) fn folder_size_text(&self, entry: &Entry, cx: &App) -> Option<String> {
-        if !prefs::get(cx).folder_sizes || entry.symlink {
+        if !prefs::get(cx).folder_sizes || entry.symlink || self.in_cloud {
             return None;
         }
         Some(self.folder_sizes.get(&entry.path).map_or_else(|| "…".to_string(), |size| fmt::size(*size)))
