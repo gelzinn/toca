@@ -156,11 +156,13 @@ chmod +x "$run/bin/xdg-terminal-exec" "$run/bin/ghostty"
 # Adding an account asks rclone's questions as rclone does, Drive's own client id among them;
 # the account is listed from its first question, as rclone's is. The sign-in in the browser
 # takes two seconds, never opening one, or waits until it's stopped when LOOK_SIGN_IN=hangs, or
-# is turned down when =denied. Signing gdrive in again signs it in.
+# is turned down when =denied. Signing gdrive in again signs it in. LOOK_ACCOUNTS="dropbox box"
+# has accounts of those services already added and signed in, each named for its service.
 rclone_conf=$root/target/look-rclone.conf
 : >"$rclone_conf"
 added=$run/added
 : >"$added"
+for kind in ${LOOK_ACCOUNTS:-}; do echo "$kind $kind signed" >>"$added"; done
 [ "${LOOK_RCLONE:-}" = read-only ] && echo "signed-in read-only" >"$rclone_conf"
 cat >"$run/bin/rclone" <<'RCLONE'
 #!/bin/sh
