@@ -354,8 +354,7 @@ impl Browser {
         let saved = layout::saved(cx);
         let view = self.view(cx);
         let mut menu = MenuBuilder::default();
-        // The Details view draws its icons at the text's size, so it says where the sizes apply.
-        menu.heading(if view == View::Details { "Icon Size, in List and Grid" } else { "Icon Size" });
+        menu.heading("Icon Size");
         for (zoom, label, hint) in [(0, "Small", "Ctrl+-"), (1, "Medium", "Ctrl+0"), (2, "Large", "Ctrl+=")] {
             menu.check(label, saved.zoom == zoom, Some(hint), move |_, _, cx| {
                 layout::change(cx, |saved| saved.zoom = zoom);
