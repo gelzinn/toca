@@ -3,7 +3,7 @@
 # directory, and the app connected only to it.
 #
 #   scripts/look [-o out.png] [-w seconds] [-s WxH] [-k "Down Down Return"] [-x "command"]
-#                [-c] [-- app args...]
+#                [-b "command"] [-c] [-- app args...]
 #
 # -c reads the config scripts/fixture writes instead of the user's, so the sidebar's folders
 # and bookmarks are made-up ones: for screenshots that will be shared.
@@ -19,7 +19,9 @@
 # a mouse has for going back and forward. `close` asks the window to close, as the compositor
 # does on Super+W. -x runs a command against the
 # private sway after the keys, as `wl-paste` to read what the app copied; its output goes to
-# stdout.
+# stdout. -b starts a command in the private sway before the app, such as a window to drag
+# files out to: sway puts the two side by side, it on the left. It gets no session bus, so it
+# can't reach the user's portals or anything else of their session.
 #
 # Programs the app starts (terminal, editors, xdg-open, udisksctl, umount) are stand-ins that
 # only note their arguments in target/look-launched.log, so nothing opens on the user's screen
@@ -38,6 +40,7 @@ wait_s=3
 res=1200x800
 keys=
 exec_cmd=
+before_cmd=
 config=
 while (($#)); do
   case $1 in
@@ -46,6 +49,7 @@ while (($#)); do
     -s) res=$2; shift 2 ;;
     -k) keys=$2; shift 2 ;;
     -x) exec_cmd=$2; shift 2 ;;
+    -b) before_cmd=$2; shift 2 ;;
     -c) config=$root/target/fixture/config; shift ;;
     --) shift; break ;;
     *) break ;;
@@ -56,11 +60,13 @@ bin=${TOCA_BIN:-$root/target/debug/toca}
 run=$(mktemp -d -t toca-look-XXXXXX)
 chmod 700 "$run"
 sway_pid=
+before_pid=
 kbd_pid=
 ptr_pid=
 cleanup() {
   exec 3>&- 2>/dev/null
   [[ -n $ptr_pid ]] && kill "$ptr_pid" 2>/dev/null
+  [[ -n $before_pid ]] && kill "$before_pid" 2>/dev/null
   [[ -n $kbd_pid ]] && kill "$kbd_pid" 2>/dev/null
   [[ -n $sway_pid ]] && kill "$sway_pid" 2>/dev/null && wait "$sway_pid" 2>/dev/null
   rm -rf "$run"
@@ -223,6 +229,13 @@ chmod +x "$run/bin/lsblk"
 # The session's runtime folder is the private one too, where cloud accounts are mounted.
 mkdir -p "$root/target/look-state"
 ln -sfn "${XDG_STATE_HOME:-$HOME/.local/state}/omarchy" "$root/target/look-state/omarchy"
+if [[ -n $before_cmd ]]; then
+  env -u DISPLAY -u HYPRLAND_INSTANCE_SIGNATURE WAYLAND_DISPLAY="$sock" XDG_RUNTIME_DIR="$run" \
+    DBUS_SESSION_BUS_ADDRESS=disabled: GDK_BACKEND=wayland GTK_A11Y=none NO_AT_BRIDGE=1 \
+    bash -c "$before_cmd" >"$run/before.log" 2>&1 &
+  before_pid=$!
+  sleep 1.5
+fi
 env -u DISPLAY -u HYPRLAND_INSTANCE_SIGNATURE WAYLAND_DISPLAY="$sock" XDG_CURRENT_DESKTOP=sway \
   XDG_CACHE_HOME="$run/cache" XDG_DATA_HOME="$root/target/look-data" \
   XDG_STATE_HOME="$root/target/look-state" PATH="$run/bin:$PATH" TOCA_MOUNTINFO="$mountinfo" XDG_RUNTIME_DIR="$run" \
