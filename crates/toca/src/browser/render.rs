@@ -119,6 +119,18 @@ impl Render for Browser {
             .on_action(cx.listener(|this, _: &ExtendNext, _, cx| this.extend(this.columns.max(1) as isize, cx)))
             .on_action(cx.listener(|this, _: &ExtendPrev, _, cx| this.extend(-(this.columns.max(1) as isize), cx)))
             .on_action(cx.listener(|this, _: &SelectAll, _, cx| this.choose_all(cx)))
+            .on_action(cx.listener(|this, _: &ExtendFirst, _, cx| this.extend_to(0, cx)))
+            .on_action(cx.listener(|this, _: &ExtendLast, _, cx| this.extend_to(usize::MAX, cx)))
+            .on_action(cx.listener(|this, _: &ExtendLeft, _, cx| {
+                if this.columns > 1 {
+                    this.extend(-1, cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ExtendRight, _, cx| {
+                if this.columns > 1 {
+                    this.extend(1, cx)
+                }
+            }))
             .on_action(cx.listener(|this, _: &SelectPrev, _, cx| this.step(-(this.columns.max(1) as isize), cx)))
             // Sideways only means something between the tiles of the grid.
             .on_action(cx.listener(|this, _: &SelectLeft, _, cx| {
@@ -168,8 +180,9 @@ impl Render for Browser {
                 this.trash(paths, cx);
             }))
             .on_action(cx.listener(|this, _: &Rename, window, cx| {
-                if let Some(path) = this.selected_paths().pop() {
-                    this.start_rename(path, window, cx);
+                // A name is for one file: with several selected, there's no telling which.
+                if let [path] = this.selected_paths().as_slice() {
+                    this.start_rename(path.clone(), window, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &CutFiles, _, cx| {
@@ -188,14 +201,13 @@ impl Render for Browser {
             .on_action(cx.listener(|this, _: &Undo, _, cx| this.undo(cx)))
             .on_action(cx.listener(|this, _: &NewFolder, window, cx| this.new_folder(window, cx)))
             .on_action(cx.listener(|this, _: &EditLocation, window, cx| this.edit_location(window, cx)))
-            .on_action(cx.listener(|this, _: &CopyPath, _, cx| {
-                let path = this.selected_entry().map_or_else(|| this.dir.clone(), |e| e.path.clone());
-                this.copy_text(path.display().to_string(), "Copied the path", cx);
-            }))
+            .on_action(cx.listener(|this, _: &CopyPath, _, cx| this.copy_paths(cx)))
             .on_action(cx.listener(|this, _: &Find, window, cx| this.open_search(window, cx)))
             .on_action(cx.listener(|this, _: &CloseSearch, _, cx| {
                 if this.search.is_some() {
                     this.close_search(cx);
+                } else if this.picking.is_none() && !this.chosen.is_empty() {
+                    this.deselect(cx);
                 } else if this.picking.is_some() {
                     // Escape in the chooser closes it, which the window around the view does.
                     cx.propagate();

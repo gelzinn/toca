@@ -3,8 +3,10 @@
 use super::*;
 
 impl Browser {
-    /// What the mouse does to an entry, in every view: a click selects it, a double click opens
-    /// it, the middle button or Ctrl opens a folder in a new tab, the right one shows its menu.
+    /// What the mouse does to an entry, in every view: a click selects it, with Ctrl adds it to
+    /// the selection or takes it out, with Shift selects the rows from the last one clicked; a
+    /// double click opens it, the middle button opens a folder in a new tab, and the right one
+    /// shows the menu for it, or for all those selected when it's one of them.
     pub(super) fn item_events(item: Stateful<Div>, ix: usize, cx: &mut Context<Self>) -> Stateful<Div> {
         item.on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
             // The list around the entry would take the click as one on its empty space.
@@ -40,7 +42,9 @@ impl Browser {
             MouseButton::Right,
             cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                 cx.stop_propagation();
-                this.select(ix, cx);
+                if !this.is_selected(ix) || this.chosen.is_empty() {
+                    this.select(ix, cx);
+                }
                 this.open_menu(event.position, true, window, cx);
             }),
         )

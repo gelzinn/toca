@@ -26,12 +26,14 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
     (
         "Files",
         &[
+            ("Ctrl+Click  Shift+Click", "Select several"),
+            ("Shift+Arrows  Ctrl+A", "Select several, or all"),
             ("F2", "Rename"),
             ("Delete", "Move to the trash"),
             ("Ctrl+X  Ctrl+C  Ctrl+V", "Cut, copy, paste"),
             ("Ctrl+Z", "Undo"),
             ("Ctrl+Shift+N", "New folder"),
-            ("Esc", "Stop a copy"),
+            ("Esc", "Let go of the selection, or stop a copy"),
         ],
     ),
     (
@@ -54,7 +56,7 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
         &[
             ("Ctrl+Alt+T", "Terminal here"),
             ("Ctrl+Alt+E", "Open the folder in an editor"),
-            ("Ctrl+Shift+C", "Copy the path"),
+            ("Ctrl+Shift+C", "Copy the paths"),
         ],
     ),
     ("toca", &[("?  F1", "This sheet"), ("Ctrl+Q", "Quit")]),

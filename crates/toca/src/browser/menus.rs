@@ -118,6 +118,11 @@ impl Browser {
             menu.entry(label, Some("Esc"), |this, _, cx| this.ops.update(cx, |ops, _| ops.stop()));
             menu.separator();
         }
+        let several = self.selected_paths();
+        if on_entry && several.len() > 1 {
+            self.several_menu(&mut menu, several);
+            return self.show_menu(menu, position, Anchor::TopLeft, window, cx);
+        }
         let entry = if on_entry { self.selected_entry().cloned() } else { None };
         match entry {
             Some(entry) => {
@@ -222,6 +227,26 @@ impl Browser {
             }
         }
         self.show_menu(menu, position, Anchor::TopLeft, window, cx);
+    }
+
+    /// The menu for several entries selected at once: what can be done to all of them.
+    fn several_menu(&self, menu: &mut MenuBuilder, paths: Vec<PathBuf>) {
+        menu.entry(format!("Open {} Items", paths.len()), Some("Enter"), |this, _, cx| this.open_selected(cx));
+        menu.separator();
+        let changeable = !paths.iter().any(|p| trash::is_in_trash(p));
+        if changeable {
+            let paths = paths.clone();
+            menu.entry("Cut", Some("Ctrl+X"), move |this, _, cx| this.put_on_clipboard(Mode::Move, paths.clone(), cx));
+        }
+        let copied = paths.clone();
+        menu.entry("Copy", Some("Ctrl+C"), move |this, _, cx| this.put_on_clipboard(Mode::Copy, copied.clone(), cx));
+        if changeable {
+            menu.separator();
+            let paths = paths.clone();
+            menu.entry("Move to Trash", Some("Delete"), move |this, _, cx| this.trash(paths.clone(), cx));
+        }
+        menu.separator();
+        menu.entry("Copy Paths", Some("Ctrl+Shift+C"), |this, _, cx| this.copy_paths(cx));
     }
 
     pub(super) fn show_menu(

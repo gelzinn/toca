@@ -29,6 +29,13 @@ impl Browser {
         };
         let last = self.visible.len().checked_sub(1);
         self.selected = last.map(|last| found.unwrap_or(0).min(last));
+        // A row selected by name was chosen, as the file just pasted or the folder come back
+        // from: Ctrl and a click add to it. The first row, selected on arrival, wasn't.
+        match (&focus, found) {
+            (Focus::Name(_), Some(ix)) => self.anchor = Some(self.entries[self.visible[ix]].path.clone()),
+            (Focus::First, _) => self.anchor = None,
+            _ => {}
+        }
         // The list is showing search results, which a reload of the folder doesn't move. A
         // re-read of the same folder only scrolls if the selection went out of sight.
         if let Some(ix) = self.selected
@@ -85,7 +92,7 @@ impl Browser {
         }
     }
 
-    /// Whether row `ix` shows as selected: picked, in a chooser that picks several, or else the
+    /// Whether row `ix` shows as selected: among those picked with Ctrl or Shift, or else the
     /// selected row.
     pub(super) fn is_selected(&self, ix: usize) -> bool {
         if self.chosen.is_empty() {
@@ -139,6 +146,111 @@ impl Browser {
         cx.notify();
     }
 
+    /// Whether several rows can be selected at once: always in the file manager, and in a
+    /// chooser when the program asked for several. The drives are one at a time.
+    pub(super) fn picks_many(&self) -> bool {
+        self.computer.is_none() && self.picking.as_ref().is_none_or(|picking| picking.multiple)
+    }
+
+    /// Whether `entry` can join a selection of several: anything in the file manager, and in a
+    /// chooser what it picks, a folder when it picks folders and a file otherwise.
+    fn choosable(&self, entry: &Entry) -> bool {
+        match &self.picking {
+            None => true,
+            Some(picking) => entry.is_dir() == picking.folders && self.pickable(entry),
+        }
+    }
+
+    /// Ctrl and a click: row `ix` joins the selection, or leaves it. A row selected before,
+    /// by a click or the keys, stays selected with it; the first row, selected when the folder
+    /// opened, doesn't. Letting go of the last one leaves nothing selected.
+    pub(super) fn toggle_chosen(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(path) = self.row_entry(ix).filter(|e| self.choosable(e)).map(|e| e.path.clone()) else { return };
+        if self.chosen.is_empty()
+            && let Some(before) = self
+                .selected_entry()
+                .filter(|e| self.choosable(e) && self.anchor.as_ref() == Some(&e.path))
+                .map(|e| e.path.clone())
+        {
+            self.chosen.push(before);
+        }
+        match self.chosen.iter().position(|picked| *picked == path) {
+            Some(at) => {
+                self.chosen.remove(at);
+            }
+            None => self.chosen.push(path.clone()),
+        }
+        self.anchor = Some(path);
+        if self.chosen.is_empty() {
+            self.deselect(cx);
+        } else {
+            self.place_cursor(ix, cx);
+        }
+    }
+
+    /// Shift and a click, or an arrow: the selection is every row from the last one clicked
+    /// to row `ix`.
+    pub(super) fn choose_range(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let ix = ix.min(self.row_count().saturating_sub(1));
+        let from = self.anchor.as_ref().and_then(|anchor| self.row_of(anchor)).or(self.selected_row()).unwrap_or(ix);
+        // The range starts where the selection did, for the next Shift to grow from.
+        if self.anchor.is_none() {
+            self.anchor = self.row_entry(from).map(|e| e.path.clone());
+        }
+        let rows = from.min(ix)..=from.max(ix);
+        self.chosen =
+            rows.filter_map(|row| self.row_entry(row)).filter(|e| self.choosable(e)).map(|e| e.path.clone()).collect();
+        self.place_cursor(ix, cx);
+    }
+
+    /// Shift and an arrow: the range grows or shrinks by `delta` rows, or tiles in the grid.
+    pub(super) fn extend(&mut self, delta: isize, cx: &mut Context<Self>) {
+        if !self.picks_many() {
+            return self.step(delta, cx);
+        }
+        let last = self.row_count().saturating_sub(1) as isize;
+        let next = self.selected_row().map_or(0, |row| row as isize + delta);
+        self.choose_range(next.clamp(0, last) as usize, cx);
+    }
+
+    /// Shift and Home or End: the range runs to the first row or the last.
+    pub(super) fn extend_to(&mut self, ix: usize, cx: &mut Context<Self>) {
+        if self.picks_many() {
+            self.choose_range(ix, cx);
+        } else {
+            self.select(ix, cx);
+        }
+    }
+
+    /// Ctrl+A: everything listed that can be selected.
+    pub(super) fn choose_all(&mut self, cx: &mut Context<Self>) {
+        if !self.picks_many() {
+            return;
+        }
+        self.chosen = (0..self.row_count())
+            .filter_map(|row| self.row_entry(row))
+            .filter(|e| self.choosable(e))
+            .map(|e| e.path.clone())
+            .collect();
+        cx.notify();
+    }
+
+    pub(super) fn row_of(&self, path: &Path) -> Option<usize> {
+        match self.results() {
+            Some(search) => search.hits.iter().position(|hit| hit.entry.path == path),
+            None => self.visible.iter().position(|&i| self.entries[i].path == path),
+        }
+    }
+
+    /// What the keys and the menu act on: the rows picked with Ctrl or Shift, or else the
+    /// selected one.
+    pub(super) fn selected_paths(&self) -> Vec<PathBuf> {
+        if !self.chosen.is_empty() {
+            return self.chosen.clone();
+        }
+        self.selected_entry().map(|e| vec![e.path.clone()]).unwrap_or_default()
+    }
+
     /// With nothing selected, the keys start from the first entry, or the last going back.
     pub(super) fn step(&mut self, delta: isize, cx: &mut Context<Self>) {
         let last = self.row_count().saturating_sub(1) as isize;
@@ -151,6 +263,9 @@ impl Browser {
     }
 
     pub(super) fn open_selected(&mut self, cx: &mut Context<Self>) {
+        if self.picking.is_none() && self.chosen.len() > 1 {
+            return self.open_chosen(cx);
+        }
         if let Some(drive) = self.selected_drive() {
             let mount = drive.mount.clone();
             self.navigate(mount, cx);
@@ -163,6 +278,23 @@ impl Browser {
             cx.emit(BrowserEvent::Chosen(entry.path));
         } else if let Err(error) = launch::open(&entry.path) {
             self.flash(format!("Couldn't open {}: {error}", entry.name), cx);
+        }
+    }
+
+    /// Several selected open together: each file in its program, and each folder in a tab of
+    /// its own behind this one. So many that it's likely a slip open nothing.
+    fn open_chosen(&mut self, cx: &mut Context<Self>) {
+        const AT_ONCE: usize = 20;
+        if self.chosen.len() > AT_ONCE {
+            return self.flash(format!("Select {AT_ONCE} or fewer to open them together"), cx);
+        }
+        for path in self.chosen.clone() {
+            if path.is_dir() {
+                cx.emit(BrowserEvent::OpenInNewTab(path));
+            } else if let Err(error) = launch::open(&path) {
+                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                self.flash(format!("Couldn't open {name}: {error}"), cx);
+            }
         }
     }
 

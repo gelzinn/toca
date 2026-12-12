@@ -60,10 +60,6 @@ impl Browser {
         allowed
     }
 
-    pub(super) fn selected_paths(&self) -> Vec<PathBuf> {
-        self.selected_entry().map(|e| vec![e.path.clone()]).unwrap_or_default()
-    }
-
     pub(super) fn trash(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
         if !self.may_change_files(cx) {
             return;
@@ -167,6 +163,17 @@ impl Browser {
         if let Err(error) = result {
             self.flash(format!("Couldn't open {what}: {error}"), cx);
         }
+    }
+
+    /// The paths of those selected, a line each, or the folder's with none.
+    pub(super) fn copy_paths(&mut self, cx: &mut Context<Self>) {
+        let paths = self.selected_paths();
+        let message = if paths.len() > 1 { "Copied the paths" } else { "Copied the path" };
+        let text = match paths.is_empty() {
+            true => self.dir.display().to_string(),
+            false => paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join("\n"),
+        };
+        self.copy_text(text, message, cx);
     }
 
     pub(super) fn copy_text(&mut self, text: String, message: &'static str, cx: &mut Context<Self>) {

@@ -9,6 +9,21 @@ impl Browser {
         (self.filter != Filter::All).then(|| self.filter.label().to_string()).or_else(|| self.pick_narrowing())
     }
 
+    /// With several selected, how many and what they hold: files by their size, and folders
+    /// once counted.
+    fn several_line(&self) -> Option<String> {
+        if self.chosen.is_empty() {
+            return None;
+        }
+        let chosen: HashSet<&Path> = self.chosen.iter().map(PathBuf::as_path).collect();
+        let size: u64 = (0..self.row_count())
+            .filter_map(|row| self.row_entry(row))
+            .filter(|e| chosen.contains(e.path.as_path()))
+            .map(|e| if e.is_dir() { self.folder_sizes.get(&e.path).copied().unwrap_or(0) } else { e.size })
+            .sum();
+        Some(format!("{} selected  ·  {}", self.chosen.len(), fmt::size(size)))
+    }
+
     pub(super) fn render_status(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<Theme>();
         let left = match self.results() {
@@ -74,6 +89,9 @@ impl Browser {
         let right =
             job.as_ref().map(|(line, _)| line.clone().into()).or(notice).or(drive.map(Into::into)).unwrap_or_else(
                 || {
+                    if let Some(several) = self.several_line() {
+                        return several.into();
+                    }
                     self.selected_entry()
                         .map(|e| match self.results() {
                             Some(_) => e.path.strip_prefix(&self.dir).unwrap_or(&e.path).display().to_string(),

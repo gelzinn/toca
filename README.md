@@ -20,6 +20,10 @@ sidebar of places, driven from the keyboard, following the desktop's theme as it
   of the List and Grid views. Folders and files are ordered together, so the newest file comes
   first by date; by type, folders come first. The window keeps the view, the columns, the
   icon size and the order for next time.
+- **Several at once.** Ctrl and a click adds a file to the selection or takes it out, Shift and
+  a click or an arrow selects everything from the last one clicked, and Ctrl+A selects the
+  whole folder. Delete, cut, copy, Copy Path and the right-click menu act on all of them; the
+  status bar says how many and how much they hold, and Esc lets them go.
 - **An address bar.** Each step of the path is a button; a click anywhere else in the bar
   turns it into the full path, selected, to copy or to replace with where to go (`~`, `..`
   and paths of files work too).
@@ -62,12 +66,14 @@ sidebar of places, driven from the keyboard, following the desktop's theme as it
 | Ctrl+L, Alt+D, click the address bar | Type a path, or copy this one |
 | `/`, Ctrl+F | Find files below this folder |
 | Alt+Enter | Show a search result in its folder |
+| Ctrl+click, Shift+click | Add one to the selection, or select from the last one clicked |
+| Shift+arrows, Shift+Home, Shift+End, Ctrl+A | Select several from the keyboard, or all |
 | F2 | Rename |
 | Delete | Move to the trash |
 | Ctrl+X, Ctrl+C, Ctrl+V | Cut, copy, paste |
 | Ctrl+Z | Undo |
 | Ctrl+Shift+N | New folder |
-| Esc | Stop a copy |
+| Esc | Let go of the selection, or stop a copy |
 | Ctrl+1, Ctrl+2, Ctrl+3 | List, details, grid |
 | Ctrl+=, Ctrl+-, Ctrl+0 | Larger, smaller, usual icons |
 | Space, F3 | Show or hide the preview |
@@ -78,7 +84,7 @@ sidebar of places, driven from the keyboard, following the desktop's theme as it
 | Ctrl+Tab, Ctrl+Shift+Tab | Next and previous tab |
 | Ctrl+Alt+T | Terminal here |
 | Ctrl+Alt+E | Open the folder in an editor |
-| Ctrl+Shift+C | Copy the path |
+| Ctrl+Shift+C | Copy the path, or a line for each selected |
 | Ctrl+Q | Quit |
 
 ## Install
