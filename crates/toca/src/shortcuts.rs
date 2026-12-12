@@ -38,6 +38,7 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
             ("Ctrl+Z", "Undo"),
             ("Ctrl+Shift+N", "New folder"),
             ("Ctrl+D", "Bookmark the folder"),
+            ("Ctrl+I", "Properties"),
             ("Esc", "Let go of the selection, or stop a copy"),
         ],
     ),
@@ -49,7 +50,8 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
             ("Space  F3", "Show or hide the preview"),
             ("Ctrl+H", "Hidden and git-ignored files"),
             ("F5", "Reload"),
-            ("Shift+F10", "Menu"),
+            ("Ctrl+Shift+F  S  O", "Filter, sort and view menus"),
+            ("Ctrl+M  Shift+F10", "The right-click menu"),
         ],
     ),
     (
@@ -64,7 +66,7 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
             ("Ctrl+Shift+C", "Copy the paths"),
         ],
     ),
-    ("toca", &[("?  F1", "This sheet"), ("Ctrl+Q", "Quit")]),
+    ("toca", &[("Ctrl+,", "Settings"), ("?  F1", "This sheet"), ("Ctrl+Q", "Quit")]),
 ];
 
 pub struct Shortcuts {
