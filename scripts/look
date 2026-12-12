@@ -166,6 +166,8 @@ for kind in ${LOOK_ACCOUNTS:-}; do echo "$kind $kind signed" >>"$added"; done
 # gdrive's trash, a file a line: its size, a tab, and where it was, two of them at one path as
 # Drive allows. toca reaches it only with --drive-trashed-only, which the stub insists on, as the
 # real one would list the files in use. LOOK_TRASH=fails has it out of reach.
+# A folder copied or moved from one account to another goes between the stand-ins' folders;
+# LOOK_CARRY=fails has the destination full.
 trash=$run/trash
 {
   printf '%s\t%s\n' 2048 'Fotos/praia.jpg' 4096 'Fotos/praia (cópia).jpg' -1 'Notas de reunião' \
@@ -184,6 +186,13 @@ if [ -n "${RCLONE_RESULT+set}" ]; then
   esac
 fi
 [ "${LOOK_RCLONE:-}" = missing ] && exit 127
+# Where `name:path` of a made-up account is: in the folder its mount stand-in made.
+local_of() {
+  point=$(awk -v dev="${1%%:*}:" '$8 == "fuse.rclone" && $9 == dev { print $5 }' "@MOUNTINFO@" | tail -n 1 | sed 's/\\040/ /g')
+  [ -n "$point" ] && printf '%s/%s' "$point" "${1#*:}"
+}
+# Whether `$1` names a place in an account rather than a local path.
+remote() { case $1 in /*) return 1 ;; *:*) return 0 ;; *) return 1 ;; esac; }
 ask() {
   printf '{"State":"%s","Option":{"Name":"%s","Help":"%s","DefaultStr":"%s","Type":"string"},"Error":"","Result":""}\n' \
     "$1" "$2" "$3" "${4:-}"
@@ -260,7 +269,10 @@ config)
   esac ;;
 lsjson)
   # Where a file is in Drive: its id, from which toca makes the address of its page there.
+  # Asked of something that isn't there, rclone says so and exits 3.
   case " $* " in *" --stat "*)
+    there=$(local_of "$2")
+    [ -n "$there" ] && [ ! -e "$there" ] && { echo "ERROR : directory not found" >&2; exit 3; }
     printf '{"Path":"%s","Name":"%s","Size":0,"IsDir":false,"ID":"1LookFileId_x-9"}\n' "${2#*:}" "${2##*/}"
     exit 0 ;;
   esac
@@ -283,14 +295,45 @@ delete)
   mv "@TRASH@.left" "@TRASH@" ;;
 cleanup) [ "$2" = gdrive: ] && : >"@TRASH@" ;;
 copyto)
+  if remote "$2" && remote "$3"; then
+    # A file from one account to another.
+    from=$(local_of "$2"); to=$(local_of "$3")
+    mkdir -p "$(dirname "$to")" && cp "$from" "$to"
+    size=$(stat -c %s "$to")
+    printf '{"level":"info","msg":"stats","stats":{"bytes":%s,"totalBytes":%s}}\n' "$size" "$size" >&2
+    exit 0
+  fi
   # A Google document, which the mount gives as an empty file, comes down whole.
   for dest; do :; done
   mkdir -p "$(dirname "$dest")" && printf '%%PDF-1.4 made by look\n' >"$dest" ;;
+size)
+  there=$(local_of "$2")
+  find "$there" -type f -printf '%s\n' | awk '{ n++; b += $1 } END { printf "{\"count\":%d,\"bytes\":%d}\n", n, b }' ;;
+move | moveto)
+  # What reached the destination leaves the source; a folder's empty folders go with it, the
+  # folder itself stays for rmdir.
+  from=$(local_of "$2")
+  if [ -d "$from" ]; then
+    find "$from" -mindepth 1 -type f -delete && find "$from" -mindepth 1 -type d -empty -delete
+  else
+    rm -f "$from"
+  fi ;;
+rmdir) rmdir "$(local_of "$2")" ;;
+purge | deletefile) rm -rf "$(local_of "$2")" ;;
 lsf)
   dir="$XDG_RUNTIME_DIR/toca/cloud/Google Drive"
   [ "$2" = fotos: ] && dir="$XDG_RUNTIME_DIR/toca/cloud/OneDrive"
   [ -d "$dir" ] && ls -p "$dir" ;;
 copy)
+  if remote "$2"; then
+    # A folder from one account to another, with how far it's got as rclone logs it.
+    [ "${LOOK_CARRY:-}" = fails ] && { echo '{"level":"error","msg":"Failed to copy: insufficient_space"}' >&2; exit 1; }
+    from=$(local_of "$2"); to=$(local_of "$3")
+    mkdir -p "$to" && cp -r "$from/." "$to/"
+    size=$(find "$to" -type f -printf '%s\n' | awk '{ b += $1 } END { print b + 0 }')
+    printf '{"level":"info","msg":"stats","stats":{"bytes":%s,"totalBytes":%s}}\n' "$size" "$size" >&2
+    exit 0
+  fi
   if [ "${LOOK_COPY:-}" = fails ]; then
     echo "ERROR : googleapi: Error 403: The user's Drive storage quota has been exceeded., storageQuotaExceeded" >&2
     exit 1

@@ -61,7 +61,7 @@ window, it moves to the core.
 | `places`, `drives`, `mounts` | The sidebar's places and bookmarks, the drives, and the mount table |
 | `thumbnails`, `preview`, `facts` | Thumbnails in the shared cache, what the preview and the properties show |
 | `git`, `launch`, `chooser`, `shown` | Git's state, handing files to other programs, the portal's requests, and what other programs ask to be shown |
-| `cloud`, `sign_in`, `cloud_trash` | Cloud accounts through rclone: which it has, what each may do, whether its sign-in works, and mounting each as a drive; adding one, or signing it in again, through rclone's questions; what an account's trash holds, and deleting from it for good |
+| `cloud`, `sign_in`, `cloud_trash`, `cloud_transfer` | Cloud accounts through rclone: which it has, what each may do, whether its sign-in works, and mounting each as a drive; adding one, or signing it in again, through rclone's questions; what an account's trash holds, and deleting from it for good; copying or moving from one account to another |
 | `keep` | Folders kept in a cloud account: the list, the user's systemd timer for each, and the runs (`toca --keep`) that copy what's new |
 | `address`, `fmt` | Paths as the address bar shows them, and sizes and dates in words |
 | `settings`, `layout`, `sidebar`, `theme`, `store` | What's remembered, the Omarchy theme, and where it's all kept |

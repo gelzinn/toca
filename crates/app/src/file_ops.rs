@@ -295,15 +295,25 @@ impl FileOps {
         let sources: Vec<PathBuf> = done.placed.iter().map(|(from, _)| from.clone()).collect();
         let moved = done.placed.clone();
         let verb = if mode == Mode::Move { "Moved" } else { "Copied" };
-        let mut message = match (&error, placed.is_empty()) {
-            (None, true) => "Nothing to do: the files are already here".to_string(),
-            (None, false) => format!("{verb} {}: Ctrl+Z undoes it", items(&sources)),
-            (Some(e), _) if e.kind() == std::io::ErrorKind::Interrupted => match placed.len() {
+        // A move between cloud accounts left its originals in the service's trash, which toca
+        // can't take them back out of: there's nothing for Ctrl+Z to put back.
+        let between = done.between.clone();
+        let undoable = !(mode == Mode::Move && between.is_some());
+        let mut message = match (&error, placed.is_empty(), &between) {
+            (None, true, _) => "Nothing to do: the files are already here".to_string(),
+            (None, false, Some(between)) if mode == Mode::Move => {
+                format!("Moved {} to {}; the originals are in {}'s trash", items(&sources), between.to, between.from)
+            }
+            (None, false, _) => format!("{verb} {}: Ctrl+Z undoes it", items(&sources)),
+            (Some(e), _, _) if e.kind() == std::io::ErrorKind::Interrupted => match placed.len() {
                 0 => "Stopped".to_string(),
                 n => format!("Stopped after {n} of them"),
             },
-            (Some(e), _) => format!("Couldn't finish: {e}"),
+            (Some(e), _, _) => format!("Couldn't finish: {e}"),
         };
+        if let Some(between) = between.as_ref().filter(|between| between.stayed) {
+            message.push_str(&format!("; some files weren't the same there and stayed in {}", between.from));
+        }
         if done.skipped > 0 {
             message.push_str(&format!("; skipped {} special files", done.skipped));
         }
@@ -312,7 +322,7 @@ impl FileOps {
             Some(Partial::Trashed(_)) => message.push_str("; the unfinished copy went to the trash"),
             None => {}
         }
-        if !done.placed.is_empty() || !done.trashed.is_empty() {
+        if undoable && (!done.placed.is_empty() || !done.trashed.is_empty()) {
             self.remember(Undo::Transferred { mode, done });
         }
         self.tell(message, cx);

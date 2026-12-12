@@ -412,7 +412,7 @@ fn in_drive(path: &Path) -> Option<(String, String)> {
 }
 
 /// What rclone's complaint comes to, in words of toca's own.
-fn said_back(stderr: &str, otherwise: &'static str) -> &'static str {
+pub(crate) fn said_back(stderr: &str, otherwise: &'static str) -> &'static str {
     match classify_failure(stderr) {
         Status::SignedOut => "the sign-in expired: sign in again in Settings",
         Status::Unreachable => "couldn't reach the service",

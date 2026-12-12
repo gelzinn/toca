@@ -214,6 +214,9 @@ tabs; holding the gear down opens a quick menu of them instead.
   into rclone's cache rather than into your folders. From the pane or the file's menu, Download
   keeps a copy in Downloads, and Open in Google Drive shows it on Drive's site, Google's
   documents included.
+  Files and folders cut or copied in one account and pasted in another go straight from one
+  service to the other through rclone, with how far that's got in the status bar: a move copies
+  first, then takes away only what's the same there, into the first service's trash.
   An account signed in again with leave to change files, or only to see them, is mounted again
   to match.
   An account in trouble, one that stopped answering or that the service is turning away, gets

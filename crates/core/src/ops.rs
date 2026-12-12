@@ -181,6 +181,17 @@ pub struct Done {
     /// The unfinished copy an error or a stop left, moved to the trash so the folder doesn't
     /// keep half of it; still at its place when even that failed.
     pub partial: Option<Partial>,
+    /// What went from one cloud account to another, which rclone carried: their names, and
+    /// whether a move left something behind. Its originals are in the service's trash, which
+    /// toca can't take them back out of.
+    pub between: Option<Between>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Between {
+    pub from: String,
+    pub to: String,
+    pub stayed: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -212,7 +223,10 @@ pub fn transfer(
     let renamed = |source: &PathBuf| {
         mode == Mode::Move && fs::symlink_metadata(source).is_ok_and(|meta| Some(meta.dev()) == dest_drive)
     };
-    let total = sources.iter().filter(|source| !renamed(source)).map(|source| tree_size(source)).sum();
+    // rclone counts what goes between accounts itself, without a walk through the mount.
+    let carried = |source: &PathBuf| crate::cloud_transfer::between(source, dest);
+    let total =
+        sources.iter().filter(|source| !renamed(source) && !carried(source)).map(|source| tree_size(source)).sum();
     let mut state = Progress { done: 0, total };
     progress(&state);
     for source in sources {
@@ -227,6 +241,27 @@ pub fn transfer(
         }
         if mode == Mode::Move && source.parent() == Some(dest) {
             continue;
+        }
+        if carried(source) {
+            let (done_before, total_before) = (state.done, state.total);
+            let mut heard = |copied: u64, of: u64| {
+                state.done = done_before + copied;
+                state.total = total_before + of;
+                progress(&state);
+            };
+            match crate::cloud_transfer::carry(mode, source, dest, cancel, &mut heard) {
+                Ok(carried) => {
+                    let between = done.between.get_or_insert(Between {
+                        from: carried.from.clone(),
+                        to: carried.to.clone(),
+                        stayed: false,
+                    });
+                    between.stayed |= carried.stayed;
+                    done.placed.push((source.clone(), carried.target));
+                    continue;
+                }
+                Err(error) => return (done, Some(error)),
+            }
         }
         let target = free_name(dest, &name);
         let copied = match mode {
