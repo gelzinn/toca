@@ -46,10 +46,13 @@ The version is the workspace's, in the root `Cargo.toml`. From a clean tree at t
 release, tag it and pack it:
 
 ```sh
-git tag v0.1.0 && git push origin v0.1.0
+git tag v0.2.0 && git push origin v0.2.0
 scripts/package
-gh release create v0.1.0 target/package/toca-v0.1.0-linux-x86_64.tar.gz*
+gh release create v0.2.0 --title v0.2.0 --notes-file notes.md target/package/toca-v0.2.0-linux-x86_64.tar.gz*
 ```
+
+A release is titled by its tag alone. Its notes open with `# toca 0.2.0` and list what changed
+since the last one, a line each, told as what you can do now: "Browse…", "See…", "Keep…".
 
 `scripts/package` makes `target/package/toca-v<version>-linux-<arch>.tar.gz` and its `.sha256`:
 the binary, its launcher entry, icon and portal file, `install`, the README and the license.
