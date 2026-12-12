@@ -194,6 +194,12 @@ pub fn holds(path: &std::path::Path) -> bool {
     crate::mounts::Table::read().at(path).is_some_and(|mount| crate::mounts::is_cloud(&mount.fs_type))
 }
 
+/// Whether rclone hears from the account's service what changed in it, which keeps the
+/// folders it has listed up to date: Google Drive, OneDrive and Dropbox tell it.
+fn reports_changes(remote: &Remote) -> bool {
+    matches!(remote.kind.as_str(), "drive" | "onedrive" | "dropbox")
+}
+
 /// The account mounted at `point`, if one is.
 pub fn mounted_at(point: &std::path::Path) -> Option<String> {
     mounted().into_iter().find(|(_, at)| at == point).map(|(name, _)| name)
@@ -221,6 +227,12 @@ pub fn mount(remote: &Remote, all: &[Remote]) -> Result<PathBuf, &'static str> {
     command.arg(&point).args(["--daemon", "--vfs-cache-mode", "full", "--devname", target.as_str()]);
     if read_only(remote) {
         command.arg("--read-only");
+    }
+    // A service that tells rclone what changed keeps the listings rclone holds fresh, so they're
+    // kept for as long as the mount runs: a folder opened once opens at once after that, rather
+    // than being fetched again once rclone's five minutes are up.
+    if reports_changes(remote) {
+        command.args(["--dir-cache-time", "1000h"]);
     }
     // The rclone left serving the mount would hold pipes open for as long as it runs: what it
     // says goes to a file, read only if the mount doesn't come up.
@@ -497,6 +509,13 @@ mod tests {
 
     fn drive(scope: Option<&str>) -> Remote {
         Remote { name: "gdrive".into(), kind: "drive".into(), scope: scope.map(String::from), drive_type: None }
+    }
+
+    #[test]
+    fn keeps_listings_where_the_service_reports_changes() {
+        assert!(reports_changes(&drive(None)));
+        assert!(reports_changes(&Remote { kind: "dropbox".into(), ..drive(None) }));
+        assert!(!reports_changes(&Remote { kind: "s3".into(), ..drive(None) }));
     }
 
     #[test]
