@@ -75,11 +75,16 @@ rm -rf "$config"
 mkdir -p "$config/gtk-3.0"
 cat >"$config/user-dirs.dirs" <<'DIRS'
 XDG_DOCUMENTS_DIR="$HOME/Documents"
-XDG_DOWNLOAD_DIR="$HOME/Downloads"
 XDG_PICTURES_DIR="$HOME/Pictures"
 XDG_VIDEOS_DIR="$HOME/Videos"
 XDG_MUSIC_DIR="$HOME/Music"
 DIRS
+# Downloads is the fixture's own: what's downloaded from a cloud account in a test lands there,
+# never in the user's.
+downloads="$(dirname "$root")/Downloads"
+rm -rf "$downloads"
+mkdir -p "$downloads"
+printf 'XDG_DOWNLOAD_DIR="%s"\n' "$downloads" >>"$config/user-dirs.dirs"
 printf 'file://%s\nfile://%s/docs/guias Guias\nfile://%s/assets\n' "$root" "$root" "$root" >"$config/gtk-3.0/bookmarks"
 
 # Dates spread out, so the Modified column shows its different forms.
