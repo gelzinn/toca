@@ -74,6 +74,13 @@ impl Browser {
         }
     }
 
+    /// Selected rows next to each other read as one block: a row joins the one above or below
+    /// when that one is selected too, with no rounded corners between them.
+    pub(super) fn join_selected(&self, row: Stateful<Div>, ix: usize) -> Stateful<Div> {
+        row.when(ix > 0 && self.is_selected(ix - 1), |row| row.rounded_t_none())
+            .when(self.is_selected(ix + 1), |row| row.rounded_b_none())
+    }
+
     /// An entry's thumbnail, or the glyph for its type in the middle of the same square. A cut
     /// entry's is faint, like a draft of it, until it's pasted.
     pub(super) fn render_icon(

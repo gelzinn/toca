@@ -55,7 +55,7 @@ impl Browser {
                     .rounded(theme.small_radius())
                     .border_1()
                     .map(|row| self.outline(row, ix, entry, &theme, cx))
-                    .when(selected, |row| row.bg(theme.selection))
+                    .when(selected, |row| self.join_selected(row, ix).bg(theme.selection))
                     .when(!selected, |row| row.hover(|row| row.bg(theme.hover)))
                     .when(entry.hidden || ignored, |row| row.opacity(0.6));
                 let icon = div().id(("drag-icon", ix)).flex_shrink_0().child(self.render_icon(
