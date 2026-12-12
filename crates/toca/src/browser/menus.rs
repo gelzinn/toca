@@ -12,6 +12,8 @@ pub(super) struct Menu {
     pub(super) corner: Anchor,
     /// One per item, `None` for separators.
     actions: Vec<Option<MenuAction>>,
+    /// The button that opened the menu, if one did, which closes it again.
+    trigger: Option<&'static str>,
     _events: gpui::Subscription,
 }
 
@@ -279,8 +281,31 @@ impl Browser {
             cx.notify();
         });
         view.read(cx).focus_handle(cx).focus(window, cx);
-        self.menu = Some(Menu { view, position, corner, actions: menu.actions, _events: events });
+        self.menu = Some(Menu { view, position, corner, actions: menu.actions, trigger: None, _events: events });
         cx.notify();
+    }
+
+    /// A press on the button `trigger`: when its menu is open, the press closes it, as a press
+    /// anywhere outside a menu does, and the click it ends must not open it again.
+    pub fn press_menu_button(&mut self, trigger: &'static str) {
+        self.closing_menu = self.menu.as_ref().filter(|menu| menu.trigger == Some(trigger)).map(|_| trigger);
+    }
+
+    /// A click on the button `trigger`: its menu opens, unless the press just closed it.
+    pub fn click_menu_button(
+        &mut self,
+        trigger: &'static str,
+        open: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.closing_menu.take() == Some(trigger) {
+            return;
+        }
+        open(self, window, cx);
+        if let Some(menu) = self.menu.as_mut() {
+            menu.trigger = Some(trigger);
+        }
     }
 
     /// Menus open under the button that asked for them.

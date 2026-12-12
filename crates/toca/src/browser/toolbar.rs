@@ -162,20 +162,13 @@ impl Browser {
             )
             .child(divider())
             .child(
-                button("filter", filtered)
+                menu_button(button("filter", filtered), "filter", Self::open_filter_menu, cx)
                     .when(filtered, |b| b.text_color(theme.accent))
-                    .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
-                        this.open_filter_menu(event.position(), window, cx)
-                    }))
                     .child(icon(icons::FILTER)),
             )
             .child({
                 let glyph = if saved.sort.descending { icons::SORTED_DOWN } else { icons::SORTED_UP };
-                button("sort", false)
-                    .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
-                        this.open_sort_menu(event.position(), window, cx)
-                    }))
-                    .child(icon(glyph))
+                menu_button(button("sort", false), "sort", Self::open_sort_menu, cx).child(icon(glyph))
             })
             .child(divider())
             .child(view_button("view-list", icons::VIEW_LIST, View::List))
@@ -183,10 +176,7 @@ impl Browser {
             .child(view_button("view-grid", icons::VIEW_GRID, View::Grid))
             .child(divider())
             .child(
-                button("view-options", false)
-                    .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
-                        this.open_options_menu(event.position(), window, cx)
-                    }))
+                menu_button(button("view-options", false), "options", Self::open_options_menu, cx)
                     .child(icon(icons::OPTIONS)),
             )
             // Last, over the pane it opens.
@@ -196,4 +186,19 @@ impl Browser {
                     .child(icon(icons::PREVIEW_PANE)),
             )
     }
+}
+
+/// A toolbar button that opens a menu under itself, and closes it when it's open.
+fn menu_button(
+    button: Stateful<Div>,
+    trigger: &'static str,
+    open: fn(&mut Browser, Point<Pixels>, &mut Window, &mut Context<Browser>),
+    cx: &Context<Browser>,
+) -> Stateful<Div> {
+    button
+        .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, _| this.press_menu_button(trigger)))
+        .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+            let at = event.position();
+            this.click_menu_button(trigger, |this, window, cx| open(this, at, window, cx), window, cx)
+        }))
 }

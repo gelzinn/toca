@@ -137,9 +137,22 @@ impl Workspace {
             .cursor_pointer()
             .text_color(theme.muted)
             .hover(|s| s.bg(theme.hover).text_color(theme.fg))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.active_browser().update(cx, |browser, _| browser.press_menu_button("preferences"))
+                }),
+            )
             .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
-                this.active_browser()
-                    .update(cx, |browser, cx| browser.open_preferences_menu(event.position(), window, cx))
+                let at = event.position();
+                this.active_browser().update(cx, |browser, cx| {
+                    browser.click_menu_button(
+                        "preferences",
+                        |browser, window, cx| browser.open_preferences_menu(at, window, cx),
+                        window,
+                        cx,
+                    )
+                })
             }))
             .child(icons::glyph(icons::SETTINGS, theme.text_size, &theme));
         div()

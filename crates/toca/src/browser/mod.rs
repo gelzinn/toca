@@ -234,6 +234,9 @@ pub struct Browser {
     sizing: Option<SizeJob>,
     _prefs: Subscription,
     menu: Option<Menu>,
+    /// The toolbar button pressed while its own menu was open: the press closes the menu, and
+    /// the click it ends doesn't open it again.
+    closing_menu: Option<&'static str>,
     ops: Entity<FileOps>,
     _ops: [gpui::Subscription; 2],
     renaming: Option<Renaming>,
@@ -303,6 +306,7 @@ impl Browser {
             sizing: None,
             _prefs: cx.observe_global::<prefs::Prefs>(|this, cx| this.apply_prefs(cx)),
             menu: None,
+            closing_menu: None,
             _ops: [
                 cx.observe(&ops, |_, _, cx| cx.notify()),
                 cx.subscribe(&ops, |this, _, event: &OpsEvent, cx| this.on_ops_event(event, cx)),
