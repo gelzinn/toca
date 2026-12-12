@@ -379,9 +379,11 @@ impl Browser {
                     }
                 }),
                 cx.observe_global::<cloud_mounts::Known>(|this, cx| {
-                    if this.computer.is_some() {
-                        cx.notify();
+                    let Some(computer) = &mut this.computer else { return };
+                    for drive in computer.drives.iter_mut().filter(|drive| drive.is_cloud()) {
+                        drive.space = cloud_mounts::space(&drive.mount, cx).or(drive.space);
                     }
+                    cx.notify();
                 }),
             ],
         };

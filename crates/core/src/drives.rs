@@ -1,13 +1,13 @@
 //! The drives the Computer view lists, and how full each one is.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     ffi::OsString,
     fs, io,
     os::fd::AsFd,
     path::{Path, PathBuf},
     process::Command,
-    sync::{LazyLock, Mutex, PoisonError, mpsc},
+    sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, PoisonError},
     thread,
     time::Duration,
 };
@@ -114,39 +114,54 @@ pub enum Measured {
     Slow,
 }
 
+/// A drive's answer, once it comes, for everyone waiting on it.
+type Answer = Arc<(Mutex<Option<Measured>>, Condvar)>;
+
 /// The drives being asked how full they are, so one that doesn't answer is waited on by one
 /// thread, however often it's asked.
-static ASKING: LazyLock<Mutex<HashSet<PathBuf>>> = LazyLock::new(Default::default);
+static ASKING: LazyLock<Mutex<HashMap<PathBuf, Answer>>> = LazyLock::new(Default::default);
+
+fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// How full the drive mounted at `mount` is, asked on a thread of its own and waited for up to
 /// `patience`. A cloud account the service is holding back, or a network share that's gone, can
-/// keep the call waiting for minutes; then it holds up nothing but that thread, and the drive
-/// isn't asked again until it answers.
+/// keep the call waiting for minutes; then it holds up nothing but that thread. Asked again
+/// meanwhile, the drive isn't asked twice: the later ask waits on the same answer.
 pub fn measure(mount: &Path, patience: Duration) -> Measured {
     measure_with(mount, patience, space)
 }
 
 fn measure_with(mount: &Path, patience: Duration, ask: fn(&Path) -> io::Result<Space>) -> Measured {
-    let asking = || ASKING.lock().unwrap_or_else(PoisonError::into_inner);
-    if !asking().insert(mount.to_path_buf()) {
-        return Measured::Slow;
+    let (answer, first) = {
+        let mut asking = locked(&ASKING);
+        match asking.get(mount) {
+            Some(answer) => (answer.clone(), false),
+            None => {
+                let answer = Answer::default();
+                asking.insert(mount.to_path_buf(), answer.clone());
+                (answer, true)
+            }
+        }
+    };
+    if first {
+        let (path, told) = (mount.to_path_buf(), answer.clone());
+        let spawned = thread::Builder::new().name("toca-statfs".into()).spawn(move || {
+            let measured = ask(&path).map_or(Measured::Failed, Measured::Space);
+            *locked(&told.0) = Some(measured);
+            told.1.notify_all();
+            locked(&ASKING).remove(&path);
+        });
+        if spawned.is_err() {
+            locked(&ASKING).remove(mount);
+            return Measured::Failed;
+        }
     }
-    let (tx, rx) = mpsc::channel();
-    let path = mount.to_path_buf();
-    let spawned = thread::Builder::new().name("toca-statfs".into()).spawn(move || {
-        let answer = ask(&path);
-        ASKING.lock().unwrap_or_else(PoisonError::into_inner).remove(&path);
-        tx.send(answer).ok();
-    });
-    if spawned.is_err() {
-        asking().remove(mount);
-        return Measured::Failed;
-    }
-    match rx.recv_timeout(patience) {
-        Ok(Ok(space)) => Measured::Space(space),
-        Ok(Err(_)) => Measured::Failed,
-        Err(_) => Measured::Slow,
-    }
+    let (slot, ready) = &*answer;
+    let waited = ready.wait_timeout_while(locked(slot), patience, |measured| measured.is_none());
+    let (measured, _) = waited.unwrap_or_else(PoisonError::into_inner);
+    measured.unwrap_or(Measured::Slow)
 }
 
 pub(crate) fn space(path: &Path) -> io::Result<Space> {
@@ -423,13 +438,19 @@ mod tests {
     }
 
     #[test]
-    fn gives_up_on_a_drive_that_doesnt_answer_and_waits_for_it_once() {
+    fn gives_up_on_a_drive_that_doesnt_answer_and_asks_it_once() {
         let mount = Path::new("/test/stuck");
         assert_eq!(measure_with(mount, Duration::from_millis(50), stuck), Measured::Slow);
-        // Still on the first ask: not asked again, however quick the ask would be.
-        assert_eq!(measure_with(mount, Duration::from_secs(2), quick), Measured::Slow);
-        thread::sleep(Duration::from_millis(600));
+        // Still on the first ask: not asked again, but waited on, so this gets its answer.
+        assert_eq!(measure_with(mount, Duration::from_secs(2), gone), Measured::Space(SPACE));
         assert_eq!(measure_with(mount, Duration::from_secs(2), quick), Measured::Space(SPACE));
+    }
+
+    #[test]
+    fn a_later_ask_gives_up_by_its_own_patience() {
+        let mount = Path::new("/test/stuck-again");
+        assert_eq!(measure_with(mount, Duration::from_millis(50), stuck), Measured::Slow);
+        assert_eq!(measure_with(mount, Duration::from_millis(50), quick), Measured::Slow);
     }
 
     #[test]

@@ -14,7 +14,7 @@ use std::{
 use gpui::{App, AppContext, Global, Task};
 use toca_core::{
     cloud::{self, Rclone, Remote, Status},
-    drives::{self, Measured},
+    drives::{self, Measured, Space},
     sidebar::{List, Sidebar},
 };
 
@@ -30,6 +30,8 @@ pub struct Known {
     pub statuses: HashMap<String, Status>,
     /// Where accounts are mounted that didn't answer when last asked how full they are.
     silent: HashSet<PathBuf>,
+    /// How full each mounted account last said it was, by where it's mounted.
+    spaces: HashMap<PathBuf, Space>,
     /// The accounts whose service is being asked how they are.
     asking: HashSet<String>,
     /// Whether the accounts in trouble are to be asked again.
@@ -88,17 +90,26 @@ pub fn trouble(point: &Path, cx: &App) -> Option<&'static str> {
     status.or_else(|| known.silent.contains(point).then_some("it isn't answering"))
 }
 
+/// How full the cloud account mounted at `point` last said it was.
+pub fn space(point: &Path, cx: &App) -> Option<Space> {
+    cx.try_global::<Known>()?.spaces.get(point).copied()
+}
+
 /// Takes what asking the account mounted at `point` how full it is came to. An answer with the
 /// space says it's fine; no answer, or one without the space, which rclone gives when the
 /// service didn't answer it, has the service asked why.
 pub fn measured(point: &Path, answer: Measured, cx: &mut App) {
     let Some(name) = account_at(point, cx) else { return };
     let answered = matches!(answer, Measured::Space(_));
-    let silent = &mut cx.global_mut::<Known>().silent;
-    if answered {
-        silent.remove(point);
-    } else {
-        silent.insert(point.to_path_buf());
+    let known = cx.global_mut::<Known>();
+    match answer {
+        Measured::Space(space) => {
+            known.silent.remove(point);
+            known.spaces.insert(point.to_path_buf(), space);
+        }
+        _ => {
+            known.silent.insert(point.to_path_buf());
+        }
     }
     match answer {
         Measured::Space(space) if let Some(status) = Status::of_space(space) => learned(&name, status, cx),

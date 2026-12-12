@@ -125,13 +125,16 @@ impl Browser {
         }));
     }
 
-    /// Takes how full the drive at `mount` is, or that it didn't say.
+    /// Takes how full the drive at `mount` is, or that it didn't say. A cloud account's is
+    /// kept with what's known of the account, which asks it again while it's in trouble, and
+    /// comes back from there.
     fn measured(&mut self, mount: PathBuf, cloud: bool, answer: drives::Measured, cx: &mut Context<Self>) {
-        if cloud {
-            cloud_mounts::measured(&mount, answer, cx);
-        }
         let Some(computer) = &mut self.computer else { return };
         computer.asking.remove(&mount);
+        if cloud {
+            cloud_mounts::measured(&mount, answer, cx);
+            return;
+        }
         match answer {
             drives::Measured::Space(space) => {
                 computer.silent.remove(&mount);
