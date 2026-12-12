@@ -128,6 +128,41 @@ printf '#!/bin/sh\necho "xdg-terminal-exec $*" >>"%s"\n[ "$1" = --print-id ] && 
   "$launched" >"$run/bin/xdg-terminal-exec"
 printf '#!/bin/sh\necho "ghostty $*" >>"%s"\n[ -z "${LOOK_GHOSTTY_FAILS:-}" ]\n' "$launched" >"$run/bin/ghostty"
 chmod +x "$run/bin/xdg-terminal-exec" "$run/bin/ghostty"
+# rclone never reaches a real account: its stand-in has three made-up ones, gdrive signed out
+# until "signed-in" is written into its config, target/look-rclone.conf, fotos signed in and
+# arquivo offline. LOOK_RCLONE=missing makes it as if rclone weren't installed, and =none
+# leaves it with no accounts. systemctl only notes what it was asked, so no test starts or
+# enables a unit of the user's.
+rclone_conf=$root/target/look-rclone.conf
+: >"$rclone_conf"
+cat >"$run/bin/rclone" <<'RCLONE'
+#!/bin/sh
+echo "rclone $*" >>"@LAUNCHED@"
+[ "${LOOK_RCLONE:-}" = missing ] && exit 127
+case "$1" in
+version) echo "rclone v1.76.0" ;;
+listremotes)
+  if [ "${LOOK_RCLONE:-}" = none ]; then echo "[]"; exit 0; fi
+  echo '[{"name":"gdrive","type":"drive","source":"file","description":""},{"name":"fotos","type":"onedrive","source":"file","description":""},{"name":"arquivo","type":"s3","source":"file","description":""}]' ;;
+config)
+  case "$2" in
+  redacted) printf '[gdrive]\ntype = drive\nscope = drive\nclient_secret = XXX\ntoken = XXX\n\n[fotos]\ntype = onedrive\ndrive_type = personal\ntoken = XXX\n\n[arquivo]\ntype = s3\nprovider = AWS\nsecret_access_key = XXX\n' ;;
+  file) printf 'Configuration file is stored at:\n%s\n' "@CONF@" ;;
+  esac ;;
+about)
+  case "$2" in
+  gdrive:)
+    if grep -q signed-in "@CONF@"; then echo '{"total":16106127360,"used":7992958976}'; exit 0; fi
+    echo "Failed to about: couldn't fetch token: invalid_grant: maybe token expired?" >&2
+    exit 1 ;;
+  fotos:) echo '{"total":5368709120,"used":1288490188}' ;;
+  *) echo 'Failed to about: dial tcp: lookup s3.amazonaws.com: no such host' >&2; exit 1 ;;
+  esac ;;
+esac
+RCLONE
+sed -i "s|@LAUNCHED@|$launched|; s|@CONF@|$rclone_conf|g" "$run/bin/rclone"
+printf '#!/bin/sh\necho "systemctl $*" >>"%s"\n' "$launched" >"$run/bin/systemctl"
+chmod +x "$run/bin/rclone" "$run/bin/systemctl"
 cat >"$run/bin/lsblk" <<'LSBLK'
 #!/bin/sh
 cat <<'JSON'
