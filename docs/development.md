@@ -53,6 +53,8 @@ gh release create v0.2.0 --title v0.2.0 --notes-file notes.md target/package/toc
 
 A release is titled by its tag alone. Its notes open with `# toca 0.2.0` and list what changed
 since the last one, a line each, told as what you can do now: "Browse…", "See…", "Keep…".
+Each line ends with the commits it came from and who made them, as `(1bc68db, eceff18,
+@gelzinn)`; GitHub links both.
 
 `scripts/package` makes `target/package/toca-v<version>-linux-<arch>.tar.gz` and its `.sha256`:
 the binary, its launcher entry, icon and portal file, `install`, the README and the license.
