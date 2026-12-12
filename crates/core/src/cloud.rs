@@ -254,6 +254,9 @@ fn mount_failure(log: &str) -> &'static str {
         "FUSE isn't working on this computer"
     } else if ["already mounted", "not empty", "busy"].iter().any(|word| said.contains(word)) {
         "its folder is in use"
+    } else if ["accessnotconfigured", "service_disabled"].iter().any(|word| said.contains(word)) {
+        // Signed in with a Google client of one's own, whose project hasn't the Drive API on.
+        "the Google Drive API isn't on in your Google Cloud project; turn it on, wait a few minutes and try again"
     } else {
         match classify_failure(&said) {
             Status::SignedOut => "the sign-in expired",
@@ -644,6 +647,10 @@ mod tests {
         assert_eq!(said("Fatal error: directory already mounted"), "its folder is in use");
         assert_eq!(said("couldn't fetch token: invalid_grant: maybe token expired?"), "the sign-in expired");
         assert_eq!(said("dial tcp: lookup www.googleapis.com: no such host"), "couldn't reach it");
+        assert!(
+            said("\"reason\": \"SERVICE_DISABLED\"\n, accessNotConfigured")
+                .starts_with("the Google Drive API isn't on")
+        );
         assert_eq!(said(""), "couldn't mount it");
     }
 
