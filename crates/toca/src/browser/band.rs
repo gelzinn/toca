@@ -21,7 +21,7 @@ impl Render for Unseen {
 }
 
 /// How far the pointer moves before a press becomes a box or a drag rather than a click.
-pub(super) const START: f32 = 6.;
+const START: f32 = 6.;
 /// The list's own padding on the left, where the first column of tiles starts.
 const PAD: f32 = 4.;
 
@@ -31,6 +31,8 @@ pub(super) struct Band {
     to: Point<Pixels>,
     /// Where the pointer is in the window, for the list to keep scrolling while it's held still.
     pointer: Point<Pixels>,
+    /// Where in the window the button went down.
+    pressed: Point<Pixels>,
     /// What stays selected whatever the box touches: what was, with Ctrl.
     kept: Vec<PathBuf>,
     /// Whether the list selects several, so a box can be drawn at all.
@@ -55,6 +57,7 @@ impl Browser {
             from,
             to: from,
             pointer: event.position,
+            pressed: event.position,
             kept: if many && event.modifiers.control { self.selected_paths() } else { Vec::new() },
             many,
             drawing: false,
@@ -82,15 +85,22 @@ impl Browser {
     }
 
     /// The button let go: the box goes, and what it selected stays selected.
-    /// The button let go: the box goes, and what it selected stays selected. A press on the
-    /// empty space that moved a little is still a click there, which lets go of the selection:
-    /// the drag the list started takes the click it would otherwise get.
-    pub(super) fn release_band(&mut self, cx: &mut Context<Self>) {
+    /// The button let go: the box goes, and what it selected stays selected. A drag started
+    /// from the list, by the box or by an entry's name, takes the click the press would have
+    /// been, as one starts once the pointer moves two pixels: let go near where it went down,
+    /// the press was that click, on the entry there or on the empty space.
+    pub(super) fn release_band(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(band) = self.band.take() else { return };
         if band.drawing {
-            cx.notify();
-        } else if self.row_at(band.from).is_none() {
-            self.deselect(cx);
+            return cx.notify();
+        }
+        let moved = event.position - band.pressed;
+        if !cx.has_active_drag() || f32::from(moved.x).hypot(f32::from(moved.y)) > START {
+            return;
+        }
+        match self.row_at(band.from) {
+            Some(ix) => self.click_entry(ix, event.modifiers, event.click_count, window, cx),
+            None => self.deselect(cx),
         }
     }
 

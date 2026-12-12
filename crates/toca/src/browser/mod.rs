@@ -16,7 +16,7 @@ use std::{
 use futures::StreamExt;
 use gpui::{
     Anchor, AnyElement, App, ClickEvent, ClipboardItem, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
-    Hsla, KeyBinding, KeyDownEvent, MouseButton, MouseDownEvent, ObjectFit, Pixels, Point, ScrollStrategy, SharedString, Stateful,
+    Hsla, KeyBinding, KeyDownEvent, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, ObjectFit, Pixels, Point, ScrollStrategy, SharedString, Stateful,
     StyledImage, Subscription, Task, UniformList, UniformListScrollHandle, Window, actions, anchored, canvas, deferred,
     div, img, prelude::*, px, relative, uniform_list,
 };

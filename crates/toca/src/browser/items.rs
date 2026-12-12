@@ -10,31 +10,14 @@ impl Browser {
     pub(super) fn item_events(item: Stateful<Div>, ix: usize, cx: &mut Context<Self>) -> Stateful<Div> {
         item.on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
             // A box drawn from this entry ends here, or files dragged from it are let go: either
-            // way the click isn't one on the entry. A press that only trembled is still a click.
-            if this.drawing_band() || moved(event) > band::START {
+            // way the click isn't one on the entry. One that only trembled is taken by the list
+            // when the button's let go.
+            if this.drawing_band() || cx.has_active_drag() {
                 return;
             }
             // The list around the entry would take the click as one on its empty space.
             cx.stop_propagation();
-            // While searching, the field keeps the keyboard, so typing goes on.
-            if this.search.is_none() {
-                this.focus.focus(window, cx);
-            }
-            let held = event.modifiers();
-            if this.picks_many() && (held.control || held.shift) {
-                if held.shift {
-                    this.choose_range(ix, cx);
-                } else {
-                    this.toggle_chosen(ix, cx);
-                }
-                return;
-            }
-            this.select(ix, cx);
-            if event.modifiers().control {
-                this.open_selected_in_new_tab(cx);
-            } else if event.click_count() >= 2 {
-                this.open_selected(cx);
-            }
+            this.click_entry(ix, event.modifiers(), event.click_count(), window, cx);
         }))
         .on_mouse_down(
             MouseButton::Middle,
@@ -53,6 +36,36 @@ impl Browser {
                 this.open_menu(event.position, true, window, cx);
             }),
         )
+    }
+
+    /// A click on the entry at `ix`, the `count`th in a row: it selects the entry, or adds it to
+    /// the selection with Ctrl or Shift where several can be, and opens it on a second click.
+    pub(super) fn click_entry(
+        &mut self,
+        ix: usize,
+        held: Modifiers,
+        count: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // While searching, the field keeps the keyboard, so typing goes on.
+        if self.search.is_none() {
+            self.focus.focus(window, cx);
+        }
+        if self.picks_many() && (held.control || held.shift) {
+            if held.shift {
+                self.choose_range(ix, cx);
+            } else {
+                self.toggle_chosen(ix, cx);
+            }
+            return;
+        }
+        self.select(ix, cx);
+        if held.control {
+            self.open_selected_in_new_tab(cx);
+        } else if count >= 2 {
+            self.open_selected(cx);
+        }
     }
 
     /// The frame around an entry: the cursor's while several are selected, so Ctrl+Space shows
@@ -131,8 +144,11 @@ impl Browser {
             .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, _, _| this.press_band(event)))
             .on_drag(band::BandDrag, |_, _, _, cx| cx.new(|_| band::Unseen))
             .on_drag_move(cx.listener(|this, event, _, cx| this.drag_band(event, cx)))
-            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| this.release_band(cx)))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.release_band(cx)))
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, event, window, cx| this.release_band(event, window, cx)))
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, event, window, cx| this.release_band(event, window, cx)),
+            )
             .child(list.track_scroll(&self.scroll).flex_1().px_1().pb_1())
             .children(self.render_band(&theme))
             .child(self.scrollbar.render(&scrolled, theme.muted))
@@ -161,17 +177,6 @@ impl Browser {
                 .child(renaming.input.clone())
                 .into_any_element(),
         )
-    }
-}
-
-/// How far the pointer went between the press and the release of a click.
-fn moved(event: &ClickEvent) -> f32 {
-    match event {
-        ClickEvent::Mouse(click) => {
-            let moved = click.up.position - click.down.position;
-            f32::from(moved.x).hypot(f32::from(moved.y))
-        }
-        _ => 0.,
     }
 }
 
