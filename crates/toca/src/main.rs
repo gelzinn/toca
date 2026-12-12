@@ -161,7 +161,6 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("alt-home", GoHome, list),
         KeyBinding::new("ctrl-h", ToggleHidden, list),
         KeyBinding::new("f5", Reload, list),
-        KeyBinding::new("ctrl-r", Reload, list),
         KeyBinding::new("ctrl-f", Find, list),
         // Bare "/" only from the list: typed into a text field, it's a character.
         KeyBinding::new("/", Find, not_typing),
@@ -177,6 +176,7 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("delete", MoveToTrash, not_typing),
         KeyBinding::new("shift-delete", DeleteForever, not_typing),
         KeyBinding::new("f2", Rename, not_typing),
+        KeyBinding::new("ctrl-r", Rename, not_typing),
         KeyBinding::new("ctrl-x", CutFiles, not_typing),
         KeyBinding::new("ctrl-c", CopyFiles, not_typing),
         KeyBinding::new("ctrl-v", PasteFiles, not_typing),

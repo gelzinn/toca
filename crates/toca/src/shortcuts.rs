@@ -28,7 +28,7 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
         &[
             ("Ctrl+Click  Shift+Click", "Select several"),
             ("Shift+Arrows  Ctrl+A", "Select several, or all"),
-            ("F2", "Rename"),
+            ("F2  Ctrl+R", "Rename"),
             ("Delete", "Move to the trash; in it, delete for good"),
             ("Shift+Delete", "Delete for good"),
             ("Ctrl+X  Ctrl+C  Ctrl+V", "Cut, copy, paste"),
@@ -44,7 +44,7 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
             ("Ctrl+=  Ctrl+-  Ctrl+0", "Icon size"),
             ("Space  F3", "Show or hide the preview"),
             ("Ctrl+H", "Hidden and git-ignored files"),
-            ("F5  Ctrl+R", "Reload"),
+            ("F5", "Reload"),
             ("Shift+F10", "Menu"),
         ],
     ),

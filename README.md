@@ -70,7 +70,7 @@ sidebar of places, driven from the keyboard, following the desktop's theme as it
 | Alt+Enter | Show a search result in its folder |
 | Ctrl+click, Shift+click | Add one to the selection, or select from the last one clicked |
 | Shift+arrows, Shift+Home, Shift+End, Ctrl+A | Select several from the keyboard, or all |
-| F2 | Rename |
+| F2, Ctrl+R | Rename |
 | Delete | Move to the trash; in the trash, delete for good, after asking |
 | Shift+Delete | Delete for good: asks first, except in the trash |
 | Ctrl+X, Ctrl+C, Ctrl+V | Cut, copy, paste |
@@ -81,7 +81,7 @@ sidebar of places, driven from the keyboard, following the desktop's theme as it
 | Ctrl+=, Ctrl+-, Ctrl+0 | Larger, smaller, usual icons |
 | Space, F3 | Show or hide the preview |
 | Ctrl+H | Hidden and git-ignored files |
-| F5, Ctrl+R | Reload |
+| F5 | Reload |
 | Shift+F10, right click | Menu |
 | Ctrl+T, Ctrl+W | New tab, close tab |
 | Ctrl+Tab, Ctrl+Shift+Tab | Next and previous tab |
