@@ -14,6 +14,17 @@ pub fn open(path: &Path) -> io::Result<()> {
     spawn_detached(Command::new("xdg-open").arg(path))
 }
 
+/// Starts toca itself on `path`, a folder or a file to select in its folder, in a window of its
+/// own, handing on the activation token the asking program gave, so the window comes to the front.
+pub fn open_in_toca(path: &Path, token: &str) -> io::Result<()> {
+    let mut command = Command::new(std::env::current_exe()?);
+    command.arg(path);
+    if !token.is_empty() {
+        command.env("XDG_ACTIVATION_TOKEN", token).env("DESKTOP_STARTUP_ID", token);
+    }
+    spawn_detached(&mut command)
+}
+
 /// Opens a web address in the desktop's browser.
 pub fn open_link(link: &str) -> io::Result<()> {
     spawn_detached(Command::new("xdg-open").arg(link))

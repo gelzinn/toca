@@ -21,6 +21,7 @@ pub mod places;
 pub mod preview;
 pub mod search;
 pub mod settings;
+pub mod shown;
 pub mod sidebar;
 pub mod sign_in;
 pub mod sizes;

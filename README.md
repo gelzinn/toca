@@ -15,6 +15,9 @@ it as it changes.
 - **Git's state for every file**, and the branch in the toolbar.
 - **The desktop's open and save dialogs.** Every program that asks xdg-desktop-portal for a
   file can get toca's folder view.
+- **"Show in folder" from other programs.** A browser's downloads, for one, ask the desktop's
+  file manager over D-Bus (`org.freedesktop.FileManager1`); toca answers, opening the folder
+  with the file selected.
 - **Careful with files.** Deleting goes to the trash, a copy never replaces a file, and Ctrl+Z
   takes back a trash, rename, copy or move.
 - **Drives.** A Computer view with how full each one is; mount and unmount from the sidebar.
@@ -66,6 +69,10 @@ Installing toca doesn't take over from your file manager. To open folders in toc
 ```sh
 xdg-mime default toca.desktop inode/directory
 ```
+
+`scripts/install` also puts toca's "Show in folder" service in your own D-Bus services, which
+the bus reads before the system's, so it answers in place of another file manager's from the
+next time that service is started.
 
 To have programs open toca for their file dialogs, put it first in the portal's FileChooser
 line, in `~/.config/xdg-desktop-portal/<desktop>-portals.conf` (`hyprland-portals.conf` on

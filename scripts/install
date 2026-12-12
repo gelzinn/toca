@@ -26,10 +26,12 @@ data=${XDG_DATA_HOME:-$HOME/.local/share}
 
 portal=$data/xdg-desktop-portal/portals/toca.portal
 service=$data/dbus-1/services/org.freedesktop.impl.portal.desktop.toca.service
+# Ahead of any other file manager's, as the bus reads the user's services first.
+file_manager=$data/dbus-1/services/org.freedesktop.FileManager1.service
 
 if [[ ${1:-} == --remove ]]; then
   rm -f "$bin/toca" "$data/applications/toca.desktop" "$data/icons/hicolor/scalable/apps/toca.svg" \
-    "$portal" "$service"
+    "$portal" "$service" "$file_manager"
   exit
 fi
 
@@ -46,4 +48,5 @@ install -Dm644 "$root/share/toca.svg" "$data/icons/hicolor/scalable/apps/toca.sv
 install -Dm644 "$root/share/toca.portal" "$portal"
 mkdir -p "$(dirname "$service")"
 printf '[D-BUS Service]\nName=org.freedesktop.impl.portal.desktop.toca\nExec=%s --portal\n' "$bin/toca" >"$service"
+printf '[D-BUS Service]\nName=org.freedesktop.FileManager1\nExec=%s --file-manager-service\n' "$bin/toca" >"$file_manager"
 echo "Installed $bin/toca; it's in the app launcher as toca."

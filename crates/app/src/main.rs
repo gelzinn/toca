@@ -9,6 +9,7 @@ mod cloud_mounts;
 mod context_menu;
 mod desktop_watch;
 mod dev_tools;
+mod file_manager;
 mod file_ops;
 mod file_watch;
 mod icons;
@@ -55,6 +56,7 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         Some(arg) if arg == "--portal" => return portal::serve(),
+        Some(arg) if arg == "--file-manager-service" => return file_manager::serve(),
         // A run of a folder kept in a cloud account, as its timer starts it.
         Some(arg) if arg == "--keep" => {
             let id = args.next().map(|id| id.to_string_lossy().into_owned()).unwrap_or_default();

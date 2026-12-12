@@ -5125,6 +5125,7 @@ dependencies = [
  "ttf-parser",
  "unicode-segmentation",
  "wl-clipboard-rs",
+ "zbus 6.6.0",
 ]
 
 [[package]]

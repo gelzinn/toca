@@ -21,6 +21,7 @@ jiff.workspace = true
 log = "0.4"
 notify = "8"
 smol = "2"
+zbus = { version = "6.6", default-features = false, features = ["default-rt", "service"] }
 tempfile.workspace = true
 toca-core.workspace = true
 ttf-parser = "0.25"
