@@ -22,11 +22,15 @@ sidebar of places, driven from the keyboard, following the desktop's theme as it
   type or extension, folders come first. The window keeps the view, the columns, the icon size
   and the order for next time.
 - **Several at once.** Ctrl and a click adds a file to the selection or takes it out, Shift and
-  a click or an arrow selects everything from the last one clicked, a drag over the list from
-  beside the names draws a box that selects what it touches, adding to the selection with
-  Ctrl, and Ctrl+A selects the whole folder. Delete, cut, copy, Copy Path and the right-click
-  menu act on all of them; the status bar says how many and how much they hold, and Esc lets
-  them go.
+  a click or an arrow selects everything from the last one clicked, a drag from the list's
+  empty space draws a box that selects what it touches, adding to the selection with Ctrl,
+  and Ctrl+A selects the whole folder. Delete, cut, copy, Copy Path and the right-click menu
+  act on all of them; the status bar says how many and how much they hold, and Esc lets them
+  go.
+- **Drag and drop.** A file's row or tile drags it, with the rest of the selection when it's
+  part of it, onto a folder in the list, a step of the address bar or the parent-folder
+  button: the folder is outlined while they're over it, and they move there, or are copied
+  with Ctrl held as they're let go. Ctrl+Z puts them back.
 - **An address bar.** Each step of the path is a button; a click anywhere else in the bar
   turns it into the full path, selected, to copy or to replace with where to go (`~`, `..`
   and paths of files work too).
@@ -38,8 +42,8 @@ sidebar of places, driven from the keyboard, following the desktop's theme as it
   format, space used and free, size and where it's mounted, kept apart from the folders' view.
 - **For developers.** Open a terminal or an editor (Cursor, Zed, VS Code, or Omarchy's own)
   on a folder, copy paths, and see git's state for every file and the branch in the toolbar.
-- **Bookmarks.** Ctrl+D, the right-click menu, or a folder dragged by its icon or name onto
-  the sidebar puts it in Bookmarks, and the menu takes it out again. They're GTK's bookmarks,
+- **Bookmarks.** Ctrl+D, the right-click menu, or a folder dragged onto the sidebar puts it
+  in Bookmarks, and the menu takes it out again. They're GTK's bookmarks,
   so other file managers and the desktop's file choosers list them too, and the sidebar
   follows a change made in any of them. A right click on a place opens it in a new tab,
   copies its path, removes a bookmark or hides a folder from Places, and one on the Places

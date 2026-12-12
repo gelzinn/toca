@@ -80,13 +80,16 @@ impl Browser {
     /// clicking the bar, shows the whole path to edit.
     pub(super) fn render_crumbs(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let theme = cx.global::<Theme>().clone();
+        // The border, clear until files are dragged over the crumb, takes a pixel of padding.
         let crumb = |id: (&'static str, usize), label: String, current: bool| {
             div()
                 .id(id)
                 .flex_shrink_0()
-                .px_1p5()
-                .py_0p5()
+                .px(px(5.))
+                .py(px(1.))
                 .rounded(theme.small_radius())
+                .border_1()
+                .border_color(gpui::transparent_black())
                 .cursor_pointer()
                 .when(current, |c| c.text_color(theme.fg).font_weight(gpui::FontWeight::SEMIBOLD))
                 .when(!current, |c| c.text_color(theme.muted))
@@ -95,9 +98,14 @@ impl Browser {
         };
         let chevron = || div().flex_shrink_0().text_color(theme.muted).child(icons::CHEVRON);
         let up = self.computer.is_none();
+        let parent = self.dir.parent().filter(|_| up).map(Path::to_path_buf);
+        let up_button = div().id("up").border_1().border_color(gpui::transparent_black());
+        let up_button = match parent {
+            Some(parent) => self.drop_target(up_button, parent, &theme, cx),
+            None => up_button,
+        };
         let mut row = div().flex_1().min_w_0().flex().items_center().gap_0p5().overflow_hidden().child(
-            div()
-                .id("up")
+            up_button
                 .size(px(24.))
                 .flex()
                 .flex_shrink_0()
@@ -169,7 +177,8 @@ impl Browser {
             }
             let (label, path) = trail[i].clone();
             let current = path == self.dir;
-            row = row.child(crumb(("crumb", i), label, current).on_click(cx.listener(move |this, _, _, cx| {
+            let target = self.drop_target(crumb(("crumb", i), label, current), path.clone(), &theme, cx);
+            row = row.child(target.on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 this.navigate(path.clone(), cx);
             })));

@@ -132,6 +132,9 @@ impl Browser {
     pub(super) fn list_space(&self, list: UniformList, cx: &mut Context<Self>) -> AnyElement {
         let scrolled = self.scroll.0.borrow().base_handle.clone();
         let theme = cx.global::<Theme>().clone();
+        // GPUI drops the click once a drag starts, so the list hears of it to take the click
+        // itself when the button's let go where it went down.
+        let started = cx.entity().downgrade();
         div()
             .id("list-space")
             .relative()
@@ -142,7 +145,10 @@ impl Browser {
             .overflow_hidden()
             .on_click(cx.listener(|this, _, _, cx| this.deselect(cx)))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, _, _| this.press_band(event)))
-            .on_drag(band::BandDrag, |_, _, _, cx| cx.new(|_| band::Unseen))
+            .on_drag(band::BandDrag, move |_, _, _, cx| {
+                started.update(cx, |this, _| this.drag_started()).ok();
+                cx.new(|_| band::Unseen)
+            })
             .on_drag_move(cx.listener(|this, event, _, cx| this.drag_band(event, cx)))
             .on_mouse_up(MouseButton::Left, cx.listener(|this, event, window, cx| this.release_band(event, window, cx)))
             .on_mouse_up_out(

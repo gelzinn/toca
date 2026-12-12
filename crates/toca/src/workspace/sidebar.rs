@@ -183,7 +183,9 @@ impl Workspace {
                         MouseButton::Middle,
                         cx.listener(move |this, _, _, cx| this.open_tab(middle_path.clone(), false, cx)),
                     )
-                    .on_drag(drag, |drag, _, _, cx| cx.new(|_| DragChip::new(glyph, drag.place.label.clone())))
+                    .on_drag(drag, |drag, pointer, _, cx| {
+                        cx.new(|_| DragChip::new(glyph, drag.place.label.clone(), pointer))
+                    })
                     // A line where the place dragged goes: above this one when it comes from
                     // below, under it when from above.
                     .drag_over::<PlaceDrag>(move |style, drag, _, _| match drag.section == section {

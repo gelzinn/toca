@@ -1,5 +1,6 @@
-//! Files dragged out of the list by their icon or name, onto the sidebar's Bookmarks. Dragged
-//! from anywhere else in the list, the mouse draws a box that selects instead.
+//! Files dragged by their row or tile onto a folder, in the list or the address bar, to move
+//! them there, or onto the sidebar's Bookmarks. Dragged from the list's empty space, the mouse
+//! draws a box that selects instead.
 
 use super::*;
 
@@ -14,18 +15,22 @@ pub struct FileDrag {
 pub struct DragChip {
     glyph: &'static str,
     label: SharedString,
+    /// Where the pointer was in what's dragged when the drag started. The chip is drawn where
+    /// that started, so it's moved by this to sit by the pointer, wherever on a wide row the
+    /// drag began.
+    pointer: Point<Pixels>,
 }
 
 impl DragChip {
-    pub fn new(glyph: &'static str, label: impl Into<SharedString>) -> Self {
-        Self { glyph, label: label.into() }
+    pub fn new(glyph: &'static str, label: impl Into<SharedString>, pointer: Point<Pixels>) -> Self {
+        Self { glyph, label: label.into(), pointer }
     }
 }
 
 impl Render for DragChip {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<Theme>();
-        div()
+        let chip = div()
             .px_2()
             .py_1()
             .flex()
@@ -40,13 +45,22 @@ impl Render for DragChip {
             .text_color(theme.fg)
             .font_family(theme.font.clone())
             .child(div().text_color(theme.accent).child(icons::glyph(self.glyph, theme.text_size, theme)))
-            .child(self.label.clone())
+            .child(self.label.clone());
+        div().pl(self.pointer.x + px(12.)).pt(self.pointer.y + px(8.)).flex().child(chip)
     }
 }
 
 impl Browser {
-    /// Makes `handle`, an entry's icon or name on row `ix`, start a drag of what it stands for.
-    pub(super) fn drag_handle(&self, handle: Stateful<Div>, ix: usize, entry: &Entry, theme: &Theme) -> Stateful<Div> {
+    /// Makes `item`, the row or tile of entry `ix`, start a drag of what it stands for, and a
+    /// folder's take files dropped on it.
+    pub(super) fn draggable(
+        &self,
+        item: Stateful<Div>,
+        ix: usize,
+        entry: &Entry,
+        theme: &Theme,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
         let with_selection = self.chosen.len() > 1 && self.is_selected(ix);
         let (glyph, label): (_, SharedString) = if with_selection {
             (icons::FILE, format!("{} items", self.chosen.len()).into())
@@ -54,7 +68,52 @@ impl Browser {
             (icons::entry(entry, theme).0, entry.name.clone().into())
         };
         let drag = FileDrag { path: entry.path.clone(), with_selection };
-        handle.on_drag(drag, move |_, _, _, cx| cx.new(|_| DragChip { glyph, label: label.clone() }))
+        let started = cx.entity().downgrade();
+        let item = item.on_drag(drag, move |_, pointer, _, cx| {
+            started.update(cx, |this, _| this.drag_started()).ok();
+            cx.new(|_| DragChip::new(glyph, label.clone(), pointer))
+        });
+        if entry.is_dir() { self.drop_target(item, entry.path.clone(), theme, cx) } else { item }
+    }
+
+    /// Makes `target` take files dragged from the list into `dir`, outlined while they're over
+    /// it: they move there, or with Ctrl held as they're let go, a copy of them goes. Not in a
+    /// file chooser, which doesn't change files.
+    pub(super) fn drop_target(
+        &self,
+        target: Stateful<Div>,
+        dir: PathBuf,
+        theme: &Theme,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        if self.picking.is_some() {
+            return target;
+        }
+        let (this, into) = (cx.entity().downgrade(), dir.clone());
+        let (fill, edge) = (theme.selection, theme.accent);
+        target
+            .can_drop(move |drag, _, cx| {
+                let Some(drag) = drag.downcast_ref::<FileDrag>() else { return false };
+                this.upgrade().is_some_and(|browser| browser.read(cx).takes(drag, &into))
+            })
+            .drag_over::<FileDrag>(move |style, _, _, _| style.bg(fill).border_color(edge))
+            .on_drop(cx.listener(move |this, drag: &FileDrag, window, cx| {
+                // The drop takes the button's release, so the list doesn't hear of it.
+                this.band = None;
+                let paths = this.dragged(drag);
+                let mode = if window.modifiers().control { Mode::Copy } else { Mode::Move };
+                this.transfer(mode, paths, dir.clone(), cx);
+            }))
+    }
+
+    /// Whether what `drag` carries can go into `dir`: not into itself or a folder inside it,
+    /// nor where it already is, nor out of or into the trash.
+    fn takes(&self, drag: &FileDrag, dir: &Path) -> bool {
+        let paths = self.dragged(drag);
+        !paths.is_empty()
+            && !trash::is_in_trash(dir)
+            && paths.iter().all(|path| !dir.starts_with(path) && !trash::is_in_trash(path))
+            && !paths.iter().all(|path| path.parent() == Some(dir))
     }
 
     /// What `drag`, from this tab's list, carries.

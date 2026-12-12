@@ -33,6 +33,8 @@ pub(super) struct Band {
     pointer: Point<Pixels>,
     /// Where in the window the button went down.
     pressed: Point<Pixels>,
+    /// Whether a drag started from the press: of the box, or of the entry pressed on.
+    strayed: bool,
     /// What stays selected whatever the box touches: what was, with Ctrl.
     kept: Vec<PathBuf>,
     /// Whether the list selects several, so a box can be drawn at all.
@@ -58,11 +60,20 @@ impl Browser {
             to: from,
             pointer: event.position,
             pressed: event.position,
+            strayed: false,
             kept: if many && event.modifiers.control { self.selected_paths() } else { Vec::new() },
             many,
             drawing: false,
             scrolling: None,
         });
+    }
+
+    /// A drag started from the press, of the box or of an entry: the click the press would
+    /// have been is left to the release.
+    pub(super) fn drag_started(&mut self) {
+        if let Some(band) = self.band.as_mut() {
+            band.strayed = true;
+        }
     }
 
     pub(super) fn drag_band(&mut self, event: &DragMoveEvent<BandDrag>, cx: &mut Context<Self>) {
@@ -84,18 +95,17 @@ impl Browser {
         self.keep_scrolling(cx);
     }
 
-    /// The button let go: the box goes, and what it selected stays selected.
     /// The button let go: the box goes, and what it selected stays selected. A drag started
-    /// from the list, by the box or by an entry's name, takes the click the press would have
-    /// been, as one starts once the pointer moves two pixels: let go near where it went down,
-    /// the press was that click, on the entry there or on the empty space.
+    /// from the list, by the box or by an entry, takes the click the press would have been, as
+    /// one starts once the pointer moves two pixels: let go near where it went down, the press
+    /// was that click, on the entry there or on the empty space.
     pub(super) fn release_band(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(band) = self.band.take() else { return };
         if band.drawing {
             return cx.notify();
         }
         let moved = event.position - band.pressed;
-        if !cx.has_active_drag() || f32::from(moved.x).hypot(f32::from(moved.y)) > START {
+        if !band.strayed || f32::from(moved.x).hypot(f32::from(moved.y)) > START {
             return;
         }
         match self.row_at(band.from) {

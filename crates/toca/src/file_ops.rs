@@ -230,6 +230,15 @@ impl FileOps {
         self.start(mode, sources, dest, cx);
     }
 
+    /// Moves or copies `sources` into `dest`, as files dropped on a folder are.
+    pub fn transfer(&mut self, mode: Mode, sources: Vec<PathBuf>, dest: PathBuf, cx: &mut Context<Self>) {
+        if self.job.is_some() {
+            self.tell("Wait for the current copy to finish, or stop it", cx);
+            return;
+        }
+        self.start(mode, sources, dest, cx);
+    }
+
     fn start(&mut self, mode: Mode, sources: Vec<PathBuf>, dest: PathBuf, cx: &mut Context<Self>) {
         let verb = if mode == Mode::Move { "Moving" } else { "Copying" };
         let label = format!("{verb} {}", items(&sources));

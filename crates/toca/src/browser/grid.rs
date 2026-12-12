@@ -46,22 +46,16 @@ impl Browser {
                             .when(!selected, |tile| tile.hover(|tile| tile.bg(theme.hover)))
                             .when(entry.hidden || ignored, |tile| tile.opacity(0.6));
                         let name = self.rename_field(entry, &theme).unwrap_or_else(|| {
-                            self.drag_handle(
-                                div()
-                                    .id(("drag-name", ix))
-                                    .w_full()
-                                    .text_center()
-                                    .text_size(px(12.))
-                                    .line_height(px(16.))
-                                    .line_clamp(2)
-                                    .child(entry.name.clone()),
-                                ix,
-                                entry,
-                                &theme,
-                            )
-                            .into_any_element()
+                            div()
+                                .w_full()
+                                .text_center()
+                                .text_size(px(12.))
+                                .line_height(px(16.))
+                                .line_clamp(2)
+                                .child(entry.name.clone())
+                                .into_any_element()
                         });
-                        let picture = div().id(("drag-icon", ix)).flex_shrink_0().child(self.render_icon(
+                        let picture = div().flex_shrink_0().child(self.render_icon(
                             entry,
                             icon,
                             size,
@@ -69,8 +63,8 @@ impl Browser {
                             &theme,
                             cx,
                         ));
-                        Self::item_events(item, ix, cx)
-                            .child(self.drag_handle(picture, ix, entry, &theme))
+                        self.draggable(Self::item_events(item, ix, cx), ix, entry, &theme, cx)
+                            .child(picture)
                             .child(name)
                             .when_some(git.filter(|s| *s != FileState::Ignored), |tile, state| {
                                 tile.child(

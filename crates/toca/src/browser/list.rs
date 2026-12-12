@@ -39,19 +39,10 @@ impl Browser {
                     .when(selected, |row| self.join_selected(row, ix).bg(theme.selection))
                     .when(!selected, |row| row.hover(|row| row.bg(theme.hover)))
                     .when(entry.hidden || ignored, |row| row.opacity(0.6));
-                let name = self.rename_field(entry, &theme).unwrap_or_else(|| {
-                    // Only the name itself drags the file: the space after it draws a box.
-                    div()
-                        .flex()
-                        .child(self.drag_handle(
-                            div().id(("drag-name", ix)).min_w_0().truncate().child(entry.name.clone()),
-                            ix,
-                            entry,
-                            &theme,
-                        ))
-                        .into_any_element()
-                });
-                let icon = div().id(("drag-icon", ix)).flex_shrink_0().child(self.render_icon(
+                let name = self
+                    .rename_field(entry, &theme)
+                    .unwrap_or_else(|| div().truncate().child(entry.name.clone()).into_any_element());
+                let icon = div().flex_shrink_0().child(self.render_icon(
                     entry,
                     LIST_ICON[zoom],
                     Size::Normal,
@@ -59,8 +50,8 @@ impl Browser {
                     &theme,
                     cx,
                 ));
-                Self::item_events(row, ix, cx)
-                    .child(self.drag_handle(icon, ix, entry, &theme))
+                self.draggable(Self::item_events(row, ix, cx), ix, entry, &theme, cx)
+                    .child(icon)
                     .child(div().flex_1().min_w(px(NAME_MIN)).flex().flex_col().child(name).children(
                         about.map(|about| div().text_size(px(12.)).text_color(theme.muted).truncate().child(about)),
                     ))

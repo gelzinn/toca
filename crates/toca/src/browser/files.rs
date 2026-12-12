@@ -74,6 +74,14 @@ impl Browser {
         self.ops.update(cx, |ops, cx| ops.put_on_clipboard(mode, paths, cx));
     }
 
+    /// Moves or copies `paths` into `dest`, as files dropped on a folder are.
+    pub(super) fn transfer(&mut self, mode: Mode, paths: Vec<PathBuf>, dest: PathBuf, cx: &mut Context<Self>) {
+        if !self.may_change_files(cx) {
+            return;
+        }
+        self.ops.update(cx, |ops, cx| ops.transfer(mode, paths, dest, cx));
+    }
+
     pub(super) fn paste_into(&mut self, dest: PathBuf, cx: &mut Context<Self>) {
         if !self.may_change_files(cx) {
             return;

@@ -59,25 +59,13 @@ impl Browser {
                     .when(selected, |row| self.join_selected(row, ix).bg(theme.selection))
                     .when(!selected, |row| row.hover(|row| row.bg(theme.hover)))
                     .when(entry.hidden || ignored, |row| row.opacity(0.6));
-                let icon = div().id(("drag-icon", ix)).flex_shrink_0().child(self.render_icon(
-                    entry,
-                    20.,
-                    Size::Normal,
-                    thumbnails,
-                    &theme,
-                    cx,
-                ));
-                Self::item_events(row, ix, cx)
-                    .child(self.drag_handle(icon, ix, entry, &theme))
+                let icon =
+                    div().flex_shrink_0().child(self.render_icon(entry, 20., Size::Normal, thumbnails, &theme, cx));
+                self.draggable(Self::item_events(row, ix, cx), ix, entry, &theme, cx)
+                    .child(icon)
                     .child(match self.rename_field(entry, &theme) {
                         Some(field) => div().flex_1().min_w(px(NAME_MIN)).child(field),
-                        // Only the name itself drags the file: the space after it draws a box.
-                        None => div().flex_1().min_w(px(NAME_MIN)).flex().child(self.drag_handle(
-                            div().id(("drag-name", ix)).min_w_0().truncate().child(entry.name.clone()),
-                            ix,
-                            entry,
-                            &theme,
-                        )),
+                        None => div().flex_1().min_w(px(NAME_MIN)).truncate().child(entry.name.clone()),
                     })
                     .when_some(git.filter(|s| *s != FileState::Ignored), |row, state| {
                         row.child(git_letter(state, &theme))
