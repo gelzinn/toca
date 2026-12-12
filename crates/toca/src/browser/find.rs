@@ -125,7 +125,7 @@ impl Browser {
             std::thread::spawn(move || {
                 search::search(&root, &query, options, &cancel, |mut batch| {
                     for hit in &mut batch {
-                        hit.entry.type_name = listing::type_name(&hit.entry, &mimes.mime);
+                        listing::name_type(&mut hit.entry, &mimes.mime);
                     }
                     let _ = tx.unbounded_send(batch);
                 })

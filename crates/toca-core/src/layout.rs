@@ -20,6 +20,7 @@ pub const ZOOM_MAX: u8 = 2;
 /// A column the list can show beside the name, which is always there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Column {
+    Extension,
     Type,
     Size,
     Modified,
@@ -28,7 +29,7 @@ pub enum Column {
 
 impl Column {
     /// In the order they stand, left to right.
-    pub const ALL: [Column; 4] = [Column::Type, Column::Size, Column::Modified, Column::Created];
+    pub const ALL: [Column; 5] = [Column::Extension, Column::Type, Column::Size, Column::Modified, Column::Created];
 
     pub fn label(self) -> &'static str {
         self.sort_key().label()
@@ -37,6 +38,7 @@ impl Column {
     /// The order a click on the column's heading puts the list in.
     pub fn sort_key(self) -> SortKey {
         match self {
+            Column::Extension => SortKey::Extension,
             Column::Type => SortKey::Type,
             Column::Size => SortKey::Size,
             Column::Modified => SortKey::Modified,
@@ -49,13 +51,13 @@ impl Column {
     }
 }
 
-/// The columns shown, by default the size and when each was changed.
+/// The columns shown, by default the extension, the size and when each was changed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Columns(u8);
 
 impl Default for Columns {
     fn default() -> Self {
-        Self(Column::Size.bit() | Column::Modified.bit())
+        Self(Column::Extension.bit() | Column::Size.bit() | Column::Modified.bit())
     }
 }
 

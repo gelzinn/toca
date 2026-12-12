@@ -6,7 +6,8 @@ use super::*;
 /// How wide each column beside the name is.
 fn column_width(column: Column) -> f32 {
     match column {
-        Column::Type => 150.,
+        Column::Extension => 84.,
+        Column::Type => 110.,
         Column::Size => 84.,
         Column::Modified | Column::Created => 150.,
     }
@@ -20,7 +21,7 @@ pub(super) const NAME_MIN: f32 = 120.;
 fn column_cell(column: Column) -> Div {
     let cell = div().w(px(column_width(column))).flex_shrink_0().pl_4();
     match column {
-        Column::Type => cell,
+        Column::Extension | Column::Type => cell,
         Column::Size | Column::Modified | Column::Created => cell.flex().justify_end(),
     }
 }
@@ -98,7 +99,8 @@ impl Browser {
             .shown()
             .map(|column| {
                 let text = match column {
-                    Column::Type => entry.type_name.clone(),
+                    Column::Extension => entry.extension().unwrap_or_default(),
+                    Column::Type => entry.category.to_string(),
                     Column::Size if !entry.is_dir() => fmt::size(entry.size),
                     Column::Size if listed => self.folder_size_text(entry, cx).unwrap_or_default(),
                     Column::Size => String::new(),
@@ -150,6 +152,7 @@ impl Browser {
             .when(results, |row| row.child(div().flex_1().min_w_0().child("Folder")))
             .children(saved.columns.shown().map(|column| {
                 let id = match column {
+                    Column::Extension => "sort-extension",
                     Column::Type => "sort-type",
                     Column::Size => "sort-size",
                     Column::Modified => "sort-modified",

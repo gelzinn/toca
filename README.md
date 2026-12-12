@@ -14,12 +14,13 @@ sidebar of places, driven from the keyboard, following the desktop's theme as it
   edge and keep their widths; a double-click on the edge puts one back as it was.
 - **Three views.** Details is a table whose headings sort, List is the same table with larger
   icons and each file's kind under its name, and Grid lays out large thumbnails. Beside the
-  name, the options button picks the columns: type, size, date modified and date created.
-  The buttons on the right of the toolbar switch between the views, sort by any column,
-  narrow the folder to images, videos, audio, documents, archives or code, and size the icons
-  of the List and Grid views. Folders and files are ordered together, so the newest file comes
-  first by date; by type, folders come first. The window keeps the view, the columns, the
-  icon size and the order for next time.
+  name, the options button picks the columns: the extension, the type (image, video,
+  subtitle, document and so on), size, date modified and date created. The buttons on the
+  right of the toolbar switch between the views, sort by any column, narrow the folder to
+  images, videos, audio, documents, archives or code, and size the icons of the List and Grid
+  views. Folders and files are ordered together, so the newest file comes first by date; by
+  type or extension, folders come first. The window keeps the view, the columns, the icon size
+  and the order for next time.
 - **Several at once.** Ctrl and a click adds a file to the selection or takes it out, Shift and
   a click or an arrow selects everything from the last one clicked, a drag over the list from
   beside the names draws a box that selects what it touches, adding to the selection with

@@ -54,6 +54,7 @@ printf '# Instalar\n\nRode `cargo build`.\n' > docs/guias/instalar.md
 printf '# Mudanças\n\n## 0.1.0\n\n- Primeira versão\n' > docs/changelog.md
 printf 'module.exports = s => s\n' > node_modules/left-pad/index.js
 head -c 5300000 /dev/urandom > backup.tar.gz
+printf '1\n00:00:01,000 --> 00:00:03,000\nChegando na praia\n' > video-ferias.srt
 
 # A real repository with one change of each kind, for the git markers. Made-up identity, and
 # none of the user's git config is read.

@@ -36,6 +36,9 @@ pub struct Entry {
     /// What kind of file it is, in words ("PNG image", "Folder"), once [`name_types`] has
     /// read the type database for it; empty until then.
     pub type_name: String,
+    /// What sort of file it is, in a word ("Image", "Subtitle"), for the Type column; filled
+    /// in with `type_name`.
+    pub category: &'static str,
     pub hidden: bool,
     pub symlink: bool,
     pub executable: bool,
@@ -46,14 +49,25 @@ impl Entry {
         self.kind == Kind::Dir
     }
 
-    /// The extension in lowercase, for icons and the type sort. Dotfiles like `.bashrc` have
-    /// none: the dot marks them hidden, it doesn't start an extension.
+    /// The extension in lowercase, for icons and the Extension column. Dotfiles like
+    /// `.bashrc` have none: the dot marks them hidden, it doesn't start an extension. Nor do
+    /// folders, whose names' dots are only part of their names.
     pub fn extension(&self) -> Option<String> {
+        let ext = self.extension_as_named();
+        (!ext.is_empty()).then(|| ext.to_lowercase())
+    }
+
+    /// The extension as the name has it, empty without one.
+    fn extension_as_named(&self) -> &str {
+        if self.is_dir() {
+            return "";
+        }
         let stem_start = usize::from(self.name.starts_with('.'));
         let name = &self.name[stem_start..];
-        let dot = name.rfind('.')?;
-        let ext = &name[dot + 1..];
-        (dot > 0 && !ext.is_empty()).then(|| ext.to_lowercase())
+        match name.rfind('.') {
+            Some(dot) if dot > 0 => &name[dot + 1..],
+            _ => "",
+        }
     }
 
     fn from_dir_entry(dirent: &fs::DirEntry) -> io::Result<Self> {
@@ -93,6 +107,7 @@ impl Entry {
             modified: metadata.modified().ok(),
             created: metadata.created().ok(),
             type_name: String::new(),
+            category: "",
             symlink,
             executable: kind == Kind::File && metadata.permissions().mode() & 0o111 != 0,
         })
@@ -126,11 +141,52 @@ pub fn type_name(entry: &Entry, db: &MimeDb) -> String {
     }
 }
 
+/// What sort of file `entry` is, in a word: an image, a subtitle, a document.
+pub fn category(entry: &Entry, db: &MimeDb) -> &'static str {
+    match entry.kind {
+        Kind::Dir => "Folder",
+        Kind::Other if entry.symlink => "Broken link",
+        Kind::Other => "Special",
+        Kind::File => category_of(db.for_name(&entry.name), entry.extension().as_deref(), entry.executable),
+    }
+}
+
+fn category_of(mime: Option<&str>, extension: Option<&str>, executable: bool) -> &'static str {
+    // Subtitles are text to the type database, but they go with a video, not with code.
+    const SUBTITLES: &[&str] = &["application/x-subrip", "text/vtt", "text/x-ssa", "text/x-microdvd"];
+    if mime.is_some_and(|mime| SUBTITLES.contains(&mime)) || matches!(extension, Some("srt" | "vtt" | "ass" | "ssa" | "sbv")) {
+        return "Subtitle";
+    }
+    let filtered = mime.and_then(filter_of).map(|filter| match filter {
+        Filter::Images => "Image",
+        Filter::Videos => "Video",
+        Filter::Audio => "Audio",
+        Filter::Documents => "Document",
+        Filter::Archives => "Archive",
+        Filter::Code => "Code",
+        Filter::All | Filter::Folders => "File",
+    });
+    match (filtered, mime) {
+        (Some(category), _) => category,
+        (None, Some(mime)) if mime.starts_with("font/") || mime.starts_with("application/x-font") => "Font",
+        (None, Some("application/x-iso9660-image" | "application/x-raw-disk-image" | "application/x-cd-image")) => {
+            "Disk image"
+        }
+        _ if executable => "Program",
+        _ => "File",
+    }
+}
+
 /// Fills in what kind of file each entry is, for the Type column and the order by type.
 pub fn name_types(entries: &mut [Entry], db: &MimeDb) {
     for entry in entries {
-        entry.type_name = type_name(entry, db);
+        name_type(entry, db);
     }
+}
+
+pub fn name_type(entry: &mut Entry, db: &MimeDb) {
+    entry.type_name = type_name(entry, db);
+    entry.category = category(entry, db);
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -139,18 +195,21 @@ pub enum SortKey {
     Name,
     Size,
     Type,
+    Extension,
     Modified,
     Created,
 }
 
 impl SortKey {
-    pub const ALL: [SortKey; 5] = [SortKey::Name, SortKey::Size, SortKey::Type, SortKey::Modified, SortKey::Created];
+    pub const ALL: [SortKey; 6] =
+        [SortKey::Name, SortKey::Extension, SortKey::Type, SortKey::Size, SortKey::Modified, SortKey::Created];
 
     pub fn label(self) -> &'static str {
         match self {
             SortKey::Name => "Name",
             SortKey::Size => "Size",
             SortKey::Type => "Type",
+            SortKey::Extension => "Extension",
             SortKey::Modified => "Modified",
             SortKey::Created => "Created",
         }
@@ -162,6 +221,7 @@ impl SortKey {
             SortKey::Name => "name",
             SortKey::Size => "size",
             SortKey::Type => "type",
+            SortKey::Extension => "extension",
             SortKey::Modified => "modified",
             SortKey::Created => "created",
         }
@@ -179,16 +239,20 @@ pub struct Sort {
 }
 
 /// Folders and files are ordered together by the key, so the newest file can come before a
-/// folder. Only by type do folders come first, as a type of their own, whichever way the
-/// types run.
+/// folder. Only by type or extension do folders come first, as a type of their own, whichever
+/// way the types run. Within a type, files go by the kind of it, then by extension.
 pub fn sort_entries(entries: &mut [Entry], sort: Sort) {
     entries.sort_by(|a, b| {
-        let folders = if sort.key == SortKey::Type { b.is_dir().cmp(&a.is_dir()) } else { Ordering::Equal };
+        let by_kind = matches!(sort.key, SortKey::Type | SortKey::Extension);
+        let folders = if by_kind { b.is_dir().cmp(&a.is_dir()) } else { Ordering::Equal };
         folders.then_with(|| {
             let order = match sort.key {
                 SortKey::Name => Ordering::Equal,
                 SortKey::Size => a.size.cmp(&b.size),
-                SortKey::Type => natural_cmp(&a.type_name, &b.type_name),
+                SortKey::Type => natural_cmp(a.category, b.category)
+                    .then_with(|| natural_cmp(&a.type_name, &b.type_name))
+                    .then_with(|| extension_cmp(a, b)),
+                SortKey::Extension => extension_cmp(a, b),
                 SortKey::Modified => a.modified.cmp(&b.modified),
                 SortKey::Created => a.created.cmp(&b.created),
             }
@@ -196,6 +260,12 @@ pub fn sort_entries(entries: &mut [Entry], sort: Sort) {
             if sort.descending { order.reverse() } else { order }
         })
     });
+}
+
+/// Extensions in order, `TXT` with `txt`: those the same but for case go by name.
+fn extension_cmp(a: &Entry, b: &Entry) -> Ordering {
+    let (a, b) = (a.extension_as_named(), b.extension_as_named());
+    if a.eq_ignore_ascii_case(b) { Ordering::Equal } else { natural_cmp(a, b) }
 }
 
 /// What the list can be narrowed to, by the type of each file.
@@ -394,6 +464,7 @@ mod tests {
             modified: None,
             created: None,
             type_name: String::new(),
+            category: "",
             hidden: false,
             symlink: false,
             executable: false,
@@ -407,6 +478,41 @@ mod tests {
         assert_eq!(entry(".config.toml").extension().as_deref(), Some("toml"));
         assert_eq!(entry("Makefile").extension(), None);
         assert_eq!(entry("trailing.").extension(), None);
+        let folder = Entry { kind: Kind::Dir, ..entry("photos.2024") };
+        assert_eq!(folder.extension(), None, "a folder's dot is part of its name");
+    }
+
+    #[test]
+    fn puts_files_in_categories() {
+        let mut db = MimeDb::default();
+        db.add("50:image/jpeg:*.jpg\n50:text/markdown:*.md\n50:video/mp4:*.mp4\n50:application/x-subrip:*.srt\n");
+        db.add("50:text/vtt:*.vtt\n50:font/ttf:*.ttf\n50:application/zip:*.zip\n50:text/x-rust:*.rs\n");
+        let category = |name: &str| self::category(&entry(name), &db);
+        assert_eq!(category("cover.jpg"), "Image");
+        assert_eq!(category("publish.md"), "Document");
+        assert_eq!(category("video.mp4"), "Video");
+        assert_eq!(category("captions.srt"), "Subtitle");
+        assert_eq!(category("captions.vtt"), "Subtitle", "text to the database, but a subtitle");
+        assert_eq!(category("captions.ass"), "Subtitle", "by its extension alone");
+        assert_eq!(category("Font.ttf"), "Font");
+        assert_eq!(category("backup.zip"), "Archive");
+        assert_eq!(category("main.rs"), "Code");
+        assert_eq!(category("Makefile"), "File");
+        assert_eq!(self::category(&Entry { executable: true, ..entry("run") }, &db), "Program");
+        assert_eq!(self::category(&Entry { kind: Kind::Dir, ..entry("src") }, &db), "Folder");
+    }
+
+    #[test]
+    fn orders_by_extension_and_by_category() {
+        let mut db = MimeDb::default();
+        db.add("50:image/png:*.png\n50:image/jpeg:*.jpg\n50:text/plain:*.txt\n");
+        let mut entries: Vec<Entry> = ["b.txt", "a.png", "c.jpg", "d.TXT"].iter().map(|n| entry(n)).collect();
+        entries.push(Entry { kind: Kind::Dir, ..entry("z") });
+        name_types(&mut entries, &db);
+        sort_entries(&mut entries, Sort { key: SortKey::Extension, descending: false });
+        assert_eq!(names(&entries), ["z", "c.jpg", "a.png", "b.txt", "d.TXT"], "folders first, case aside");
+        sort_entries(&mut entries, Sort { key: SortKey::Type, descending: false });
+        assert_eq!(names(&entries), ["z", "b.txt", "d.TXT", "c.jpg", "a.png"], "documents, then images");
     }
 
     #[test]
