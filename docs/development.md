@@ -20,9 +20,9 @@ mouse first:
 
 ```sh
 scripts/fixture
-scripts/look -k "Down Down F2 :new-name Return" -- target/fixture/projeto
-scripts/look -k "@300,447 rclick" -o target/menu.png -- target/fixture/projeto
-scripts/look -c -k "ctrl+comma" -- target/fixture/projeto
+scripts/look -k "Down Down F2 :new-name Return" -- target/fixture/project
+scripts/look -k "@300,447 rclick" -o target/menu.png -- target/fixture/project
+scripts/look -c -k "ctrl+comma" -- target/fixture/project
 ```
 
 - A word in `-k` is a key (`Down`, `Return`), `ctrl+h` holds a modifier, and `:text` types.

@@ -140,8 +140,8 @@ printf '#!/bin/sh\necho "xdg-terminal-exec $*" >>"%s"\n[ "$1" = --print-id ] && 
 printf '#!/bin/sh\necho "ghostty $*" >>"%s"\n[ -z "${LOOK_GHOSTTY_FAILS:-}" ]\n' "$launched" >"$run/bin/ghostty"
 chmod +x "$run/bin/xdg-terminal-exec" "$run/bin/ghostty"
 # rclone never reaches a real account: its stand-in has three made-up ones, gdrive signed out
-# until "signed-in" is written into its config, target/look-rclone.conf, fotos signed in and
-# arquivo offline; "read-only" in it signs gdrive in only to see the files.
+# until "signed-in" is written into its config, target/look-rclone.conf, photos signed in and
+# archive offline; "read-only" in it signs gdrive in only to see the files.
 # LOOK_RCLONE=signed-in signs gdrive in from the start, =read-only only to see, =limited too but has
 # the service turn every later check away, =missing makes it as if rclone weren't installed,
 # and =none leaves it with no accounts. Mounting one fills its folder with made-up files and
@@ -171,10 +171,10 @@ for kind in ${LOOK_ACCOUNTS:-}; do echo "$kind $kind signed" >>"$added"; done
 # A folder's files are listed to count what it holds; LOOK_SIZES=fails has that listing fail.
 trash=$run/trash
 {
-  printf '%s\t%s\n' 2048 'Fotos/praia.jpg' 4096 'Fotos/praia (cópia).jpg' -1 'Notas de reunião' \
-    18874368 'Vídeos/aniversário.mp4' 512 'relatório antigo.pdf' 700 'relatório antigo.pdf' \
-    120 'Projetos/toca/rascunho.md'
-  for n in $(seq 1 24); do printf '%s\t%s\n' "$((n * 1000))" "Downloads/arquivo-$n.zip"; done
+  printf '%s\t%s\n' 2048 'Photos/beach.jpg' 4096 'Photos/beach (copy).jpg' -1 'Meeting notes' \
+    18874368 'Videos/birthday.mp4' 512 'old report.pdf' 700 'old report.pdf' \
+    120 'Projects/toca/draft.md'
+  for n in $(seq 1 24); do printf '%s\t%s\n' "$((n * 1000))" "Downloads/file-$n.zip"; done
 } >"$trash"
 [ "${LOOK_RCLONE:-}" = read-only ] && echo "signed-in read-only" >"$rclone_conf"
 cat >"$run/bin/rclone" <<'RCLONE'
@@ -213,7 +213,7 @@ version) echo "rclone v1.76.0" ;;
 listremotes)
   more=$(awk '{ printf ",{\"name\":\"%s\",\"type\":\"%s\",\"source\":\"file\",\"description\":\"\"}", $1, $2 }' "@ADDED@")
   if [ "${LOOK_RCLONE:-}" = none ]; then echo "[${more#,}]"; exit 0; fi
-  echo '[{"name":"gdrive","type":"drive","source":"file","description":""},{"name":"fotos","type":"onedrive","source":"file","description":""},{"name":"arquivo","type":"s3","source":"file","description":""}'"$more]" ;;
+  echo '[{"name":"gdrive","type":"drive","source":"file","description":""},{"name":"photos","type":"onedrive","source":"file","description":""},{"name":"archive","type":"s3","source":"file","description":""}'"$more]" ;;
 config)
   case "$2" in
   create)
@@ -265,7 +265,7 @@ config)
   redacted)
     scope=drive
     grep -q read-only "@CONF@" && scope=drive.readonly
-    printf '[gdrive]\ntype = drive\nscope = %s\nclient_secret = XXX\ntoken = XXX\n\n[fotos]\ntype = onedrive\ndrive_type = personal\ntoken = XXX\n\n[arquivo]\ntype = s3\nprovider = AWS\nsecret_access_key = XXX\n' "$scope" ;;
+    printf '[gdrive]\ntype = drive\nscope = %s\nclient_secret = XXX\ntoken = XXX\n\n[photos]\ntype = onedrive\ndrive_type = personal\ntoken = XXX\n\n[archive]\ntype = s3\nprovider = AWS\nsecret_access_key = XXX\n' "$scope" ;;
   file) printf 'Configuration file is stored at:\n%s\n' "@CONF@" ;;
   esac ;;
 lsjson)
@@ -341,7 +341,7 @@ rmdir) rmdir "$(local_of "$2")" ;;
 purge | deletefile) rm -rf "$(local_of "$2")" ;;
 lsf)
   dir="$XDG_RUNTIME_DIR/toca/cloud/Google Drive"
-  [ "$2" = fotos: ] && dir="$XDG_RUNTIME_DIR/toca/cloud/OneDrive"
+  [ "$2" = photos: ] && dir="$XDG_RUNTIME_DIR/toca/cloud/OneDrive"
   [ -d "$dir" ] && ls -p "$dir" ;;
 copy)
   if remote "$2"; then
@@ -366,7 +366,7 @@ copy)
   fi
   account=${3%%:*}
   dir="$XDG_RUNTIME_DIR/toca/cloud/Google Drive"
-  [ "$account" = fotos ] && dir="$XDG_RUNTIME_DIR/toca/cloud/OneDrive"
+  [ "$account" = photos ] && dir="$XDG_RUNTIME_DIR/toca/cloud/OneDrive"
   mkdir -p "$dir/${3#*:}"
   cp -r "$2/." "$dir/${3#*:}/"
   # As rclone logs in JSON: each file sent, then how far it got.
@@ -386,7 +386,7 @@ about)
     fi
     echo "Failed to about: couldn't fetch token: invalid_grant: maybe token expired?" >&2
     exit 1 ;;
-  fotos:) echo '{"total":5368709120,"used":1288490188}' ;;
+  photos:) echo '{"total":5368709120,"used":1288490188}' ;;
   *)
     if grep -q "^${2%:} [a-z]* signed$" "@ADDED@"; then
       echo '{"total":2147483648,"used":104857600}'
@@ -419,13 +419,13 @@ mount)
     echo "CRITICAL: mount helper error: fusermount3: fuse device not found" >"$log"
     exit 1
   fi
-  mkdir -p "$point/Documentos/Contratos" "$point/Fotos de 2024" "$point/Projetos" || exit 1
-  printf 'Lista de compras\n' >"$point/Documentos/lista.txt"
-  printf 'Orçamento\n' >"$point/Documentos/Orçamento 2025.csv"
-  : >"$point/Apresentação.pdf"
+  mkdir -p "$point/Documents/Contracts" "$point/Photos 2024" "$point/Projects" || exit 1
+  printf 'Shopping list\n' >"$point/Documents/shopping.txt"
+  printf 'Budget\n' >"$point/Documents/Budget 2025.csv"
+  : >"$point/Presentation.pdf"
   # Files with something in them, whose preview the pane brings down to show.
-  cp "@FIXTURE@/relatorio.pdf" "$point/Relatório final.pdf"
-  cp "@FIXTURE@/foto-praia-02.jpg" "$point/Fotos de 2024/praia.jpg"
+  cp "@FIXTURE@/report.pdf" "$point/Final report.pdf"
+  cp "@FIXTURE@/beach-02.jpg" "$point/Photos 2024/beach.jpg"
   # Each mount is a device of its own, as each of rclone's is.
   printf '999 1 0:%s / %s %s,nosuid,nodev - fuse.rclone %s %s,user_id=1000\n' \
     "$((90 + $(grep -c '^rclone mount ' "@LAUNCHED@")))" \
@@ -434,7 +434,7 @@ mount)
   if [ "${LOOK_MOUNT:-}" = gone ] && [ "$remote" = gdrive: ]; then rm -rf "$point"; fi ;;
 esac
 RCLONE
-sed -i "s|@LAUNCHED@|$launched|g; s|@CONF@|$rclone_conf|g; s|@MOUNTINFO@|$mountinfo|g; s|@ADDED@|$added|g; s|@TRASH@|$trash|g; s|@FIXTURE@|$root/target/fixture/projeto|g" "$run/bin/rclone"
+sed -i "s|@LAUNCHED@|$launched|g; s|@CONF@|$rclone_conf|g; s|@MOUNTINFO@|$mountinfo|g; s|@ADDED@|$added|g; s|@TRASH@|$trash|g; s|@FIXTURE@|$root/target/fixture/project|g" "$run/bin/rclone"
 cat >"$run/bin/fusermount3" <<'FUSERMOUNT'
 #!/bin/sh
 echo "fusermount3 $*" >>"@LAUNCHED@"
@@ -466,7 +466,7 @@ cat <<'JSON'
   {"path": "/dev/sdx", "type": "disk", "fstype": null, "parttype": null, "label": null, "partlabel": null, "uuid": null, "size": 64023257088, "mountpoints": [null]},
   {"path": "/dev/sdx1", "type": "part", "fstype": "exfat", "parttype": "0x7", "label": "Pendrive", "partlabel": null, "uuid": "1A2B-3C4D", "size": 64022208512, "mountpoints": [null]},
   {"path": "/dev/sdy1", "type": "part", "fstype": "vfat", "parttype": "c12a7328-f81f-11d2-ba4b-00a0c93ec93b", "label": null, "partlabel": "EFI system partition", "uuid": "AB12-CD34", "size": 104857600, "mountpoints": [null]},
-  {"path": "/dev/sdy2", "type": "part", "fstype": "ext4", "parttype": "0fc63daf-8483-4772-8e79-3d69d8477de4", "label": "Fotos 2019", "partlabel": null, "uuid": "8f1c2e7a-0000-4000-8000-000000000001", "size": 500107862016, "mountpoints": [null]},
+  {"path": "/dev/sdy2", "type": "part", "fstype": "ext4", "parttype": "0fc63daf-8483-4772-8e79-3d69d8477de4", "label": "Photos 2019", "partlabel": null, "uuid": "8f1c2e7a-0000-4000-8000-000000000001", "size": 500107862016, "mountpoints": [null]},
   {"path": "/dev/sdy3", "type": "part", "fstype": "swap", "parttype": "0657fd6d-a4ab-43c4-84e5-0933c84b4f4f", "label": null, "partlabel": null, "uuid": "8f1c2e7a-0000-4000-8000-000000000002", "size": 8589934592, "mountpoints": [null]},
   {"path": "/dev/sdy4", "type": "part", "fstype": "crypto_LUKS", "parttype": "0fc63daf-8483-4772-8e79-3d69d8477de4", "label": "Cofre", "partlabel": null, "uuid": "8f1c2e7a-0000-4000-8000-000000000003", "size": 250059350016, "mountpoints": [null]},
   {"path": "/dev/sdz1", "type": "part", "fstype": "btrfs", "parttype": "0fc63daf-8483-4772-8e79-3d69d8477de4", "label": null, "partlabel": null, "uuid": "8f1c2e7a-0000-4000-8000-000000000004", "size": 1000204886016, "mountpoints": ["/"]}

@@ -26,7 +26,7 @@ from gi.repository import Gio, GLib  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 BIN = os.environ.get("TOCA_BIN", str(ROOT / "target/debug/toca"))
-FIXTURE = ROOT / "target/fixture/projeto"
+FIXTURE = ROOT / "target/fixture/project"
 NAME = "org.freedesktop.impl.portal.desktop.toca"
 PATH = "/org/freedesktop/portal/desktop"
 IFACE = "org.freedesktop.impl.portal.FileChooser"
@@ -274,10 +274,10 @@ def main():
             "current_folder": folder,
         }
         # Picked by typing its name, as the order the user sorts by can put folders after it.
-        session.type_keys([":relatorio", "Return"])
+        session.type_keys([":report", "Return"])
         code, results = call(session, "OpenFile", ("Attach", options), handle(1))
         uris = results.get("uris", [])
-        check("opens the file picked", code == 0 and uris == [(FIXTURE / "relatorio.pdf").as_uri()], (code, results))
+        check("opens the file picked", code == 0 and uris == [(FIXTURE / "report.pdf").as_uri()], (code, results))
         check("names the filter in effect", results.get("current_filter") == pdf, results.get("current_filter"))
         check("leaves no request folder behind", not session.choosers(), session.choosers())
 
@@ -285,22 +285,22 @@ def main():
         code, results = call(session, "OpenFile", ("Attach", {"current_folder": folder}), handle(2))
         check("Escape cancels", code == 1 and not results.get("uris"), (code, results))
 
-        save = {"current_folder": folder, "current_name": GLib.Variant("s", "nova nota.txt")}
+        save = {"current_folder": folder, "current_name": GLib.Variant("s", "new note.txt")}
         session.type_keys(["Return"])
         code, results = call(session, "SaveFile", ("Save", save), handle(3))
         check(
             "saves under the name given",
-            code == 0 and results.get("uris") == [(FIXTURE / "nova nota.txt").as_uri()],
+            code == 0 and results.get("uris") == [(FIXTURE / "new note.txt").as_uri()],
             (code, results),
         )
-        check("doesn't write the file itself", not (FIXTURE / "nova nota.txt").exists())
+        check("doesn't write the file itself", not (FIXTURE / "new note.txt").exists())
 
-        existing = {"current_file": GLib.Variant("ay", bytes(FIXTURE / "notas.txt") + b"\0")}
+        existing = {"current_file": GLib.Variant("ay", bytes(FIXTURE / "notes.txt") + b"\0")}
         session.type_keys(["Return", "Return"])
         code, results = call(session, "SaveFile", ("Save", existing), handle(4))
         check(
             "replaces an existing file after a second yes",
-            code == 0 and results.get("uris") == [(FIXTURE / "notas.txt").as_uri()],
+            code == 0 and results.get("uris") == [(FIXTURE / "notes.txt").as_uri()],
             (code, results),
         )
 
@@ -315,56 +315,56 @@ def main():
         )
 
         # A search in the dialog: what it finds, through the filter, and where what's picked from
-        # it is. publicar.md is two folders down.
-        found = (FIXTURE / "docs/guias/publicar.md").as_uri()
+        # it is. publish.md is two folders down.
+        found = (FIXTURE / "docs/guides/publish.md").as_uri()
         markdown = ("Markdown", [(0, "*.md")])
         only = lambda f: {  # noqa: E731
             "filters": GLib.Variant("a(sa(us))", [f]),
             "current_filter": GLib.Variant("(sa(us))", f),
             "current_folder": folder,
         }
-        session.type_keys(["ctrl+f", ":publicar", "Return"])
+        session.type_keys(["ctrl+f", ":publish", "Return"])
         code, results = call(session, "OpenFile", ("Attach", only(markdown)), handle(7))
         check("a search picks a file folders down", code == 0 and results.get("uris") == [found], (code, results))
 
-        session.type_keys(["ctrl+f", ":publicar", "Return", "Escape", "Escape"])
+        session.type_keys(["ctrl+f", ":publish", "Return", "Escape", "Escape"])
         code, results = call(session, "OpenFile", ("Attach", only(pdf)), handle(8))
         check("a search finds only what the filter lets through", code == 1 and not results.get("uris"), (code, results))
 
-        session.type_keys(["ctrl+f", ":publicar", "Return", "Return"])
-        save = {"current_folder": folder, "current_name": GLib.Variant("s", "novo.md")}
+        session.type_keys(["ctrl+f", ":publish", "Return", "Return"])
+        save = {"current_folder": folder, "current_name": GLib.Variant("s", "new.md")}
         code, results = call(session, "SaveFile", ("Save", save), handle(9))
         check("a save over a file a search found goes where it is", code == 0 and results.get("uris") == [found], (code, results))
 
-        session.type_keys(["ctrl+f", ":guias", "ctrl+Return"])
+        session.type_keys(["ctrl+f", ":guides", "ctrl+Return"])
         pick = {"current_folder": folder, "directory": GLib.Variant("b", True)}
         code, results = call(session, "OpenFile", ("Pick", pick), handle(10))
         check(
             "a folder a search found is the one picked",
-            code == 0 and results.get("uris") == [(FIXTURE / "docs/guias").as_uri()],
+            code == 0 and results.get("uris") == [(FIXTURE / "docs/guides").as_uri()],
             (code, results),
         )
 
         # Several files at once, when the program asks for several.
-        guias = GLib.Variant("ay", bytes(FIXTURE / "docs/guias") + b"\0")
-        both = sorted((FIXTURE / "docs/guias" / n).as_uri() for n in ["instalar.md", "publicar.md"])
-        several = {**only(markdown), "current_folder": guias, "multiple": GLib.Variant("b", True)}
+        guides = GLib.Variant("ay", bytes(FIXTURE / "docs/guides") + b"\0")
+        both = sorted((FIXTURE / "docs/guides" / n).as_uri() for n in ["install.md", "publish.md"])
+        several = {**only(markdown), "current_folder": guides, "multiple": GLib.Variant("b", True)}
         session.type_keys(["ctrl+a", "Return"])
         code, results = call(session, "OpenFile", ("Attach", several), handle(11))
         check("Ctrl+A picks every file listed", code == 0 and sorted(results.get("uris", [])) == both, (code, results))
 
         jpg = ("Photos", [(0, "*.jpg")])
         photos = {**only(jpg), "multiple": GLib.Variant("b", True)}
-        session.type_keys([":foto-praia-1", "shift+Up", "Return"])
+        session.type_keys([":beach-1", "shift+Up", "Return"])
         code, results = call(session, "OpenFile", ("Attach", photos), handle(12))
-        last_two = sorted((FIXTURE / n).as_uri() for n in ["foto-praia-02.jpg", "foto-praia-10.jpg"])
+        last_two = sorted((FIXTURE / n).as_uri() for n in ["beach-02.jpg", "beach-10.jpg"])
         check("Shift and an arrow pick a range", code == 0 and sorted(results.get("uris", [])) == last_two, (code, results))
 
         session.type_keys(["ctrl+a", "Return"])
         code, results = call(session, "OpenFile", ("Attach", {**several, "multiple": GLib.Variant("b", False)}), handle(13))
         check(
             "one file when the program asks for one",
-            code == 0 and results.get("uris") == [(FIXTURE / "docs/guias/instalar.md").as_uri()],
+            code == 0 and results.get("uris") == [(FIXTURE / "docs/guides/install.md").as_uri()],
             (code, results),
         )
 
@@ -375,7 +375,7 @@ def main():
         ]
         save = {
             "current_folder": folder,
-            "current_name": GLib.Variant("s", "com opções.txt"),
+            "current_name": GLib.Variant("s", "with options.txt"),
             "choices": GLib.Variant("a(ssa(ss)s)", offered),
         }
         session.type_keys(["Return"])
