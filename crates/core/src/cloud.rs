@@ -630,6 +630,13 @@ fn parse_redacted(text: &str) -> HashMap<String, HashMap<&'static str, String>> 
         let (Some(account), Some((key, value))) = (&current, line.split_once('=')) else { continue };
         let Some(key) = KEPT.into_iter().find(|kept| *kept == key.trim()) else { continue };
         let value = value.trim();
+        // A shared drive's id is hidden as a secret is: that there is one is all toca keeps.
+        if key == "team_drive" {
+            if !value.is_empty() {
+                accounts.entry(account.clone()).or_default().insert(key, "set".into());
+            }
+            continue;
+        }
         if !value.is_empty() && value != "XXX" {
             accounts.entry(account.clone()).or_default().insert(key, value.to_string());
         }
@@ -797,8 +804,11 @@ mod tests {
     fn keeps_only_the_settings_it_names() {
         let redacted = "[gdrive]\ntype = drive\nscope = drive.readonly\nclient_id = 123.apps\nclient_secret = XXX\n\
                         token = XXX\nroot_folder_id = abc\n\n[work]\ntype = onedrive\ndrive_type = business\n\
-                        drive_id = b!xyz\ntoken = XXX\n";
+                        drive_id = b!xyz\ntoken = XXX\n\n[shared]\ntype = drive\nteam_drive = XXX\n\n[mine]\ntype = drive\n\
+                        team_drive = \n";
         let accounts = parse_redacted(redacted);
+        assert_eq!(accounts["shared"]["team_drive"], "set");
+        assert!(!accounts["mine"].contains_key("team_drive"));
         let gdrive = &accounts["gdrive"];
         assert_eq!(gdrive.len(), 2);
         assert_eq!(gdrive["type"], "drive");
