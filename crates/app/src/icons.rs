@@ -1,9 +1,12 @@
 //! File icons as Nerd Font glyphs: they come with Omarchy's font, scale with the text and take
 //! the theme's colors.
 
-use std::path::PathBuf;
+use std::{
+    path::PathBuf,
+    sync::{Arc, LazyLock},
+};
 
-use gpui::{App, Div, Global, Hsla, Pixels, div, prelude::*, px};
+use gpui::{App, Div, Global, Hsla, Image, ImageFormat, ObjectFit, Pixels, Rgba, div, img, prelude::*, px};
 use toca_core::{listing::Entry, places::PlaceKind, theme::Hue};
 
 use crate::theme::Theme;
@@ -159,8 +162,50 @@ pub fn service(kind: &str) -> &'static str {
 
 /// A cloud service's mark, by the name a mounted account's folder has.
 pub fn service_named(name: &str) -> &'static str {
-    let known = [("Google Drive", GOOGLE_DRIVE), ("OneDrive", ONEDRIVE), ("Dropbox", DROPBOX), ("Box", BOX)];
-    known.into_iter().find(|(service, _)| name.starts_with(service)).map_or(CLOUD, |(_, glyph)| glyph)
+    service(kind_named(name).unwrap_or_default())
+}
+
+/// rclone's name for the service of the account whose folder is called `name`.
+pub fn kind_named(name: &str) -> Option<&'static str> {
+    let known = [
+        ("Google Drive", "drive"),
+        ("OneDrive", "onedrive"),
+        ("Dropbox", "dropbox"),
+        ("Box", "box"),
+        ("pCloud", "pcloud"),
+    ];
+    known.into_iter().find(|(service, _)| name.starts_with(service)).map(|(_, kind)| kind)
+}
+
+static GOOGLE_DRIVE_LOGO: LazyLock<Arc<Image>> = LazyLock::new(|| {
+    Arc::new(Image::from_bytes(ImageFormat::Svg, include_bytes!("../assets/google-drive.svg").to_vec()))
+});
+
+/// A service's own color, for its mark.
+fn brand(kind: &str) -> Option<Hsla> {
+    let rgb = match kind {
+        "dropbox" => 0x0061ff,
+        "onedrive" => 0x0a84de,
+        "box" => 0x0061d5,
+        "pcloud" => 0x17bed0,
+        _ => return None,
+    };
+    let [_, r, g, b] = u32::to_be_bytes(rgb);
+    Some(Rgba { r: f32::from(r) / 255., g: f32::from(g) / 255., b: f32::from(b) / 255., a: 1. }.into())
+}
+
+/// A cloud service's mark in its own colors, `size` high: Google Drive's logo, the others' glyphs
+/// in their color, and a plain cloud, in the color around it, for the rest.
+pub fn service_mark(kind: &str, size: Pixels, theme: &Theme) -> Div {
+    if kind == "drive" {
+        let logo = img(GOOGLE_DRIVE_LOGO.clone()).w(size * 1.15).h(size).object_fit(ObjectFit::Contain);
+        return div().flex().items_center().child(logo);
+    }
+    let mark = glyph(service(kind), size, theme);
+    match brand(kind) {
+        Some(color) => mark.text_color(color),
+        None => mark,
+    }
 }
 
 /// A place's icon: its kind's, or its service's for a cloud account.

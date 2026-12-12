@@ -356,7 +356,11 @@ impl Render for AddAccount {
                 let services = SERVICES.iter().enumerate().map(|(at, service)| {
                     row(("service", at), at == self.cursor)
                         .on_click(cx.listener(move |this, _, window, cx| this.pick(at, window, cx)))
-                        .child(icons::glyph(icons::service(service.kind), theme.text_size, &theme))
+                        .child(div().w(px(18.)).flex().justify_center().child(icons::service_mark(
+                            service.kind,
+                            theme.text_size,
+                            &theme,
+                        )))
                         .child(service.label)
                         .into_any_element()
                 });

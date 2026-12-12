@@ -7,14 +7,13 @@ use std::{
     ffi::{OsStr, OsString},
     path::{Path, PathBuf},
     rc::Rc,
-    sync::{Arc, LazyLock},
     time::Duration,
 };
 
 use futures::StreamExt;
 use gpui::{
-    App, AppContext, Bounds, Context, EventEmitter, FocusHandle, Focusable, Image, ImageFormat, KeyBinding, Pixels,
-    ScrollHandle, SharedString, Window, actions, canvas, div, img, point, prelude::*, px,
+    App, AppContext, Bounds, Context, EventEmitter, FocusHandle, Focusable, KeyBinding, Pixels, ScrollHandle,
+    SharedString, Window, actions, canvas, div, point, prelude::*, px,
 };
 use notify::RecommendedWatcher;
 use toca_core::{
@@ -36,11 +35,6 @@ use crate::{
     prefs,
     theme::Theme,
 };
-
-/// Google Drive's mark, in its own colours.
-static GOOGLE_DRIVE: LazyLock<Arc<Image>> = LazyLock::new(|| {
-    Arc::new(Image::from_bytes(ImageFormat::Svg, include_bytes!("../assets/google-drive.svg").to_vec()))
-});
 
 actions!(settings_page, [CloseSettings, NextSetting, PrevSetting, ToggleSetting]);
 
@@ -116,7 +110,8 @@ struct Line {
     row: Row,
     icon: Option<&'static str>,
     /// A mark in its own colours, drawn in place of `icon`.
-    logo: Option<Arc<Image>>,
+    /// The cloud service the line is for, whose mark it shows in its colors.
+    service: Option<String>,
     title: SharedString,
     about: SharedString,
     /// Whether `about` says something went wrong, in the theme's error color.
@@ -349,7 +344,7 @@ impl SettingsPage {
             row: Row::Note,
             alarm: false,
             icon: Some(icons::CLOUD),
-            logo: None,
+            service: None,
             title: title.to_string().into(),
             about: about.to_string().into(),
             control: Control::Note("".into()),
@@ -361,7 +356,7 @@ impl SettingsPage {
                     row: Row::InstallRclone,
                     alarm: false,
                     icon: Some(icons::CLOUD),
-                    logo: None,
+                    service: None,
                     title: "Install rclone".into(),
                     about: "Opens a terminal to install it, which asks for your password. This page follows \
                             when it's done."
@@ -387,7 +382,7 @@ impl SettingsPage {
             row: Row::AddAccount,
             alarm: false,
             icon: Some(icons::PLUS),
-            logo: None,
+            service: None,
             title: "Add an account".into(),
             about: "Google Drive, OneDrive, Dropbox, Box or pCloud: you sign in in your browser.".into(),
             control: Control::Action("Add"),
@@ -440,7 +435,7 @@ impl SettingsPage {
             row: Row::Account(remote.name.clone()),
             alarm: false,
             icon: Some(icons::service(&remote.kind)),
-            logo: (remote.kind == "drive").then(|| GOOGLE_DRIVE.clone()),
+            service: Some(remote.kind.clone()),
             title: cloud::label(remote, all).into(),
             about: format!("{} · {state}{place}. {}", remote.name, cloud::reach(remote)).into(),
             control,
@@ -469,7 +464,7 @@ impl SettingsPage {
                 row: Row::Setting(switch.flip),
                 alarm: false,
                 icon: None,
-                logo: None,
+                service: None,
                 title: switch.title.into(),
                 about: switch.about.into(),
                 control: Control::Switch((switch.on)(&settings)),
@@ -484,7 +479,7 @@ impl SettingsPage {
                 row: Row::Place(place.kind),
                 alarm: false,
                 icon: Some(icons::place(place.kind)),
-                logo: None,
+                service: None,
                 about: homely(&place),
                 title: place.label.into(),
                 control: Control::Switch(on),
@@ -494,7 +489,7 @@ impl SettingsPage {
             row: Row::Hidden(list, place.path.clone().into_os_string()),
             alarm: false,
             icon: Some(icons::place(place.kind)),
-            logo: None,
+            service: None,
             title: place.label.clone().into(),
             about: homely(place),
             control: Control::Switch(!shown.hides(list, place.path.as_os_str())),
@@ -517,7 +512,7 @@ impl SettingsPage {
                 row: Row::Hidden(List::Drives, drive.key.clone()),
                 alarm: false,
                 icon: Some(icons::place(PlaceKind::Drive)),
-                logo: None,
+                service: None,
                 title: drive.label.clone().into(),
                 about: format!("{} · {}", drives::describe_fs(&drive.fs_type), fmt::size(drive.size)).into(),
                 control: Control::Switch(!shown.hides(List::Drives, &drive.key)),
@@ -527,7 +522,7 @@ impl SettingsPage {
             row: Row::Unmounted,
             alarm: false,
             icon: None,
-            logo: None,
+            service: None,
             title: "Show unmounted drives".into(),
             about: "List the drives that aren't mounted in the sidebar, dimmed: a click mounts one and opens it. \
                     Drives inside the computer may ask for your password first."
@@ -650,7 +645,7 @@ impl SettingsPage {
                     row: Row::Kept(kept.id.clone()),
                     alarm,
                     icon: Some(icons::FOLDER),
-                    logo: None,
+                    service: None,
                     title: keeping::name(kept).into(),
                     about: format!(
                         "{} → {}/{} · {state}",
@@ -804,8 +799,8 @@ impl Render for SettingsPage {
                 .child(canvas(move |bounds, _, _| rows.borrow_mut()[at] = bounds, |_, _, _, _| {}).absolute().inset_0())
                 .children(line.icon.map(|glyph| {
                     let mark = div().w(px(18.)).flex().flex_shrink_0().justify_center().text_color(theme.muted);
-                    match line.logo {
-                        Some(logo) => mark.child(img(logo).w(px(17.)).h(px(15.))),
+                    match &line.service {
+                        Some(kind) => mark.child(icons::service_mark(kind, theme.text_size, &theme)),
                         None => mark.child(icons::glyph(glyph, theme.text_size, &theme)),
                     }
                 }))

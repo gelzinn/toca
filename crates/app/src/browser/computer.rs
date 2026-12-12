@@ -110,7 +110,11 @@ impl Browser {
                 // Where the keyboard opens the drive's menu.
                 .when(selected, |item| item.child(self.anchors.mark("drive")));
             let glyph = |side: f32| {
-                let glyph = icons::glyph(icons::drive(drive), px(side), &theme);
+                let service = (drive.fs_type == "fuse.rclone").then(|| icons::kind_named(&drive.name)).flatten();
+                let glyph = match service {
+                    Some(kind) => icons::service_mark(kind, px(side), &theme),
+                    None => icons::glyph(icons::drive(drive), px(side), &theme),
+                };
                 div()
                     .flex_shrink_0()
                     .flex()

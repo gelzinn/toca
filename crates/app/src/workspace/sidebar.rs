@@ -182,7 +182,11 @@ impl Workspace {
                 let menu_place = place.clone();
                 let target = place.clone();
                 let glyph = icons::place_of(place);
-                let icon = icons::glyph(glyph, theme.text_size, &theme);
+                let service = (place.kind == PlaceKind::Cloud).then(|| icons::kind_named(&place.label)).flatten();
+                let icon = match service {
+                    Some(kind) => icons::service_mark(kind, theme.text_size, &theme),
+                    None => icons::glyph(glyph, theme.text_size, &theme),
+                };
                 // A cloud account in trouble, as one the service is holding back, is marked.
                 let troubled = place.kind == PlaceKind::Cloud && cloud_mounts::trouble(&place.path, cx).is_some();
                 let drag = PlaceDrag { section, place: place.clone(), index: i };
