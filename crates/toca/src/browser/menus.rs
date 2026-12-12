@@ -176,7 +176,7 @@ impl Browser {
                 menu.separator();
                 if changeable {
                     let path = entry.path.clone();
-                    menu.entry("Rename…", Some("F2"), move |this, window, cx| {
+                    menu.entry("Rename…", Some("Ctrl+R"), move |this, window, cx| {
                         this.start_rename(path.clone(), window, cx)
                     });
                     let path = entry.path.clone();
