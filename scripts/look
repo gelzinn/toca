@@ -141,15 +141,18 @@ printf '#!/bin/sh\necho "ghostty $*" >>"%s"\n[ -z "${LOOK_GHOSTTY_FAILS:-}" ]\n'
 chmod +x "$run/bin/xdg-terminal-exec" "$run/bin/ghostty"
 # rclone never reaches a real account: its stand-in has three made-up ones, gdrive signed out
 # until "signed-in" is written into its config, target/look-rclone.conf, fotos signed in and
-# arquivo offline. LOOK_RCLONE=signed-in signs gdrive in from the start, =limited too but has
+# arquivo offline; "read-only" in it signs gdrive in only to see the files.
+# LOOK_RCLONE=signed-in signs gdrive in from the start, =read-only only to see, =limited too but has
 # the service turn every later check away, =missing makes it as if rclone weren't installed,
 # and =none leaves it with no accounts. Mounting one fills its folder with made-up files and
 # lists it in the copied mount table, or fails as FUSE would without its device when
 # LOOK_MOUNT=fails; LOOK_MOUNT=gone lists gdrive's but takes its folder away, a mount that no
-# longer answers. fusermount3 takes a mount out again. systemctl only
+# longer answers. A mount told to read only is listed as one. fusermount3 takes a mount out
+# again. systemctl only
 # notes what it was asked, so no test starts or enables a unit of the user's.
 rclone_conf=$root/target/look-rclone.conf
 : >"$rclone_conf"
+[ "${LOOK_RCLONE:-}" = read-only ] && echo "signed-in read-only" >"$rclone_conf"
 cat >"$run/bin/rclone" <<'RCLONE'
 #!/bin/sh
 echo "rclone $*" >>"@LAUNCHED@"
@@ -161,7 +164,10 @@ listremotes)
   echo '[{"name":"gdrive","type":"drive","source":"file","description":""},{"name":"fotos","type":"onedrive","source":"file","description":""},{"name":"arquivo","type":"s3","source":"file","description":""}]' ;;
 config)
   case "$2" in
-  redacted) printf '[gdrive]\ntype = drive\nscope = drive\nclient_secret = XXX\ntoken = XXX\n\n[fotos]\ntype = onedrive\ndrive_type = personal\ntoken = XXX\n\n[arquivo]\ntype = s3\nprovider = AWS\nsecret_access_key = XXX\n' ;;
+  redacted)
+    scope=drive
+    grep -q read-only "@CONF@" && scope=drive.readonly
+    printf '[gdrive]\ntype = drive\nscope = %s\nclient_secret = XXX\ntoken = XXX\n\n[fotos]\ntype = onedrive\ndrive_type = personal\ntoken = XXX\n\n[arquivo]\ntype = s3\nprovider = AWS\nsecret_access_key = XXX\n' "$scope" ;;
   file) printf 'Configuration file is stored at:\n%s\n' "@CONF@" ;;
   esac ;;
 about)
@@ -184,11 +190,13 @@ mount)
   remote=$2
   point=
   log=
+  options=rw
   shift 2
   while [ $# -gt 0 ]; do
     case $1 in
     --log-file) log=$2; shift ;;
     --devname | --vfs-cache-mode) shift ;;
+    --read-only) options=ro ;;
     --*) ;;
     *) [ -z "$point" ] && point=$1 ;;
     esac
@@ -203,9 +211,9 @@ mount)
   printf 'Orçamento\n' >"$point/Documentos/Orçamento 2025.csv"
   : >"$point/Apresentação.pdf"
   # Each mount is a device of its own, as each of rclone's is.
-  printf '999 1 0:%s / %s rw,nosuid,nodev - fuse.rclone %s rw,user_id=1000\n' \
-    "$((90 + $(grep -c ' fuse\.rclone ' "@MOUNTINFO@")))" \
-    "$(printf '%s' "$point" | sed 's/ /\\040/g')" "$remote" >>"@MOUNTINFO@"
+  printf '999 1 0:%s / %s %s,nosuid,nodev - fuse.rclone %s %s,user_id=1000\n' \
+    "$((90 + $(grep -c '^rclone mount ' "@LAUNCHED@")))" \
+    "$(printf '%s' "$point" | sed 's/ /\\040/g')" "$options" "$remote" "$options" >>"@MOUNTINFO@"
   # A mount that stopped answering: listed, but asking it anything fails.
   [ "${LOOK_MOUNT:-}" = gone ] && [ "$remote" = gdrive: ] && rm -rf "$point" ;;
 esac
