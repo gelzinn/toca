@@ -55,6 +55,11 @@ sidebar of places, driven from the keyboard, following the desktop's theme as it
   remembered, so a folder shows its last size the moment it's listed while it's counted again
   (off until asked for), and git's state for files. What was counted is kept even when you
   leave before the count ends, and on a spinning disk the small folders come in first.
+- **Properties.** Ctrl+I, or Properties at the foot of the right-click menu, shows what's
+  selected, or the folder open when nothing is: its kind, where it is, its size (a folder's
+  counted through every folder inside, starting from the size remembered), what it holds right
+  inside, when it was changed, made and last opened, its permissions, owner and group, and where
+  a link points. Several at once show how many and their size together.
 - **Careful with files.** Deleting goes to the trash other file managers restore from; only
   Delete inside the trash, or Shift+Delete, deletes for good, and both ask first, except
   Shift+Delete in the trash, which is the answer already. A copy never replaces a file, a
@@ -103,6 +108,7 @@ sidebar of places, driven from the keyboard, following the desktop's theme as it
 | Ctrl+1, Ctrl+2, Ctrl+3 | List, details, grid |
 | Ctrl+Shift+F, Ctrl+Shift+S, Ctrl+Shift+O | The filter, order and view options menus |
 | Ctrl+, | Preferences |
+| Ctrl+I | Properties of the selection, or of the folder |
 | Ctrl+=, Ctrl+-, Ctrl+0 | Larger, smaller, usual icons |
 | Space, F3 | Show or hide the preview |
 | Ctrl+H | Hidden and git-ignored files, also in the options menu; remembered, and off at first |

@@ -5,6 +5,7 @@
 pub mod address;
 pub mod chooser;
 pub mod drives;
+pub mod facts;
 pub mod fmt;
 pub mod git;
 pub mod launch;

@@ -225,6 +225,8 @@ impl Browser {
                 });
                 let name = entry.name.clone();
                 menu.entry("Copy Name", None, move |this, _, cx| this.copy_text(name.clone(), "Copied the name", cx));
+                menu.separator();
+                menu.entry("Properties", Some("Ctrl+I"), |this, window, cx| this.show_properties(true, window, cx));
             }
             None => {
                 let dir = self.dir.clone();
@@ -268,6 +270,8 @@ impl Browser {
                 let hidden = if self.show_hidden { "Hide Hidden Files" } else { "Show Hidden Files" };
                 menu.entry(hidden, Some("Ctrl+H"), |this, _, cx| this.toggle_hidden(cx));
                 menu.entry("Reload", Some("F5"), |this, _, cx| this.reload(cx));
+                menu.separator();
+                menu.entry("Properties", None, |this, window, cx| this.show_properties(false, window, cx));
             }
         }
         self.show_menu(menu, position, Anchor::TopLeft, window, cx);
@@ -300,6 +304,8 @@ impl Browser {
         }
         menu.separator();
         menu.entry("Copy Paths", Some("Ctrl+Shift+C"), |this, _, cx| this.copy_paths(cx));
+        menu.separator();
+        menu.entry("Properties", Some("Ctrl+I"), |this, window, cx| this.show_properties(true, window, cx));
     }
 
     pub(super) fn show_menu(

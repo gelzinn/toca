@@ -202,6 +202,7 @@ impl Render for Browser {
             .on_action(cx.listener(|this, _: &OpenViewOptions, window, cx| {
                 this.open_menu_by_key("options", Self::open_options_menu, window, cx)
             }))
+            .on_action(cx.listener(|this, _: &ShowProperties, window, cx| this.show_properties(true, window, cx)))
             .on_action(cx.listener(|this, _: &OpenPreferences, window, cx| {
                 this.open_menu_by_key("preferences", Self::open_preferences_menu, window, cx)
             }))
@@ -307,5 +308,6 @@ impl Render for Browser {
                 )
             })
             .children(self.render_question(cx))
+            .children(self.render_properties(cx))
     }
 }

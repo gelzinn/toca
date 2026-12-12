@@ -68,6 +68,7 @@ mod navigation;
 mod picker;
 mod place_menus;
 mod preview;
+mod properties;
 mod question;
 mod render;
 mod repo;
@@ -86,6 +87,7 @@ use self::{
     items::icon_column,
     list::LIST_ICON,
     menus::Menu,
+    properties::Properties,
     question::Question,
     repo::git_color,
     table::{NAME_MIN, git_letter},
@@ -143,6 +145,7 @@ actions!(
         OpenSortMenu,
         OpenViewOptions,
         OpenPreferences,
+        ShowProperties,
         MoveToTrash,
         DeleteForever,
         Rename,
@@ -168,6 +171,7 @@ pub use self::{
     drag::{DragChip, FileDrag},
     menus::MenuAnchors,
     picker::Picking,
+    properties::bind_keys as bind_properties_keys,
     question::bind_keys as bind_question_keys,
 };
 
@@ -259,6 +263,7 @@ pub struct Browser {
     crumb_press: Option<(PathBuf, Point<Pixels>, bool)>,
     /// Asking before deleting for good.
     question: Option<Question>,
+    properties: Option<Properties>,
     location_edit: Option<LocationEdit>,
     /// How wide the path's row was when last drawn, to know how many steps fit in it.
     crumbs_width: Rc<Cell<f32>>,
@@ -332,6 +337,7 @@ impl Browser {
             band: None,
             crumb_press: None,
             question: None,
+            properties: None,
             location_edit: None,
             crumbs_width: Rc::default(),
             anchors: MenuAnchors::default(),

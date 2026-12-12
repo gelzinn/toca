@@ -28,6 +28,14 @@ pub fn modified(time: SystemTime, now: &Zoned) -> String {
     relative(&zoned, now.date())
 }
 
+/// A date in full, for the properties sheet: `12 December 2026, 05:12`.
+pub fn date_time(time: SystemTime, now: &Zoned) -> String {
+    let Ok(timestamp) = Timestamp::try_from(time) else {
+        return String::new();
+    };
+    timestamp.to_zoned(now.time_zone().clone()).strftime("%-d %B %Y, %H:%M").to_string()
+}
+
 pub fn now() -> Zoned {
     Zoned::now().with_time_zone(TimeZone::system())
 }
@@ -77,6 +85,13 @@ mod tests {
         assert_eq!(relative(&at("2026-12-10T23:59:00-03:00[-03:00]"), now.date()), "Yesterday 23:59");
         assert_eq!(relative(&at("2026-03-02T14:00:00-03:00[-03:00]"), now.date()), "2 Mar 14:00");
         assert_eq!(relative(&at("2024-07-30T14:00:00-03:00[-03:00]"), now.date()), "30 Jul 2024");
+    }
+
+    #[test]
+    fn dates_in_full() {
+        let now: Zoned = "2026-12-11T10:00:00-03:00[-03:00]".parse().unwrap();
+        let time = SystemTime::from("2026-03-02T14:05:00-03:00[-03:00]".parse::<Zoned>().unwrap().timestamp());
+        assert_eq!(date_time(time, &now), "2 March 2026, 14:05");
     }
 
     #[test]

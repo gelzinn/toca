@@ -69,6 +69,7 @@ fn main() -> ExitCode {
         context_menu::bind_keys(cx);
         shortcuts::bind_keys(cx);
         bind_question_keys(cx);
+        bind_properties_keys(cx);
         bind_keys(cx);
         text_input::bind_keys(cx);
         cx.on_action(|_: &Quit, cx| file_ops::quit(cx));
@@ -187,6 +188,7 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-shift-s", OpenSortMenu, list),
         KeyBinding::new("ctrl-shift-o", OpenViewOptions, list),
         KeyBinding::new("ctrl-,", OpenPreferences, list),
+        KeyBinding::new("ctrl-i", ShowProperties, list),
         KeyBinding::new("delete", MoveToTrash, not_typing),
         KeyBinding::new("shift-delete", DeleteForever, not_typing),
         KeyBinding::new("f2", Rename, not_typing),
