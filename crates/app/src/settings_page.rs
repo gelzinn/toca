@@ -1,16 +1,27 @@
 //! The settings, as a page in place of the tabs: a click on the gear at the foot of the sidebar
 //! or Ctrl+, opens it, and Esc, the arrow back or a place in the sidebar leave it.
 
-use std::{cell::RefCell, ffi::OsString, rc::Rc};
-
-use gpui::{
-    App, Bounds, Context, EventEmitter, FocusHandle, Focusable, KeyBinding, Pixels, ScrollHandle, SharedString, Window,
-    actions, canvas, div, point, prelude::*, px,
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    ffi::{OsStr, OsString},
+    path::{Path, PathBuf},
+    rc::Rc,
+    time::Duration,
 };
+
+use futures::StreamExt;
+use gpui::{
+    App, AppContext, Bounds, Context, EventEmitter, FocusHandle, Focusable, KeyBinding, Pixels, ScrollHandle,
+    SharedString, Window, actions, canvas, div, point, prelude::*, px,
+};
+use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use toca_core::{
-    address, drives,
+    address,
+    cloud::{self, Rclone, Remote, Status},
+    drives,
     drives::Unmounted,
-    fmt,
+    fmt, launch,
     places::{self, Place, PlaceKind, Places},
     settings::Settings,
     sidebar::{self, List, Sidebar},
@@ -53,13 +64,27 @@ pub struct SidebarLists {
     pub unmounted: Vec<Unmounted>,
 }
 
-/// What a row turns on or off.
+/// What a row turns on or off, or does.
 #[derive(Clone)]
 enum Row {
     Setting(fn(&mut Settings)),
     Unmounted,
     Place(PlaceKind),
     Hidden(List, OsString),
+    InstallRclone,
+    /// Signs the account in again when it needs it, and checks it again otherwise.
+    Account(String),
+    AddAccount,
+    /// Only says something.
+    Note,
+}
+
+/// What sits at the end of a row.
+enum Control {
+    Switch(bool),
+    /// A button-like label for what Enter or a click does.
+    Action(&'static str),
+    Note(SharedString),
 }
 
 struct Line {
@@ -67,16 +92,30 @@ struct Line {
     icon: Option<&'static str>,
     title: SharedString,
     about: SharedString,
-    on: bool,
+    control: Control,
 }
 
 /// A heading, a line under it, and its cards of rows, each with a label of its own above it
 /// when it needs one.
 struct Group {
     title: &'static str,
-    note: Option<&'static str>,
+    note: Option<SharedString>,
     cards: Vec<(Option<&'static str>, Vec<Line>)>,
 }
+
+/// What the page knows of rclone and its accounts, looked up as it opens.
+#[derive(Default)]
+struct Cloud {
+    /// None while rclone is asked; then rclone, or None when it isn't installed.
+    rclone: Option<Option<Rclone>>,
+    statuses: HashMap<String, Status>,
+    /// Follows rclone arriving, or its config changing, so an install or a sign-in finished
+    /// in a terminal shows here.
+    watch: Option<(PathBuf, RecommendedWatcher)>,
+}
+
+/// A save writes beside a file and renames it over; one look covers both.
+const SETTLE: Duration = Duration::from_millis(300);
 
 pub struct SettingsPage {
     focus: FocusHandle,
@@ -84,13 +123,189 @@ pub struct SettingsPage {
     cursor: usize,
     scroll: ScrollHandle,
     lists: SidebarLists,
+    cloud: Cloud,
     /// Where each row was drawn, to scroll the one the keyboard moves to into view.
     rows: Rc<RefCell<Vec<Bounds<Pixels>>>>,
 }
 
 impl SettingsPage {
     pub fn new(lists: SidebarLists, cx: &mut Context<Self>) -> Self {
-        Self { focus: cx.focus_handle(), cursor: 0, scroll: ScrollHandle::new(), lists, rows: Rc::default() }
+        let page = Self {
+            focus: cx.focus_handle(),
+            cursor: 0,
+            scroll: ScrollHandle::new(),
+            lists,
+            cloud: Cloud::default(),
+            rows: Rc::default(),
+        };
+        page.look_for_rclone(cx);
+        page
+    }
+
+    /// Asks rclone, off the window's thread, what it has, then checks each account's sign-in.
+    fn look_for_rclone(&self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let found = cx.background_spawn(async { cloud::find() }).await;
+            this.update(cx, |page, cx| page.found_rclone(found, cx)).ok();
+        })
+        .detach();
+    }
+
+    fn found_rclone(&mut self, found: Option<Rclone>, cx: &mut Context<Self>) {
+        let follow = match &found {
+            Some(rclone) => rclone.config.clone(),
+            None => Some(PathBuf::from(cloud::INSTALLED_AT)),
+        };
+        if let Some(file) = follow.filter(|file| self.cloud.watch.as_ref().is_none_or(|(watched, _)| watched != file)) {
+            self.follow(file, cx);
+        }
+        self.cloud.rclone = Some(found);
+        self.check_accounts(cx);
+        cx.notify();
+    }
+
+    /// Checks the sign-in of every account not known to be signed in, each on its own.
+    fn check_accounts(&mut self, cx: &mut Context<Self>) {
+        let Some(Some(rclone)) = &self.cloud.rclone else { return };
+        let unsure: Vec<String> = rclone
+            .remotes
+            .iter()
+            .map(|remote| remote.name.clone())
+            .filter(|name| !matches!(self.cloud.statuses.get(name), Some(Status::SignedIn { .. } | Status::Checking)))
+            .collect();
+        for name in unsure {
+            self.cloud.statuses.insert(name.clone(), Status::Checking);
+            cx.spawn(async move |this, cx| {
+                let asked = name.clone();
+                let status = cx.background_spawn(async move { cloud::check(&asked) }).await;
+                this.update(cx, |page, cx| {
+                    page.cloud.statuses.insert(name, status);
+                    cx.notify();
+                })
+                .ok();
+            })
+            .detach();
+        }
+    }
+
+    /// Looks for rclone again whenever `file` changes: its config, or where it's installed.
+    fn follow(&mut self, file: PathBuf, cx: &mut Context<Self>) {
+        let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
+        let followed = file.clone();
+        let watcher = RecommendedWatcher::new(
+            move |event: notify::Result<notify::Event>| {
+                // rclone reads its config on every run, the checks' too: only a change counts.
+                let touches = event.is_ok_and(|event| {
+                    changes(&event.kind)
+                        && event.paths.iter().any(|path| path == &followed || followed.starts_with(path))
+                });
+                if touches {
+                    let _ = tx.unbounded_send(());
+                }
+            },
+            notify::Config::default(),
+        );
+        let mut watcher = match watcher {
+            Ok(watcher) => watcher,
+            Err(error) => return log::warn!("not following rclone: {error}"),
+        };
+        let Some(dir) = file.ancestors().skip(1).find(|dir| dir.is_dir()) else { return };
+        if let Err(error) = watcher.watch(dir, RecursiveMode::NonRecursive) {
+            return log::warn!("not following {}: {error}", file.display());
+        }
+        self.cloud.watch = Some((file, watcher));
+        cx.spawn(async move |this, cx| {
+            while rx.next().await.is_some() {
+                cx.background_executor().timer(SETTLE).await;
+                while rx.try_recv().is_ok() {}
+                if this.update(cx, |page, cx| page.look_for_rclone(cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// The cloud's note and cards: installing rclone, or its accounts and adding one.
+    fn cloud_cards(&self) -> (SharedString, Vec<(Option<&'static str>, Vec<Line>)>) {
+        let note = |title: &str, about: &str| Line {
+            row: Row::Note,
+            icon: Some(icons::CLOUD),
+            title: title.to_string().into(),
+            about: about.to_string().into(),
+            control: Control::Note("".into()),
+        };
+        let rclone = match &self.cloud.rclone {
+            None => return ("Looking for rclone…".into(), vec![(None, vec![note("Looking for rclone…", "")])]),
+            Some(None) => {
+                let install = Line {
+                    row: Row::InstallRclone,
+                    icon: Some(icons::CLOUD),
+                    title: "Install rclone".into(),
+                    about: "Opens a terminal to install it, which asks for your password. This page follows \
+                            when it's done."
+                        .into(),
+                    control: Control::Action("Install"),
+                };
+                return (
+                    "toca reaches cloud accounts through rclone, which isn't installed.".into(),
+                    vec![(None, vec![install])],
+                );
+            }
+            Some(Some(rclone)) => rclone,
+        };
+        let mut accounts: Vec<Line> = rclone.remotes.iter().map(|remote| self.account_line(remote)).collect();
+        if !rclone.listed {
+            accounts.push(note(
+                "Couldn't list the accounts",
+                "rclone's config may be locked with a password, which toca doesn't ask for.",
+            ));
+        }
+        let add = Line {
+            row: Row::AddAccount,
+            icon: Some(icons::PLUS),
+            title: "Add an account".into(),
+            about: "Google Drive, OneDrive, Dropbox and many more, set up at rclone's prompts in a terminal.".into(),
+            control: Control::Action("Add"),
+        };
+        let note = format!("Accounts toca reaches through rclone {}.", rclone.version);
+        (note.into(), vec![(None, accounts), (None, vec![add])])
+    }
+
+    fn account_line(&self, remote: &Remote) -> Line {
+        let status = self.cloud.statuses.get(&remote.name).copied().unwrap_or(Status::Checking);
+        let state = match status {
+            Status::Checking => "checking its sign-in".to_string(),
+            Status::SignedIn { used: Some(used), total: Some(total) } => {
+                format!("{} of {} used", fmt::size(used), fmt::size(total))
+            }
+            Status::SignedIn { used: Some(used), total: None } => format!("{} used", fmt::size(used)),
+            Status::SignedIn { .. } => "signed in".to_string(),
+            Status::SignedOut => "the sign-in expired or was taken back".to_string(),
+            Status::Unreachable => "couldn't reach it".to_string(),
+            Status::Failed => "couldn't check the sign-in".to_string(),
+        };
+        let control = match status {
+            Status::Checking => Control::Note("Checking…".into()),
+            Status::SignedIn { .. } => Control::Note("Signed in".into()),
+            Status::Unreachable => Control::Action("Check again"),
+            Status::SignedOut | Status::Failed => Control::Action("Sign in again"),
+        };
+        Line {
+            row: Row::Account(remote.name.clone()),
+            icon: Some(icons::CLOUD),
+            title: remote.name.clone().into(),
+            about: format!("{} · {state}. {}", cloud::service(remote), cloud::reach(remote)).into(),
+            control,
+        }
+    }
+
+    /// Runs `words` in a terminal in the home folder, for rclone's prompts.
+    fn in_terminal(words: &[String]) {
+        let args: Vec<&OsStr> = words.iter().map(OsStr::new).collect();
+        if let Err(error) = launch::run_in_terminal(Path::new(&places::home()), &args) {
+            log::warn!("couldn't open a terminal: {error}");
+        }
     }
 
     /// The sidebar's lists changed: drives came or went, or a bookmark was added.
@@ -108,7 +323,7 @@ impl SettingsPage {
                 icon: None,
                 title: switch.title.into(),
                 about: switch.about.into(),
-                on: (switch.on)(&settings),
+                control: Control::Switch((switch.on)(&settings)),
             })
             .collect();
         let shown = &self.lists.places.sidebar;
@@ -121,7 +336,7 @@ impl SettingsPage {
                 icon: Some(icons::place(place.kind)),
                 about: homely(&place),
                 title: place.label.into(),
-                on,
+                control: Control::Switch(on),
             })
             .collect();
         let hideable = |list: List, place: &Place| Line {
@@ -129,7 +344,7 @@ impl SettingsPage {
             icon: Some(icons::place(place.kind)),
             title: place.label.clone().into(),
             about: homely(place),
-            on: !shown.hides(list, place.path.as_os_str()),
+            control: Control::Switch(!shown.hides(list, place.path.as_os_str())),
         };
         let bookmarks = self.lists.places.bookmarks.iter().map(|place| hideable(List::Bookmarks, place)).collect();
         let drives = self.lists.places.drives.iter().map(|place| hideable(List::Drives, place)).collect();
@@ -142,7 +357,7 @@ impl SettingsPage {
                 icon: Some(icons::place(PlaceKind::Drive)),
                 title: drive.label.clone().into(),
                 about: format!("{} · {}", drives::describe_fs(&drive.fs_type), fmt::size(drive.size)).into(),
-                on: !shown.hides(List::Drives, &drive.key),
+                control: Control::Switch(!shown.hides(List::Drives, &drive.key)),
             })
             .collect();
         let unmounted = vec![Line {
@@ -152,23 +367,25 @@ impl SettingsPage {
             about: "List the drives that aren't mounted under Drives, dimmed: a click mounts one and opens it. \
                     Drives inside the computer may ask for your password first."
                 .into(),
-            on: shown.unmounted,
+            control: Control::Switch(shown.unmounted),
         }];
+        let (cloud_note, cloud) = self.cloud_cards();
         let groups = [
             Group { title: "GENERAL", note: None, cards: vec![(None, general)] },
+            Group { title: "CLOUD", note: Some(cloud_note), cards: cloud },
             Group {
                 title: "PLACES",
-                note: Some("The folders at the top of the sidebar."),
+                note: Some("The folders at the top of the sidebar.".into()),
                 cards: vec![(None, places)],
             },
             Group {
                 title: "BOOKMARKS",
-                note: Some("A bookmark hidden here stays in the bookmarks other programs list."),
+                note: Some("A bookmark hidden here stays in the bookmarks other programs list.".into()),
                 cards: vec![(None, bookmarks)],
             },
             Group {
                 title: "DRIVES",
-                note: Some("A drive hidden here still shows in the Computer view."),
+                note: Some("A drive hidden here still shows in the Computer view.".into()),
                 cards: vec![(None, unmounted), (None, drives), (Some("Not mounted"), not_mounted)],
             },
         ];
@@ -200,6 +417,21 @@ impl SettingsPage {
             }
             Row::Unmounted => sidebar::toggle_unmounted(),
             Row::Hidden(list, key) => sidebar::toggle(list, &key),
+            Row::InstallRclone => return Self::in_terminal(&cloud::install_command()),
+            Row::AddAccount => {
+                return Self::in_terminal(&cloud::ADD_COMMAND.map(String::from));
+            }
+            Row::Account(name) => {
+                let status = self.cloud.statuses.get(&name).copied();
+                if status.is_some_and(Status::needs_sign_in) {
+                    Self::in_terminal(&cloud::reconnect_command(&name));
+                } else if status != Some(Status::Checking) {
+                    self.cloud.statuses.remove(&name);
+                    self.check_accounts(cx);
+                }
+                return cx.notify();
+            }
+            Row::Note => return,
         };
         match changed {
             // The sidebar follows the file a moment later; the switch moves now.
@@ -229,6 +461,17 @@ impl SettingsPage {
         }
         let lowest = -self.scroll.max_offset().y;
         self.scroll.set_offset(point(offset.x, offset.y.clamp(lowest, px(0.))));
+    }
+}
+
+/// Whether a file event is the file changing, as against being read.
+fn changes(kind: &notify::EventKind) -> bool {
+    use notify::event::{AccessKind, AccessMode, EventKind, ModifyKind};
+    match kind {
+        EventKind::Create(_) | EventKind::Remove(_) => true,
+        EventKind::Modify(ModifyKind::Data(_) | ModifyKind::Name(_) | ModifyKind::Any) => true,
+        EventKind::Access(AccessKind::Close(AccessMode::Write)) => true,
+        _ => false,
     }
 }
 
@@ -313,7 +556,23 @@ impl Render for SettingsPage {
                         .child(div().truncate().child(line.title))
                         .child(div().text_size(px(12.)).text_color(theme.muted).child(line.about)),
                 )
-                .child(toggle(line.on, &theme))
+                .child(match line.control {
+                    Control::Switch(on) => toggle(on, &theme).into_any_element(),
+                    Control::Action(label) => div()
+                        .flex_shrink_0()
+                        .px_3()
+                        .py_1()
+                        .rounded(theme.small_radius())
+                        .border_1()
+                        .border_color(theme.border)
+                        .bg(theme.bg)
+                        .text_size(px(12.))
+                        .child(label)
+                        .into_any_element(),
+                    Control::Note(text) => {
+                        div().flex_shrink_0().text_size(px(12.)).text_color(theme.muted).child(text).into_any_element()
+                    }
+                })
         };
         let mut column = div().w_full().max_w(px(720.)).px_6().py_6().flex().flex_col().gap_8();
         for group in groups {

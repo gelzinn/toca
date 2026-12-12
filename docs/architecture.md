@@ -40,7 +40,7 @@ window, it moves to the core.
 | `main.rs` | Starting up: the window, the chooser or the portal service; the key bindings |
 | `workspace/` | The window: the sidebar, the tabs, the preview pane, the settings page, the chooser's bar, mounting and unmounting drives |
 | `browser/` | One folder view, one per tab: the toolbar, the list in its three views, selection, menus, drag and drop, search, properties |
-| `settings_page.rs`, `shortcuts.rs` | The settings page and the F1 sheet |
+| `settings_page.rs`, `shortcuts.rs` | The settings page, with the cloud accounts, and the F1 sheet |
 | `text_input.rs`, `context_menu.rs`, `scrollbar.rs` | Widgets used across the window |
 | `file_ops.rs`, `clipboard.rs` | Changes on disk shared by every tab: copies and moves, the undo list, the clipboard |
 | `prefs.rs`, `layout.rs`, `theme.rs` | Settings, layout and theme as GPUI globals: a change shows in every tab |
@@ -59,6 +59,7 @@ window, it moves to the core.
 | `places`, `drives`, `mounts` | The sidebar's places and bookmarks, the drives, and the mount table |
 | `thumbnails`, `preview`, `facts` | Thumbnails in the shared cache, what the preview and the properties show |
 | `git`, `launch`, `chooser` | Git's state, handing files to other programs, and the portal's requests |
+| `cloud` | Cloud accounts through rclone: which it has, what each may do, and whether its sign-in works |
 | `address`, `fmt` | Paths as the address bar shows them, and sizes and dates in words |
 | `settings`, `layout`, `sidebar`, `theme`, `store` | What's remembered, the Omarchy theme, and where it's all kept |
 

@@ -1,0 +1,446 @@
+//! Cloud accounts, reached through rclone: whether it's installed, the accounts it has, what
+//! each may do, and whether its sign-in still works.
+//!
+//! rclone keeps each account's tokens in its config. toca reads only the settings `KEPT` names,
+//! from rclone's redacted copy, and never shows or logs what rclone says about a failure, which
+//! could carry one: a failure becomes one of a few plain answers.
+
+use std::{
+    collections::HashMap,
+    io::Read,
+    path::PathBuf,
+    process::{Command, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+
+use serde::Deserialize;
+
+/// The settings of an account toca reads; anything else in rclone's config stays unread.
+const KEPT: [&str; 3] = ["type", "scope", "drive_type"];
+
+/// How long a check of an account may take before it counts as unreachable.
+const CHECK_LIMIT: Duration = Duration::from_secs(40);
+
+/// rclone, installed, and the accounts it has.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rclone {
+    pub version: String,
+    /// Empty when there are none, or when rclone couldn't list them (`listed` says which).
+    pub remotes: Vec<Remote>,
+    pub listed: bool,
+    /// Where rclone keeps its config, to follow a sign-in finishing.
+    pub config: Option<PathBuf>,
+}
+
+/// An account rclone reaches, which it calls a remote.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Remote {
+    pub name: String,
+    /// rclone's name for the service: `drive`, `onedrive`, `s3`…
+    pub kind: String,
+    /// What a Google Drive sign-in was granted, such as `drive.readonly`.
+    pub scope: Option<String>,
+    /// Which OneDrive: `personal`, `business` or `documentLibrary`.
+    pub drive_type: Option<String>,
+}
+
+/// Whether an account's sign-in works, as far as asking the service tells.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Status {
+    Checking,
+    /// It answered: with how much of its space is used, when it says.
+    SignedIn {
+        used: Option<u64>,
+        total: Option<u64>,
+    },
+    /// The sign-in was refused: expired, taken back, or never finished.
+    SignedOut,
+    /// No answer: no network, or the service didn't answer in time.
+    Unreachable,
+    /// rclone failed for a reason of its own.
+    Failed,
+}
+
+impl Status {
+    /// Whether signing in again is what this account needs.
+    pub fn needs_sign_in(self) -> bool {
+        matches!(self, Status::SignedOut | Status::Failed)
+    }
+}
+
+/// rclone and its accounts, or None when it isn't installed or doesn't answer.
+pub fn find() -> Option<Rclone> {
+    let output = rclone(["version"]).output().ok()?;
+    let version = parse_version(&String::from_utf8_lossy(&output.stdout))?;
+    let (remotes, listed) = match remotes() {
+        Some(remotes) => (remotes, true),
+        None => (Vec::new(), false),
+    };
+    Some(Rclone { version, remotes, listed, config: config_file() })
+}
+
+/// The accounts in rclone's config, with the settings toca reads; None when rclone can't list
+/// them, as when its config is encrypted.
+pub fn remotes() -> Option<Vec<Remote>> {
+    let listed = rclone(["listremotes", "--json"]).output().ok().filter(|output| output.status.success())?;
+    let names = parse_remotes(&listed.stdout)?;
+    let redacted = rclone(["config", "redacted"]).output().ok().filter(|output| output.status.success());
+    let mut settings =
+        redacted.map(|output| parse_redacted(&String::from_utf8_lossy(&output.stdout))).unwrap_or_default();
+    Some(
+        names
+            .into_iter()
+            .map(|(name, kind)| {
+                let mut kept = settings.remove(&name).unwrap_or_default();
+                Remote { scope: kept.remove("scope"), drive_type: kept.remove("drive_type"), name, kind }
+            })
+            .collect(),
+    )
+}
+
+/// Asks the service how much space the account uses, which takes a working sign-in; a service
+/// that can't say is asked for its top folder's names instead.
+pub fn check(name: &str) -> Status {
+    let remote = format!("{name}:");
+    let quick = ["--contimeout", "10s", "--timeout", "20s", "--retries", "1", "--low-level-retries", "1"];
+    let about = run_for(rclone(["about", remote.as_str(), "--json"]).args(quick), CHECK_LIMIT);
+    let Some((ok, stdout, stderr)) = about else { return Status::Unreachable };
+    if !ok && unsupported(&stderr) {
+        let listing = ["lsf", remote.as_str(), "--dirs-only", "--max-depth", "1"];
+        return match run_for(rclone(listing).args(quick), CHECK_LIMIT) {
+            Some((true, _, _)) => Status::SignedIn { used: None, total: None },
+            Some((false, _, stderr)) => classify_failure(&stderr),
+            None => Status::Unreachable,
+        };
+    }
+    if ok { parse_about(&stdout) } else { classify_failure(&stderr) }
+}
+
+/// The words that sign `name` in again, at rclone's prompts in a terminal.
+pub fn reconnect_command(name: &str) -> Vec<String> {
+    ["rclone", "config", "reconnect"].into_iter().map(String::from).chain([format!("{name}:")]).collect()
+}
+
+/// What installs rclone, asking for the password in a terminal: Omarchy's installer, or else
+/// pacman's.
+pub fn install_command() -> Vec<String> {
+    let words: &[&str] = if crate::launch::on_path("omarchy") {
+        &["omarchy", "pkg", "add", "rclone"]
+    } else {
+        &["sudo", "pacman", "-S", "--needed", "rclone"]
+    };
+    words.iter().map(|word| word.to_string()).collect()
+}
+
+/// Where rclone is put when it's installed, to follow it arriving.
+pub const INSTALLED_AT: &str = "/usr/bin/rclone";
+
+/// rclone's own walk through adding an account, at its prompts in a terminal.
+pub const ADD_COMMAND: [&str; 2] = ["rclone", "config"];
+
+/// The service's name as people know it.
+pub fn service(remote: &Remote) -> String {
+    let name = match remote.kind.as_str() {
+        "drive" => "Google Drive",
+        "onedrive" => match remote.drive_type.as_deref() {
+            Some("business") => "OneDrive for work or school",
+            Some("documentLibrary") => "SharePoint",
+            _ => "OneDrive",
+        },
+        "dropbox" => "Dropbox",
+        "box" => "Box",
+        "pcloud" => "pCloud",
+        "mega" => "MEGA",
+        "protondrive" => "Proton Drive",
+        "icloud" | "iclouddrive" => "iCloud Drive",
+        "s3" => "S3 storage",
+        "b2" => "Backblaze B2",
+        "gcs" | "google cloud storage" => "Google Cloud Storage",
+        "azureblob" => "Azure Blob Storage",
+        "webdav" => "WebDAV",
+        "sftp" => "SFTP",
+        "ftp" => "FTP",
+        "smb" => "Windows share",
+        "crypt" => "Encrypted folder",
+        "alias" => "Folder alias",
+        "union" | "combine" => "Combined accounts",
+        "local" => "This computer",
+        other => return other.to_string(),
+    };
+    name.to_string()
+}
+
+/// What the account lets rclone, and so toca, do with its files, in words.
+pub fn reach(remote: &Remote) -> &'static str {
+    if remote.kind != "drive" {
+        return "Can see, change and delete what its sign-in reaches.";
+    }
+    match drive_scope(remote) {
+        "drive.readonly" => "Can see and download your files, not change them.",
+        "drive.file" => "Can reach only the files rclone made itself.",
+        "drive.appfolder" => "Can reach only its own hidden app folder.",
+        "drive.metadata.readonly" => "Can see names and details, not what files hold.",
+        _ => "Can see, change and delete every file in your Drive.",
+    }
+}
+
+/// Whether the account only lets files be read, so nothing can be kept there.
+pub fn read_only(remote: &Remote) -> bool {
+    remote.kind == "drive" && matches!(drive_scope(remote), "drive.readonly" | "drive.metadata.readonly")
+}
+
+/// The widest of a Drive sign-in's scopes; none set means rclone's default, every file.
+fn drive_scope(remote: &Remote) -> &str {
+    let scopes: Vec<&str> = remote.scope.as_deref().unwrap_or("").split(',').map(str::trim).collect();
+    ["drive", "drive.file", "drive.appfolder", "drive.readonly", "drive.metadata.readonly"]
+        .into_iter()
+        .find(|scope| scopes.contains(scope))
+        .unwrap_or("drive")
+}
+
+/// rclone without a password prompt: with an encrypted config, it fails instead of waiting at
+/// one nobody sees.
+fn rclone<'a>(args: impl IntoIterator<Item = &'a str>) -> Command {
+    let mut command = Command::new("rclone");
+    command.args(args).arg("--ask-password=false").stdin(Stdio::null());
+    command
+}
+
+/// Runs `command` for at most `limit`: whether it succeeded, its output and what it said
+/// wrong, or None when it can't start or runs past the limit and is stopped.
+fn run_for(command: &mut Command, limit: Duration) -> Option<(bool, String, String)> {
+    let mut child = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().ok()?;
+    let drain = |pipe: Option<Box<dyn Read + Send>>| {
+        thread::spawn(move || {
+            let mut text = String::new();
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.read_to_string(&mut text);
+            }
+            text
+        })
+    };
+    let stdout = drain(child.stdout.take().map(|pipe| Box::new(pipe) as Box<dyn Read + Send>));
+    let stderr = drain(child.stderr.take().map(|pipe| Box::new(pipe) as Box<dyn Read + Send>));
+    let started = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if started.elapsed() < limit => thread::sleep(Duration::from_millis(100)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    };
+    Some((status.success(), stdout.join().unwrap_or_default(), stderr.join().unwrap_or_default()))
+}
+
+/// Where rclone keeps its config, as it says; it says so even before there is one.
+fn config_file() -> Option<PathBuf> {
+    let output = rclone(["config", "file"]).output().ok()?;
+    parse_config_file(&String::from_utf8_lossy(&output.stdout))
+}
+
+fn parse_config_file(output: &str) -> Option<PathBuf> {
+    let path = PathBuf::from(output.lines().map(str::trim).rfind(|line| !line.is_empty())?);
+    path.is_absolute().then_some(path)
+}
+
+fn parse_version(output: &str) -> Option<String> {
+    let first = output.lines().next()?.trim();
+    let version = first.strip_prefix("rclone v").or_else(|| first.strip_prefix("rclone "))?;
+    (!version.is_empty()).then(|| version.to_string())
+}
+
+fn parse_remotes(json: &[u8]) -> Option<Vec<(String, String)>> {
+    #[derive(Deserialize)]
+    struct Listed {
+        name: String,
+        #[serde(rename = "type")]
+        kind: String,
+    }
+    let listed: Vec<Listed> = serde_json::from_slice(json).ok()?;
+    Some(listed.into_iter().map(|remote| (remote.name, remote.kind)).collect())
+}
+
+/// Each account's `KEPT` settings, from rclone's redacted config; every other line is skipped
+/// without being kept.
+fn parse_redacted(text: &str) -> HashMap<String, HashMap<&'static str, String>> {
+    let mut accounts: HashMap<String, HashMap<&'static str, String>> = HashMap::new();
+    let mut current = None;
+    for line in text.lines().map(str::trim) {
+        if let Some(name) = line.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')) {
+            current = Some(name.to_string());
+            accounts.entry(name.to_string()).or_default();
+            continue;
+        }
+        let (Some(account), Some((key, value))) = (&current, line.split_once('=')) else { continue };
+        let Some(key) = KEPT.into_iter().find(|kept| *kept == key.trim()) else { continue };
+        let value = value.trim();
+        if !value.is_empty() && value != "XXX" {
+            accounts.entry(account.clone()).or_default().insert(key, value.to_string());
+        }
+    }
+    accounts
+}
+
+fn parse_about(json: &str) -> Status {
+    #[derive(Deserialize)]
+    struct About {
+        total: Option<u64>,
+        used: Option<u64>,
+    }
+    match serde_json::from_str::<About>(json) {
+        Ok(about) => Status::SignedIn { used: about.used, total: about.total },
+        Err(_) => Status::SignedIn { used: None, total: None },
+    }
+}
+
+fn unsupported(stderr: &str) -> bool {
+    let said = stderr.to_lowercase();
+    said.contains("doesn't support about") || said.contains("not supported")
+}
+
+/// What a failure comes to, from the words rclone used; the words themselves go no further.
+fn classify_failure(stderr: &str) -> Status {
+    let said = stderr.to_lowercase();
+    let signed_out = [
+        "invalid_grant",
+        "token expired",
+        "couldn't fetch token",
+        "empty token",
+        "invalid_client",
+        "unauthorized",
+        "config reconnect",
+        "re-authenticate",
+    ];
+    let unreachable = [
+        "no such host",
+        "dial tcp",
+        "i/o timeout",
+        "timeout",
+        "connection refused",
+        "connection reset",
+        "network is unreachable",
+        "temporary failure in name resolution",
+        "context deadline exceeded",
+    ];
+    if signed_out.iter().any(|sign| said.contains(sign)) {
+        Status::SignedOut
+    } else if unreachable.iter().any(|sign| said.contains(sign)) {
+        Status::Unreachable
+    } else {
+        Status::Failed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn drive(scope: Option<&str>) -> Remote {
+        Remote { name: "gdrive".into(), kind: "drive".into(), scope: scope.map(String::from), drive_type: None }
+    }
+
+    #[test]
+    fn reads_the_version_from_its_first_line() {
+        assert_eq!(parse_version("rclone v1.76.0\n- os/version: arch\n").as_deref(), Some("1.76.0"));
+        assert_eq!(parse_version("rclone v1.77.0-beta.1\n").as_deref(), Some("1.77.0-beta.1"));
+        assert_eq!(parse_version(""), None);
+        assert_eq!(parse_version("sh: rclone: not found"), None);
+    }
+
+    #[test]
+    fn lists_accounts_with_their_kind() {
+        let json = br#"[{"name":"gdrive","type":"drive","source":"file","description":""},
+            {"name":"my files","type":"onedrive","source":"file","description":"work"}]"#;
+        assert_eq!(
+            parse_remotes(json).unwrap(),
+            [("gdrive".to_string(), "drive".to_string()), ("my files".to_string(), "onedrive".to_string())]
+        );
+        assert_eq!(parse_remotes(b"[]").unwrap(), []);
+        assert!(parse_remotes(b"Failed to load config").is_none());
+    }
+
+    #[test]
+    fn keeps_only_the_settings_it_names() {
+        let redacted = "[gdrive]\ntype = drive\nscope = drive.readonly\nclient_id = 123.apps\nclient_secret = XXX\n\
+                        token = XXX\nroot_folder_id = abc\n\n[work]\ntype = onedrive\ndrive_type = business\n\
+                        drive_id = b!xyz\ntoken = XXX\n";
+        let accounts = parse_redacted(redacted);
+        let gdrive = &accounts["gdrive"];
+        assert_eq!(gdrive.len(), 2);
+        assert_eq!(gdrive["type"], "drive");
+        assert_eq!(gdrive["scope"], "drive.readonly");
+        let work = &accounts["work"];
+        assert_eq!(work.len(), 2);
+        assert_eq!(work["drive_type"], "business");
+        assert!(accounts.values().flat_map(|kept| kept.values()).all(|value| !value.contains("XXX")));
+    }
+
+    #[test]
+    fn says_what_a_drive_sign_in_reaches() {
+        assert_eq!(reach(&drive(None)), "Can see, change and delete every file in your Drive.");
+        assert_eq!(reach(&drive(Some("drive"))), reach(&drive(None)));
+        assert_eq!(reach(&drive(Some("drive.readonly"))), "Can see and download your files, not change them.");
+        assert_eq!(reach(&drive(Some("drive.readonly,drive"))), reach(&drive(None)));
+        assert!(read_only(&drive(Some("drive.readonly"))));
+        assert!(!read_only(&drive(Some("drive.file"))));
+        assert!(!read_only(&drive(None)));
+    }
+
+    #[test]
+    fn names_services_as_people_know_them() {
+        assert_eq!(service(&drive(None)), "Google Drive");
+        let work = Remote { kind: "onedrive".into(), drive_type: Some("business".into()), ..drive(None) };
+        assert_eq!(service(&work), "OneDrive for work or school");
+        let other = Remote { kind: "seafile".into(), ..drive(None) };
+        assert_eq!(service(&other), "seafile");
+    }
+
+    #[test]
+    fn a_failure_comes_to_a_plain_answer() {
+        let expired = "Failed to about: couldn't fetch token: invalid_grant: maybe token expired? - try \
+                       refreshing with \"rclone config reconnect gdrive:\"";
+        assert_eq!(classify_failure(expired), Status::SignedOut);
+        let offline = "Failed to about: Get \"https://www.googleapis.com/drive/v3/about\": dial tcp: lookup \
+                       www.googleapis.com: no such host";
+        assert_eq!(classify_failure(offline), Status::Unreachable);
+        assert_eq!(classify_failure("Failed to about: directory not found"), Status::Failed);
+        assert!(Status::SignedOut.needs_sign_in());
+        assert!(!Status::Unreachable.needs_sign_in());
+    }
+
+    #[test]
+    fn reads_the_space_used() {
+        let about = r#"{"total":18253611008,"used":7992958976,"trashed":104857600,"free":1411981312}"#;
+        assert_eq!(parse_about(about), Status::SignedIn { used: Some(7_992_958_976), total: Some(18_253_611_008) });
+        assert_eq!(parse_about("{}"), Status::SignedIn { used: None, total: None });
+    }
+
+    #[test]
+    fn a_slow_command_is_stopped_at_the_limit() {
+        let started = Instant::now();
+        assert!(run_for(Command::new("sleep").arg("5"), Duration::from_millis(300)).is_none());
+        assert!(started.elapsed() < Duration::from_secs(2));
+        let (ok, out, _) = run_for(Command::new("echo").arg("hi"), Duration::from_secs(5)).unwrap();
+        assert!(ok);
+        assert_eq!(out, "hi\n");
+    }
+
+    #[test]
+    fn finds_where_the_config_is() {
+        let said = "Configuration file is stored at:\n/home/u/.config/rclone/rclone.conf\n";
+        assert_eq!(parse_config_file(said), Some(PathBuf::from("/home/u/.config/rclone/rclone.conf")));
+        let none_yet = "Configuration file doesn't exist, but rclone will use this path:\n/home/u/.rclone.conf\n";
+        assert_eq!(parse_config_file(none_yet), Some(PathBuf::from("/home/u/.rclone.conf")));
+        assert_eq!(parse_config_file(""), None);
+    }
+
+    #[test]
+    fn reconnects_by_the_account_name() {
+        assert_eq!(reconnect_command("my files"), ["rclone", "config", "reconnect", "my files:"]);
+    }
+}

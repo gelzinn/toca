@@ -4,6 +4,7 @@
 
 pub mod address;
 pub mod chooser;
+pub mod cloud;
 pub mod drives;
 pub mod facts;
 pub mod fmt;
