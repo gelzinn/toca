@@ -56,7 +56,7 @@ impl Render for Workspace {
 
         let content = div().flex_1().min_w_0().h_full().flex().flex_col();
         let content = match settings {
-            Some(page) => content.child(page),
+            Some(page) => content.child(page).children(browser.read(cx).render_menu()),
             None => content
                 .when(self.tabs.len() > 1, |content| content.child(self.render_tabs(cx)))
                 .child(div().flex_1().min_h_0().child(browser))

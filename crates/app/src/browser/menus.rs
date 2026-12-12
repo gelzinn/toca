@@ -31,6 +31,9 @@ pub(super) struct Menu {
     actions: Vec<Option<MenuAction>>,
     /// The button that opened the menu, if one did, which closes it again.
     trigger: Option<&'static str>,
+    /// What had the keyboard before the menu, which gets it back: the settings page, when a
+    /// place's menu opens over it.
+    previous: Option<FocusHandle>,
     _events: gpui::Subscription,
 }
 
@@ -321,9 +324,13 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         let view = cx.new(|cx| ContextMenu::new(menu.items, cx));
+        let previous = window.focused(cx);
         let events = cx.subscribe_in(&view, window, |this, _, event: &MenuEvent, window, cx| {
             let Some(menu) = this.menu.take() else { return };
-            this.restore_focus(window, cx);
+            match menu.previous {
+                Some(handle) => handle.focus(window, cx),
+                None => this.restore_focus(window, cx),
+            }
             if let MenuEvent::Confirm(ix) = event
                 && let Some(Some(action)) = menu.actions.get(*ix)
             {
@@ -332,7 +339,8 @@ impl Browser {
             cx.notify();
         });
         view.read(cx).focus_handle(cx).focus(window, cx);
-        self.menu = Some(Menu { view, position, corner, actions: menu.actions, trigger: None, _events: events });
+        self.menu =
+            Some(Menu { view, position, corner, actions: menu.actions, trigger: None, previous, _events: events });
         cx.notify();
     }
 

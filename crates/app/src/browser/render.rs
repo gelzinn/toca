@@ -3,6 +3,20 @@
 
 use super::*;
 
+impl Browser {
+    /// The open menu, over everything. The window draws it itself while the settings page is
+    /// in place of this view, for the sidebar's menus.
+    pub fn render_menu(&self) -> Option<AnyElement> {
+        let menu = self.menu.as_ref()?;
+        let anchored = anchored()
+            .anchor(menu.corner)
+            .position(menu.position)
+            .snap_to_window_with_margin(px(8.))
+            .child(menu.view.clone());
+        Some(deferred(anchored).with_priority(1).into_any_element())
+    }
+}
+
 impl Render for Browser {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<Theme>().clone();
@@ -294,18 +308,7 @@ impl Render for Browser {
                 ),
             )
             .child(self.render_status(cx))
-            .when_some(self.menu.as_ref(), |this, menu| {
-                this.child(
-                    deferred(
-                        anchored()
-                            .anchor(menu.corner)
-                            .position(menu.position)
-                            .snap_to_window_with_margin(px(8.))
-                            .child(menu.view.clone()),
-                    )
-                    .with_priority(1),
-                )
-            })
+            .children(self.render_menu())
             .children(self.render_question(cx))
             .children(self.render_properties(cx))
     }
