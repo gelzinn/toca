@@ -190,10 +190,11 @@ tabs; holding the gear down opens a quick menu of them instead.
   once, in the background. What was counted is kept even when you leave before the count ends,
   and on a spinning disk the small folders come in first.
 - **Git status**: the state of each file in a repository.
-- **Cloud**: the accounts rclone has, such as Google Drive or OneDrive, each with whether its
-  sign-in still works, how much of its space is used, and what it lets toca do with your
-  files. A sign-in that expired is one click from signing in again, at rclone's prompts in a
-  terminal, and the page follows it finishing. Without rclone, a click installs it.
+- **Cloud** (new since 0.1.0, in the next release): the accounts rclone has, such as Google
+  Drive or OneDrive, each with whether its sign-in still works, how much of its space is used,
+  and what it lets toca do with your files. A sign-in that expired is one click from signing
+  in again, at rclone's prompts in a terminal, and the page follows it finishing. Without
+  rclone, a click installs it.
 - **The sidebar**: switch each folder of Places, each bookmark and each drive on or off, and
   whether it lists the drives that aren't mounted.
 
