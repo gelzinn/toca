@@ -203,16 +203,16 @@ tabs; holding the gear down opens a quick menu of them instead.
   player to begin.
   An account signed in again with leave to change files, or only to see them, is mounted again
   to match.
-- **Kept folders** (new since 0.1.0): a folder's menu keeps it in an account, Google Drive for
-  instance: a copy goes there at once, then what's new or changed every 15 minutes, through a
-  timer of your own systemd, so it goes on while toca is closed. What's deleted on the computer
-  stays in the account. Settings lists the kept folders with when each was last sent, or why it
-  couldn't be, in red, and the folder's status bar says so too.
   An account in trouble, one that stopped answering or that the service is turning away, gets
   a red dot in the sidebar and in Computer, which says what's wrong; it's asked again every
   minute, and the dot goes once it's fine.
   A sign-in that expired is one click from signing in again, at rclone's prompts in a
   terminal, and the page follows it finishing. Without rclone, a click installs it.
+- **Kept folders** (new since 0.1.0): a folder's menu keeps it in an account, Google Drive for
+  instance: a copy goes there at once, then what's new or changed every 15 minutes, through a
+  timer of your own systemd, so it goes on while toca is closed. What's deleted on the computer
+  stays in the account. Settings lists the kept folders with when each was last sent, or why it
+  couldn't be, in red, and the folder's status bar says so too.
 - **The sidebar**: switch each folder of Places, each bookmark and each drive on or off, and
   whether it lists the drives that aren't mounted.
 
