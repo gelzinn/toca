@@ -11,8 +11,12 @@ use std::{
     io::{self, Write},
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::{Path, PathBuf},
+    process::{Child, ExitStatus},
     process::{Command, Stdio},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Mutex, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -162,7 +166,10 @@ pub fn generate(root: &Path, source: Source, size: Size, thumbnailers: &Thumbnai
         store(&path, &image, &uri, source)?;
         Ok(path)
     });
-    if made.is_err() {
+    // An Office document the list's thumbnailer had no picture of may still have its page
+    // drawn for the preview pane: the failure isn't kept for it.
+    let drawable = size != Size::XLarge && office_drawn(source.mime);
+    if made.is_err() && !drawable {
         let _ = store(&path_in(root, FAIL_DIR, &uri), &RgbaImage::new(1, 1), &uri, source);
     }
     made
@@ -173,18 +180,81 @@ fn make(source: Source, uri: &str, size: Size, thumbnailers: &Thumbnailers) -> i
         decode(source.path)?
     } else {
         let mime = source.mime.ok_or_else(|| io::Error::new(io::ErrorKind::Unsupported, "unknown type"))?;
-        let thumbnailer = thumbnailers
+        let made = thumbnailers
             .find(mime)
-            .ok_or_else(|| io::Error::new(io::ErrorKind::Unsupported, format!("no thumbnailer for {mime}")))?;
-        let scratch = tempfile::tempdir()?;
-        let output = scratch.path().join("thumbnail.png");
-        thumbnailer.run(source.path, uri, &output, size.pixels())?;
-        decode(&output)?
+            .ok_or_else(|| io::Error::new(io::ErrorKind::Unsupported, format!("no thumbnailer for {mime}")))
+            .and_then(|thumbnailer| {
+                let scratch = tempfile::tempdir()?;
+                let output = scratch.path().join("thumbnail.png");
+                thumbnailer.run(source.path, uri, &output, size.pixels())?;
+                decode(&output)
+            });
+        match made {
+            Err(_) if size == Size::XLarge && office_drawn(source.mime) => first_page(source.path)?,
+            made => made?,
+        }
     };
     let edge = size.pixels();
     // Never enlarged: a small icon stays small rather than turning to mush.
     let image = if image.width() > edge || image.height() > edge { image.thumbnail(edge, edge) } else { image };
     Ok(image.into_rgba8())
+}
+
+/// Whether the file is an Office document that LibreOffice can draw the first page of: what a
+/// word processor, a spreadsheet or a presentation saves mostly holds no picture of its own for
+/// the thumbnailers to take.
+fn office_drawn(mime: Option<&str>) -> bool {
+    let office = mime.is_some_and(|mime| {
+        mime.starts_with("application/vnd.openxmlformats-officedocument.")
+            || mime.starts_with("application/vnd.oasis.opendocument.")
+            || matches!(mime, "application/msword" | "application/vnd.ms-excel" | "application/vnd.ms-powerpoint")
+    });
+    office && crate::launch::on_path("soffice")
+}
+
+/// The first page of an Office document, drawn by LibreOffice with no window, in a profile of
+/// toca's own so it never meets a LibreOffice the user has open. It takes a second or two, so
+/// it's made only for the preview pane, one at a time.
+fn first_page(path: &Path) -> io::Result<DynamicImage> {
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+    let profile = crate::store::cache_dir().join("office");
+    let scratch = tempfile::tempdir()?;
+    let child = Command::new("soffice")
+        .arg(format!("-env:UserInstallation={}", uri(&profile)))
+        .args(["--headless", "--norestore", "--convert-to", "png", "--outdir"])
+        .arg(scratch.path())
+        .arg(path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    // The first run makes the profile, which takes a few seconds more.
+    let status = wait_or_kill(child, "LibreOffice", Duration::from_secs(40))?;
+    let page = fs::read_dir(scratch.path())?
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|page| page.extension().is_some_and(|extension| extension == "png"));
+    match page {
+        Some(page) if status.success() => decode(&page),
+        _ => Err(io::Error::other("LibreOffice couldn't draw it")),
+    }
+}
+
+/// Waits for `child` to finish, killing it once it's taken longer than `limit`.
+fn wait_or_kill(mut child: Child, name: &str, limit: Duration) -> io::Result<ExitStatus> {
+    let started = Instant::now();
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(status);
+        }
+        if started.elapsed() > limit {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(io::Error::new(io::ErrorKind::TimedOut, format!("{name} took too long")));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 fn decode(path: &Path) -> io::Result<DynamicImage> {
@@ -297,24 +367,13 @@ impl Thumbnailer {
 
     fn run(&self, input: &Path, uri: &str, output: &Path, size: u32) -> io::Result<()> {
         let args = self.command(input, uri, output, size);
-        let mut child = Command::new(&args[0])
+        let child = Command::new(&args[0])
             .args(&args[1..])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()?;
-        let started = Instant::now();
-        let status = loop {
-            if let Some(status) = child.try_wait()? {
-                break status;
-            }
-            if started.elapsed() > THUMBNAILER_TIMEOUT {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(io::Error::new(io::ErrorKind::TimedOut, format!("{} took too long", args[0])));
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        };
+        let status = wait_or_kill(child, &args[0], THUMBNAILER_TIMEOUT)?;
         if !status.success() || !output.exists() {
             return Err(io::Error::other(format!("{} failed", args[0])));
         }
