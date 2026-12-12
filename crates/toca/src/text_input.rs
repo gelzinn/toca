@@ -22,13 +22,20 @@ actions!(
         Backspace,
         Delete,
         DeleteWordLeft,
+        DeleteWordRight,
         Left,
         Right,
+        WordLeft,
+        WordRight,
         SelectLeft,
         SelectRight,
+        SelectWordLeft,
+        SelectWordRight,
         SelectAll,
         Home,
         End,
+        SelectHome,
+        SelectEnd,
         Paste,
         Cut,
         Copy,
@@ -118,6 +125,30 @@ impl TextInput {
         self.select_to(self.next_boundary(self.cursor_offset()), window, cx);
     }
 
+    fn word_left(&mut self, _: &WordLeft, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_to(self.word_start_before(self.cursor_offset()), window, cx);
+    }
+
+    fn word_right(&mut self, _: &WordRight, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_to(self.word_end_after(self.cursor_offset()), window, cx);
+    }
+
+    fn select_word_left(&mut self, _: &SelectWordLeft, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_to(self.word_start_before(self.cursor_offset()), window, cx);
+    }
+
+    fn select_word_right(&mut self, _: &SelectWordRight, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_to(self.word_end_after(self.cursor_offset()), window, cx);
+    }
+
+    fn select_home(&mut self, _: &SelectHome, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_to(0, window, cx);
+    }
+
+    fn select_end(&mut self, _: &SelectEnd, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_to(self.content.len(), window, cx);
+    }
+
     fn select_all(&mut self, _: &SelectAll, window: &mut Window, cx: &mut Context<Self>) {
         self.move_to(0, window, cx);
         self.select_to(self.content.len(), window, cx)
@@ -145,11 +176,28 @@ impl TextInput {
     /// Ctrl+Backspace: back to the previous word start, the way shells and editors do.
     fn delete_word_left(&mut self, _: &DeleteWordLeft, window: &mut Window, cx: &mut Context<Self>) {
         if self.selected_range.is_empty() {
-            let cursor = self.cursor_offset();
-            let start = self.content[..cursor].unicode_word_indices().last().map_or(0, |(i, _)| i);
-            self.select_to(start, window, cx);
+            self.select_to(self.word_start_before(self.cursor_offset()), window, cx);
         }
         self.replace_text_in_range(None, "", window, cx)
+    }
+
+    /// Ctrl+Delete: up to the end of the next word.
+    fn delete_word_right(&mut self, _: &DeleteWordRight, window: &mut Window, cx: &mut Context<Self>) {
+        if self.selected_range.is_empty() {
+            self.select_to(self.word_end_after(self.cursor_offset()), window, cx);
+        }
+        self.replace_text_in_range(None, "", window, cx)
+    }
+
+    /// Where the word before `offset` starts, skipping the dots, dashes and spaces between
+    /// words, as Ctrl and an arrow move in other text fields: `foto-praia|` to `foto-|praia`.
+    fn word_start_before(&self, offset: usize) -> usize {
+        word_start_before(&self.content, offset)
+    }
+
+    /// Where the word after `offset` ends: `|foto-praia` to `foto|-praia`.
+    fn word_end_after(&self, offset: usize) -> usize {
+        word_end_after(&self.content, offset)
     }
 
     fn delete(&mut self, _: &Delete, window: &mut Window, cx: &mut Context<Self>) {
@@ -564,14 +612,21 @@ impl Render for TextInput {
             .cursor(CursorStyle::IBeam)
             .on_action(cx.listener(Self::backspace))
             .on_action(cx.listener(Self::delete_word_left))
+            .on_action(cx.listener(Self::delete_word_right))
             .on_action(cx.listener(Self::delete))
             .on_action(cx.listener(Self::left))
             .on_action(cx.listener(Self::right))
+            .on_action(cx.listener(Self::word_left))
+            .on_action(cx.listener(Self::word_right))
             .on_action(cx.listener(Self::select_left))
             .on_action(cx.listener(Self::select_right))
+            .on_action(cx.listener(Self::select_word_left))
+            .on_action(cx.listener(Self::select_word_right))
             .on_action(cx.listener(Self::select_all))
             .on_action(cx.listener(Self::home))
             .on_action(cx.listener(Self::end))
+            .on_action(cx.listener(Self::select_home))
+            .on_action(cx.listener(Self::select_end))
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::cut))
             .on_action(cx.listener(Self::copy))
@@ -591,6 +646,36 @@ impl Focusable for TextInput {
     }
 }
 
+/// A word is letters and digits. Unicode's rules would keep `name.txt` one word, as they do
+/// `e.g`; in a file's name the dot, like a dash or an underscore, is between words.
+fn in_word(c: char) -> bool {
+    c.is_alphanumeric()
+}
+
+fn word_start_before(text: &str, offset: usize) -> usize {
+    let mut start = offset;
+    let mut chars = text[..offset].char_indices().rev().peekable();
+    while let Some((at, _)) = chars.next_if(|&(_, c)| !in_word(c)) {
+        start = at;
+    }
+    while let Some((at, _)) = chars.next_if(|&(_, c)| in_word(c)) {
+        start = at;
+    }
+    start
+}
+
+fn word_end_after(text: &str, offset: usize) -> usize {
+    let mut end = offset;
+    let mut chars = text[offset..].char_indices().map(|(at, c)| (offset + at, c)).peekable();
+    while let Some((at, c)) = chars.next_if(|&(_, c)| !in_word(c)) {
+        end = at + c.len_utf8();
+    }
+    while let Some((at, c)) = chars.next_if(|&(_, c)| in_word(c)) {
+        end = at + c.len_utf8();
+    }
+    end
+}
+
 pub fn bind_keys(cx: &mut App) {
     use gpui::KeyBinding;
     let context = Some("TextInput");
@@ -598,10 +683,17 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("backspace", Backspace, context),
         KeyBinding::new("ctrl-backspace", DeleteWordLeft, context),
         KeyBinding::new("delete", Delete, context),
+        KeyBinding::new("ctrl-delete", DeleteWordRight, context),
         KeyBinding::new("left", Left, context),
         KeyBinding::new("right", Right, context),
+        KeyBinding::new("ctrl-left", WordLeft, context),
+        KeyBinding::new("ctrl-right", WordRight, context),
         KeyBinding::new("shift-left", SelectLeft, context),
         KeyBinding::new("shift-right", SelectRight, context),
+        KeyBinding::new("ctrl-shift-left", SelectWordLeft, context),
+        KeyBinding::new("ctrl-shift-right", SelectWordRight, context),
+        KeyBinding::new("shift-home", SelectHome, context),
+        KeyBinding::new("shift-end", SelectEnd, context),
         KeyBinding::new("ctrl-a", SelectAll, context),
         KeyBinding::new("ctrl-v", Paste, context),
         KeyBinding::new("ctrl-c", Copy, context),
@@ -611,4 +703,24 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("enter", Submit, context),
         KeyBinding::new("escape", Cancel, context),
     ]);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn moves_by_words_over_dots_and_dashes() {
+        let name = "foto-praia 02.jpg";
+        assert_eq!(word_start_before(name, name.len()), 14, "foto-praia 02.|jpg");
+        assert_eq!(word_start_before(name, 14), 11, "foto-praia |02.jpg");
+        assert_eq!(word_start_before(name, 5), 0, "|foto-praia");
+        assert_eq!(word_start_before(name, 0), 0);
+        assert_eq!(word_end_after(name, 0), 4, "foto|-praia");
+        assert_eq!(word_end_after(name, 4), 10, "foto-praia|");
+        assert_eq!(word_end_after(name, 13), 17, "to the end");
+        assert_eq!(word_end_after("Avançado.txt", 0), "Avançado".len(), "the dot ends a word");
+        assert_eq!(word_start_before("my_file", 7), 3, "so does an underscore");
+        assert_eq!(word_end_after("...", 0), 3, "nothing but dots");
+    }
 }
