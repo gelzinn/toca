@@ -82,25 +82,6 @@ impl Browser {
                         None => bar.child(location),
                     }),
             )
-            // The glass turns the address bar into a search under this folder, and back.
-            .when(self.computer.is_none(), |bar| {
-                bar.child(
-                    div()
-                        .id("toolbar-search")
-                        .size(px(28.))
-                        .flex()
-                        .flex_shrink_0()
-                        .items_center()
-                        .justify_center()
-                        .rounded(theme.small_radius())
-                        .cursor_pointer()
-                        .text_color(if searching { theme.accent } else { theme.muted })
-                        .when(searching, |b| b.bg(theme.hover))
-                        .hover(|s| s.bg(theme.hover).text_color(theme.fg))
-                        .on_click(cx.listener(|this, _, window, cx| this.toggle_search(window, cx)))
-                        .child(icons::glyph(icons::SEARCH, theme.text_size, &theme)),
-                )
-            })
             .when_some(self.git.as_ref().filter(|_| self.computer.is_none()), |bar, git| {
                 let mut counts = Vec::new();
                 if git.ahead > 0 {
@@ -135,12 +116,13 @@ impl Browser {
                         }),
                 )
             })
-            .when(self.computer.is_none(), |bar| bar.child(self.render_view_buttons(cx)))
+            .when(self.computer.is_none(), |bar| bar.child(self.render_view_buttons(searching, cx)))
     }
 
-    /// The buttons for how the list shows the folder: filter and order, the three views, the
-    /// preview, and the options for icons.
-    pub(super) fn render_view_buttons(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The buttons after the address bar and git's branch: the glass, which turns the address
+    /// bar into a search under this folder and back; then how the list shows the folder: filter
+    /// and order, the three views, the preview, and the options for icons.
+    pub(super) fn render_view_buttons(&self, searching: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<Theme>().clone();
         let window_layout = layout::get(cx);
         let (saved, preview) = (window_layout.saved, window_layout.preview);
@@ -172,6 +154,13 @@ impl Browser {
             .flex_shrink_0()
             .items_center()
             .gap_0p5()
+            .child(
+                button("toolbar-search", searching)
+                    .when(searching, |b| b.text_color(theme.accent))
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_search(window, cx)))
+                    .child(icon(icons::SEARCH)),
+            )
+            .child(divider())
             .child(
                 button("filter", filtered)
                     .when(filtered, |b| b.text_color(theme.accent))
