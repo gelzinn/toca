@@ -338,7 +338,14 @@ pub fn parts_to_fetch(size: u64, played: bool) -> Vec<Range<u64>> {
 pub fn copy_document(path: &Path) -> io::Result<Option<PathBuf>> {
     let Some((name, inside)) = in_drive(path) else { return Ok(None) };
     let copy = crate::store::cache_dir().join("documents").join(&name).join(&inside);
-    Ok(copy_document_to(path, &copy)?.then_some(copy))
+    // Read-only, so its program doesn't let changes be saved where they'd never reach Drive.
+    let _ = std::fs::remove_file(&copy);
+    let copied = copy_document_to(path, &copy)?;
+    if copied {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o444))?;
+    }
+    Ok(copied.then_some(copy))
 }
 
 /// Brings the file at `path`, in a Google Drive account's mount, down whole to `to` by rclone,
