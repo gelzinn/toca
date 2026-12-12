@@ -61,6 +61,11 @@ impl Table {
         self.0.iter().any(|mount| is_ntfs(&mount.fs_type))
     }
 
+    /// Where NTFS drives are mounted.
+    pub fn ntfs_points(&self) -> impl Iterator<Item = &Path> {
+        self.0.iter().filter(|mount| is_ntfs(&mount.fs_type)).map(|mount| mount.point.as_path())
+    }
+
     /// Whether `path` is on an NTFS drive.
     pub fn on_ntfs(&self, path: &Path) -> bool {
         self.has_ntfs() && self.at(path).is_some_and(|mount| is_ntfs(&mount.fs_type))

@@ -110,14 +110,10 @@ pub fn search(
         }
     };
     // On an NTFS drive, what Windows hides is hidden as a leading dot is: left out, and not
-    // walked into, until hidden files are shown.
-    let mounts = mounts::Table::read();
-    let windows_root = if mounts.has_ntfs() { fs::canonicalize(root).ok() } else { None };
-    let on_ntfs = |path: &Path| {
-        windows_root
-            .as_ref()
-            .is_some_and(|real| path.strip_prefix(root).is_ok_and(|rest| mounts.on_ntfs(&real.join(rest))))
-    };
+    // walked into, until hidden files are shown. Settled once for the walk: a search away from
+    // any NTFS drive asks nothing more per entry.
+    let windows = Windows::for_root(root);
+    let on_ntfs = |path: &Path| windows.has(root, path);
     let walker = WalkBuilder::new(root)
         .hidden(!options.show_hidden)
         .git_ignore(options.respect_gitignore)
@@ -166,6 +162,43 @@ pub fn search(
     });
     if !cancel.load(Ordering::Relaxed) {
         flush(true);
+    }
+}
+
+/// Where a walk meets NTFS drives.
+enum Windows {
+    /// None below the root, nor holding it: nothing to ask.
+    Nowhere,
+    /// The root is on one, and so is all below it.
+    Everywhere,
+    /// Some are mounted below the root: what's under them is on one.
+    Below { real_root: std::path::PathBuf, mounts: mounts::Table },
+}
+
+impl Windows {
+    fn for_root(root: &Path) -> Self {
+        let mounts = mounts::Table::read();
+        if !mounts.has_ntfs() {
+            return Windows::Nowhere;
+        }
+        let Ok(real_root) = fs::canonicalize(root) else { return Windows::Nowhere };
+        if mounts.on_ntfs(&real_root) {
+            Windows::Everywhere
+        } else if mounts.ntfs_points().any(|point| point.starts_with(&real_root)) {
+            Windows::Below { real_root, mounts }
+        } else {
+            Windows::Nowhere
+        }
+    }
+
+    fn has(&self, root: &Path, path: &Path) -> bool {
+        match self {
+            Windows::Nowhere => false,
+            Windows::Everywhere => true,
+            Windows::Below { real_root, mounts } => {
+                path.strip_prefix(root).is_ok_and(|rest| mounts.on_ntfs(&real_root.join(rest)))
+            }
+        }
     }
 }
 
