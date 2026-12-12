@@ -131,6 +131,9 @@ impl Browser {
                 menu.entry("Open", Some("Enter"), |this, _, cx| this.open_selected(cx));
                 if entry.is_dir() {
                     menu.entry("Open in New Tab", Some("Ctrl+Enter"), |this, _, cx| this.open_selected_in_new_tab(cx));
+                    if !trash::is_in_trash(&entry.path) {
+                        Self::bookmark_entry(&mut menu, entry.path.clone());
+                    }
                 }
                 if self.results().is_some() {
                     menu.entry("Show in Folder", Some("Alt+Enter"), |this, _, cx| this.reveal_selected(cx));
@@ -224,6 +227,9 @@ impl Browser {
                     });
                 }
                 menu.separator();
+                if !in_trash {
+                    Self::bookmark_entry(&mut menu, dir.clone());
+                }
                 let path = dir.display().to_string();
                 menu.entry("Copy Folder Path", None, move |this, _, cx| {
                     this.copy_text(path.clone(), "Copied the folder's path", cx)
@@ -247,6 +253,10 @@ impl Browser {
         }
         let copied = paths.clone();
         menu.entry("Copy", Some("Ctrl+C"), move |this, _, cx| this.put_on_clipboard(Mode::Copy, copied.clone(), cx));
+        if changeable && paths.iter().all(|path| path.is_dir()) {
+            let folders = paths.clone();
+            menu.entry("Add to Bookmarks", Some("Ctrl+D"), move |this, _, cx| this.bookmark(folders.clone(), cx));
+        }
         menu.separator();
         if changeable {
             let paths = paths.clone();

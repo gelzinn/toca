@@ -14,6 +14,7 @@ use toca_core::places::{self, Places};
 use crate::{
     browser::Browser,
     icons,
+    bookmark_watch::Bookmarks,
     mount_watch::Mounts,
     shortcuts::{Dismissed, Shortcuts},
 };
@@ -37,7 +38,7 @@ pub struct Workspace {
     shortcuts: Option<(Entity<Shortcuts>, Subscription)>,
     /// Set in the window `toca --choose` opens: the file chooser.
     chooser: Option<chooser::Chooser>,
-    _mounts: Subscription,
+    _mounts: [Subscription; 2],
 }
 
 /// Tells the lists which folders the sidebar has under Places, for their icons.
@@ -46,13 +47,17 @@ fn share_place_folders(places: &Places, cx: &mut App) {
 }
 
 impl Workspace {
+    fn reload_places(&mut self, cx: &mut Context<Self>) {
+        self.places = places::load();
+        share_place_folders(&self.places, cx);
+        cx.notify();
+    }
+
     pub fn new(dir: PathBuf, select: Option<String>, cx: &mut Context<Self>) -> Self {
         // A drive plugged in or taken out shows up in the sidebar without a restart.
-        let mounts = cx.observe_global::<Mounts>(|this, cx| {
-            this.places = places::load();
-            share_place_folders(&this.places, cx);
-            cx.notify();
-        });
+        let mounts = cx.observe_global::<Mounts>(|this, cx| this.reload_places(cx));
+        // So does a bookmark added or taken out, here or in another program.
+        let bookmarks = cx.observe_global::<Bookmarks>(|this, cx| this.reload_places(cx));
         let mut this = Self {
             tabs: Vec::new(),
             active: 0,
@@ -60,7 +65,7 @@ impl Workspace {
             places: places::load(),
             shortcuts: None,
             chooser: None,
-            _mounts: mounts,
+            _mounts: [mounts, bookmarks],
         };
         share_place_folders(&this.places, cx);
         let browser = cx.new(|cx| Browser::new(dir, select, cx));

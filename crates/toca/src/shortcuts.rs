@@ -37,6 +37,7 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
             ("Ctrl+X  Ctrl+C  Ctrl+V", "Cut, copy, paste"),
             ("Ctrl+Z", "Undo"),
             ("Ctrl+Shift+N", "New folder"),
+            ("Ctrl+D", "Bookmark the folder"),
             ("Esc", "Let go of the selection, or stop a copy"),
         ],
     ),

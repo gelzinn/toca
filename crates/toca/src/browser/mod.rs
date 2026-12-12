@@ -54,6 +54,7 @@ use crate::{
 
 mod address;
 mod band;
+mod bookmarks;
 mod computer;
 mod files;
 mod find;
@@ -105,6 +106,7 @@ actions!(
         CursorRight,
         ToggleSelected,
         InvertSelection,
+        Bookmark,
         ExtendNext,
         ExtendPrev,
         SelectFirst,

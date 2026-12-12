@@ -136,6 +136,7 @@ impl Render for Browser {
             }))
             .on_action(cx.listener(|this, _: &ToggleSelected, _, cx| this.toggle_cursor(cx)))
             .on_action(cx.listener(|this, _: &InvertSelection, _, cx| this.invert_selection(cx)))
+            .on_action(cx.listener(|this, _: &Bookmark, _, cx| this.bookmark_selected(cx)))
             .on_action(cx.listener(|this, _: &ExtendFirst, _, cx| this.extend_to(0, cx)))
             .on_action(cx.listener(|this, _: &ExtendLast, _, cx| this.extend_to(usize::MAX, cx)))
             .on_action(cx.listener(|this, _: &ExtendLeft, _, cx| {

@@ -1,3 +1,4 @@
+mod bookmark_watch;
 mod browser;
 mod clipboard;
 mod context_menu;
@@ -56,6 +57,7 @@ fn main() -> ExitCode {
         cx.set_global(Theme::from_desktop());
         desktop_watch::start(cx);
         mount_watch::start(cx);
+        bookmark_watch::start(cx);
         thumbs::init(cx);
         dev_tools::init(cx);
         layout::init(cx);
@@ -144,6 +146,7 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-right", CursorRight, not_typing),
         KeyBinding::new("ctrl-space", ToggleSelected, not_typing),
         KeyBinding::new("ctrl-shift-i", InvertSelection, not_typing),
+        KeyBinding::new("ctrl-d", Bookmark, not_typing),
         KeyBinding::new("shift-end", ExtendLast, list),
         KeyBinding::new("left", SelectLeft, list),
         KeyBinding::new("right", SelectRight, list),

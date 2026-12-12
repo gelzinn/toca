@@ -1,7 +1,7 @@
 //! The sidebar's places: the user's folders, their GTK bookmarks, and mounted drives.
 
 use std::{
-    fs,
+    fs, io,
     path::{Path, PathBuf},
 };
 
@@ -102,6 +102,68 @@ fn user_folders(text: &str, home: &Path) -> Vec<Place> {
         .collect()
 }
 
+/// GTK's bookmarks file, which file managers and the desktop's file choosers share.
+pub fn bookmarks_file() -> PathBuf {
+    config_home().join("gtk-3.0/bookmarks")
+}
+
+/// Whether `dir` is among the bookmarks.
+pub fn is_bookmarked(dir: &Path) -> bool {
+    fs::read_to_string(bookmarks_file()).is_ok_and(|text| text.lines().any(|line| bookmark_path(line).as_deref() == Some(dir)))
+}
+
+/// Adds `dir` at the end of the bookmarks; false when it's there already.
+pub fn add_bookmark(dir: &Path) -> io::Result<bool> {
+    change_bookmarks(|text| with_bookmark(text, dir))
+}
+
+/// Takes `dir` out of the bookmarks; false when it wasn't there.
+pub fn remove_bookmark(dir: &Path) -> io::Result<bool> {
+    change_bookmarks(|text| without_bookmark(text, dir))
+}
+
+/// Rewrites the bookmarks file as `change` has it, when it changes anything. A file kept
+/// elsewhere and linked in, as dotfiles are, is written where it is.
+fn change_bookmarks(change: impl FnOnce(&str) -> Option<String>) -> io::Result<bool> {
+    let file = bookmarks_file();
+    let file = fs::canonicalize(&file).unwrap_or(file);
+    let text = match fs::read_to_string(&file) {
+        Ok(text) => text,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e),
+    };
+    let Some(changed) = change(&text) else { return Ok(false) };
+    crate::store::replace(&file, changed)?;
+    Ok(true)
+}
+
+/// `text` with a line for `dir` at its end, unless one is there already. The other lines stay
+/// as they are, labels and remote places too.
+fn with_bookmark(text: &str, dir: &Path) -> Option<String> {
+    if text.lines().any(|line| bookmark_path(line).as_deref() == Some(dir)) {
+        return None;
+    }
+    let mut text = text.to_string();
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text.push_str(&crate::thumbnails::uri(dir));
+    text.push('\n');
+    Some(text)
+}
+
+/// `text` without the lines for `dir`, if it had any.
+fn without_bookmark(text: &str, dir: &Path) -> Option<String> {
+    let kept: Vec<&str> = text.lines().filter(|line| bookmark_path(line).as_deref() != Some(dir)).collect();
+    (kept.len() != text.lines().count()).then(|| kept.iter().map(|line| format!("{line}\n")).collect())
+}
+
+/// The local folder a line of the bookmarks file points at.
+fn bookmark_path(line: &str) -> Option<PathBuf> {
+    let uri = line.trim().split(' ').next()?;
+    Some(path_from_bytes(decode_escapes(uri.strip_prefix("file://")?, b'%', 2, 16)))
+}
+
 /// GTK's bookmarks file: one `file://` URI per line, percent-encoded, with an optional label.
 fn parse_bookmarks(text: &str) -> Vec<Place> {
     text.lines()
@@ -190,6 +252,19 @@ mod tests {
         let places = parse_bookmarks(text);
         let got: Vec<_> = places.iter().map(|p| (p.label.as_str(), p.path.to_str().unwrap())).collect();
         assert_eq!(got, [("ssd", "/work"), ("My Stuff", "/home/u/My Stuff")]);
+    }
+
+    #[test]
+    fn adds_and_removes_bookmarks_keeping_the_rest() {
+        let text = "file:///work ssd\nsftp://host/x remote";
+        let added = with_bookmark(text, Path::new("/home/u/My Stuff")).unwrap();
+        assert_eq!(added, "file:///work ssd\nsftp://host/x remote\nfile:///home/u/My%20Stuff\n");
+        assert_eq!(with_bookmark(&added, Path::new("/home/u/My Stuff")), None, "there already");
+        assert_eq!(with_bookmark(&added, Path::new("/work")), None, "there already, with a label");
+        assert_eq!(with_bookmark("", Path::new("/a")).unwrap(), "file:///a\n");
+        let removed = without_bookmark(&added, Path::new("/work")).unwrap();
+        assert_eq!(removed, "sftp://host/x remote\nfile:///home/u/My%20Stuff\n");
+        assert_eq!(without_bookmark(&removed, Path::new("/work")), None);
     }
 
     #[test]

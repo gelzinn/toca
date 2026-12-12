@@ -35,6 +35,9 @@ sidebar of places, driven from the keyboard, following the desktop's theme as it
   away as they're plugged in and out.
 - **For developers.** Open a terminal or an editor (Cursor, Zed, VS Code, or Omarchy's own)
   on a folder, copy paths, and see git's state for every file and the branch in the toolbar.
+- **Bookmarks.** Ctrl+D or the right-click menu puts a folder in the sidebar's Bookmarks, and
+  the menu takes it out again. They're GTK's bookmarks, so other file managers and the
+  desktop's file choosers list them too, and the sidebar follows a change made in any of them.
 - **Preferences.** The gear at the foot of the sidebar turns on what costs more work: folder
   sizes, counted through every folder inside in the background, all folders at once, and
   remembered, so a folder shows its last size the moment it's listed while it's counted again
@@ -82,6 +85,7 @@ sidebar of places, driven from the keyboard, following the desktop's theme as it
 | Ctrl+X, Ctrl+C, Ctrl+V | Cut, copy, paste: the files themselves, for other programs too |
 | Ctrl+Z | Undo |
 | Ctrl+Shift+N | New folder |
+| Ctrl+D | Bookmark the selected folders, or the open one |
 | Esc | Let go of the selection, or stop a copy |
 | Ctrl+1, Ctrl+2, Ctrl+3 | List, details, grid |
 | Ctrl+=, Ctrl+-, Ctrl+0 | Larger, smaller, usual icons |
