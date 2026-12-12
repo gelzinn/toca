@@ -167,6 +167,10 @@ pub enum Mode {
 pub struct Progress {
     pub done: u64,
     pub total: u64,
+    /// What it's doing when that isn't copying bytes, such as counting what's in a cloud account.
+    pub stage: Option<String>,
+    /// About how many seconds are left, when that's known.
+    pub eta: Option<u64>,
 }
 
 /// What a transfer did, for the status bar and for undoing it.
@@ -191,13 +195,16 @@ pub struct Done {
 pub struct Between {
     pub from: String,
     pub to: String,
-    pub stayed: bool,
+    /// What a move left in the first account, for the status bar.
+    pub stayed: Option<String>,
 }
 
 #[derive(Clone, Debug)]
 pub enum Partial {
     Trashed(Trashed),
     LeftAt(PathBuf),
+    /// Taken out of the cloud account of this name.
+    Removed(String),
 }
 
 fn stopped() -> io::Error {
@@ -227,7 +234,7 @@ pub fn transfer(
     let carried = |source: &PathBuf| crate::cloud_transfer::between(source, dest);
     let total =
         sources.iter().filter(|source| !renamed(source) && !carried(source)).map(|source| tree_size(source)).sum();
-    let mut state = Progress { done: 0, total };
+    let mut state = Progress { done: 0, total, ..Progress::default() };
     progress(&state);
     for source in sources {
         if cancel.load(Ordering::Relaxed) {
@@ -244,23 +251,37 @@ pub fn transfer(
         }
         if carried(source) {
             let (done_before, total_before) = (state.done, state.total);
-            let mut heard = |copied: u64, of: u64| {
+            let mut heard = |copied: u64, of: u64, stage: Option<String>, eta: Option<u64>| {
                 state.done = done_before + copied;
                 state.total = total_before + of;
+                state.stage = stage;
+                state.eta = eta;
                 progress(&state);
             };
-            match crate::cloud_transfer::carry(mode, source, dest, cancel, &mut heard) {
+            let carried = crate::cloud_transfer::carry(mode, source, dest, cancel, &mut heard);
+            state.stage = None;
+            state.eta = None;
+            match carried {
                 Ok(carried) => {
                     let between = done.between.get_or_insert(Between {
                         from: carried.from.clone(),
                         to: carried.to.clone(),
-                        stayed: false,
+                        stayed: None,
                     });
-                    between.stayed |= carried.stayed;
+                    if carried.stayed.is_some() {
+                        between.stayed = carried.stayed;
+                    }
                     done.placed.push((source.clone(), carried.target));
                     continue;
                 }
-                Err(error) => return (done, Some(error)),
+                Err(unfinished) => {
+                    done.partial = match (unfinished.left, unfinished.removed_from) {
+                        (Some(left), _) => Some(Partial::LeftAt(left)),
+                        (None, Some(account)) => Some(Partial::Removed(account)),
+                        (None, None) => None,
+                    };
+                    return (done, Some(unfinished.error));
+                }
             }
         }
         let target = free_name(dest, &name);

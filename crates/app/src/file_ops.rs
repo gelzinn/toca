@@ -311,8 +311,8 @@ impl FileOps {
             },
             (Some(e), _, _) => format!("Couldn't finish: {e}"),
         };
-        if let Some(between) = between.as_ref().filter(|between| between.stayed) {
-            message.push_str(&format!("; some files weren't the same there and stayed in {}", between.from));
+        if let Some(stayed) = between.as_ref().and_then(|between| between.stayed.as_ref()) {
+            message.push_str(&format!("; {stayed}"));
         }
         if done.skipped > 0 {
             message.push_str(&format!("; skipped {} special files", done.skipped));
@@ -320,6 +320,9 @@ impl FileOps {
         match &done.partial {
             Some(Partial::LeftAt(path)) => message.push_str(&format!("; the unfinished copy is at {}", path.display())),
             Some(Partial::Trashed(_)) => message.push_str("; the unfinished copy went to the trash"),
+            Some(Partial::Removed(account)) => {
+                message.push_str(&format!("; the unfinished copy was taken out of {account}"))
+            }
             None => {}
         }
         if undoable && (!done.placed.is_empty() || !done.trashed.is_empty()) {
@@ -481,17 +484,24 @@ impl FileOps {
         .detach();
     }
 
-    /// The status bar's line for the copy in progress.
     /// The status bar's line for a copy or move going on, and how far it's got, when that's
     /// known: a move that only renames has nothing to count.
     pub fn job_line(&self) -> Option<(String, Option<f32>)> {
         let job = self.job.as_ref()?;
         let p = &job.progress;
+        let part = (p.total > 0).then(|| (p.done as f64 / p.total as f64).min(1.) as f32);
+        if let Some(stage) = &p.stage {
+            let dots = if part.is_some() { "" } else { "…" };
+            return Some((format!("{}: {stage}{dots}", job.label), part));
+        }
         Some(match p.total {
             0 => (format!("{}…", job.label), None),
             total => {
-                let line = format!("{}: {} of {}", job.label, fmt::size(p.done), fmt::size(total));
-                (line, Some((p.done as f64 / total as f64).min(1.) as f32))
+                let mut line = format!("{}: {} of {}", job.label, fmt::size(p.done), fmt::size(total));
+                if let Some(eta) = p.eta.filter(|eta| *eta >= 60) {
+                    line.push_str(&format!(", {} left", fmt::span(eta)));
+                }
+                (line, part)
             }
         })
     }

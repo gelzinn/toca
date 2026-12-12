@@ -32,9 +32,31 @@ pub struct Carried {
     /// The accounts' names in the sidebar, from and to.
     pub from: String,
     pub to: String,
-    /// A move left something behind, which wasn't the same at the destination.
-    pub stayed: bool,
+    /// What a move left in the first account, said for the status bar: files the destination
+    /// doesn't take, or that weren't the same there.
+    pub stayed: Option<String>,
 }
+
+/// Why a copy or move between accounts didn't finish, and what it left.
+#[derive(Debug)]
+pub struct Unfinished {
+    pub error: io::Error,
+    /// Where what did arrive is kept, with every original where it was: hours of sending
+    /// aren't thrown away for one file that couldn't go.
+    pub left: Option<PathBuf>,
+    /// The account the unfinished copy was taken out of, after a stop or with nothing sent.
+    pub removed_from: Option<String>,
+}
+
+impl From<io::Error> for Unfinished {
+    fn from(error: io::Error) -> Self {
+        Self { error, left: None, removed_from: None }
+    }
+}
+
+/// How far a copy or move between accounts has got: done and total, in bytes while sending, and
+/// what it's doing when that isn't sending.
+pub type Heard<'a> = &'a mut dyn FnMut(u64, u64, Option<String>, Option<u64>);
 
 /// One end: the account rclone calls `name`, mounted at `point`, and where in it, from its top.
 struct End {
@@ -75,20 +97,20 @@ pub fn between(source: &Path, dest: &Path) -> bool {
 }
 
 /// Copies or moves `source` into the folder `dest`, in another account, under a name free
-/// there. `progress` hears the bytes copied and how many there are. Setting `cancel` stops it.
+/// there. `progress` hears how far it's got. Setting `cancel` stops it.
 pub fn carry(
     mode: Mode,
     source: &Path,
     dest: &Path,
     cancel: &AtomicBool,
-    progress: &mut dyn FnMut(u64, u64),
-) -> io::Result<Carried> {
-    let (Some(from), Some(_)) = (End::of(source), End::of(dest)) else {
-        return Err(io::Error::other("it isn't in a cloud account"));
+    progress: Heard,
+) -> Result<Carried, Unfinished> {
+    let Some(from) = End::of(source) else {
+        return Err(io::Error::other("it isn't in a cloud account").into());
     };
     if mode == Mode::Move && !cloud::keeps_deleted_from(&from.name) {
         let why = format!("{} doesn't keep what's deleted: copy it instead", from.service());
-        return Err(io::Error::new(io::ErrorKind::Unsupported, why));
+        return Err(io::Error::new(io::ErrorKind::Unsupported, why).into());
     }
     carry_between(mode, source, dest, cancel, progress)
 }
@@ -98,90 +120,205 @@ fn carry_between(
     source: &Path,
     dest: &Path,
     cancel: &AtomicBool,
-    progress: &mut dyn FnMut(u64, u64),
-) -> io::Result<Carried> {
+    progress: Heard,
+) -> Result<Carried, Unfinished> {
     let (Some(from), Some(to)) = (End::of(source), End::of(dest)) else {
-        return Err(io::Error::other("it isn't in a cloud account"));
+        return Err(io::Error::other("it isn't in a cloud account").into());
     };
+    let (from_service, to_service) = (from.service(), to.service());
     let folder = std::fs::symlink_metadata(source)?.is_dir();
     let name = source.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    progress(0, 0, Some(format!("counting what's in {from_service}")), None);
     let bytes = if folder { size(&from.remote(None), cancel)? } else { std::fs::metadata(source)?.len() };
-    progress(0, bytes);
+    progress(0, 0, Some(format!("looking in {to_service}")), None);
     if let Some(free) = free_space(&to.name)
         && bytes > free
     {
         let (needed, free) = (crate::fmt::size(bytes), crate::fmt::size(free));
-        return Err(io::Error::other(format!("{} has {free} free, and this takes {needed}", to.service())));
+        return Err(io::Error::other(format!("{to_service} has {free} free, and this takes {needed}")).into());
     }
     let target = free_name_there(&to, &name, cancel)?;
     let (source_remote, target_remote) = (from.remote(None), to.remote(Some(&target)));
+    let target_path = dest.join(&target);
 
+    let ready = Some(format!("getting ready to send to {to_service}"));
+    progress(0, 0, ready.clone(), None);
     let verb = if folder { "copy" } else { "copyto" };
     let mut copy = rclone([verb, source_remote.as_str(), target_remote.as_str()]);
-    copy.args(["--check-first", "--fast-list", "--use-json-log", "-v", "--stats", "1s"]);
+    copy.args(["--check-first", "--fast-list", "--retries", "1", "--use-json-log", "-v", "--stats", "1s"]);
     if folder {
         copy.arg("--create-empty-src-dirs");
     }
+    let mut sent = 0;
     let copied = watched(&mut copy, cancel, |line| {
-        if let Some((done, total)) = stats(line) {
-            progress(done, total.max(bytes));
+        if let Some(stats) = Stats::of(line) {
+            sent = sent.max(stats.transfers);
+            match stats.bytes {
+                0 => progress(0, 0, ready.clone(), None),
+                done => progress(done, stats.total_bytes.max(bytes).max(done), None, stats.eta),
+            }
         }
     });
-    let failed = match copied {
-        Ok(ran) if ran.status.success() => None,
-        Ok(ran) if full(&ran.errors) => Some(io::Error::other(format!("there isn't room for it in {}", to.service()))),
-        Ok(ran) => Some(io::Error::other(said_back(&ran.errors, "rclone couldn't copy it"))),
-        Err(error) => Some(error),
+    let refused_only = match copied {
+        Ok(ran) if ran.status.success() => Vec::new(),
+        Ok(ran) => {
+            let failed = failures(&ran.errors);
+            let refused = failed.iter().all(|(_, why)| *why == Why::Refused);
+            if failed.is_empty() || !refused {
+                // A copy that sent nothing is taken away; one that sent some is kept, with
+                // every original as it was, and says which file couldn't go.
+                let error = io::Error::other(not_sent(&failed, &ran.errors, &from_service, &to_service));
+                if sent == 0 {
+                    return Err(take_away(error, folder, &target_remote, &target_path, &to));
+                }
+                refresh(&to.point);
+                return Err(Unfinished { error, left: Some(target_path), removed_from: None });
+            }
+            failed
+        }
+        Err(error) => return Err(take_away(error, folder, &target_remote, &target_path, &to)),
     };
-    if let Some(error) = failed {
-        // What the copy left goes, into the destination's trash where it keeps one: the name was
-        // free, so it's only what this put there.
-        let mut purge = rclone([if folder { "purge" } else { "deletefile" }, target_remote.as_str()]);
-        let _ = watched(&mut purge, &AtomicBool::new(false), |_| {});
-        refresh(&to.point);
-        return Err(error);
-    }
 
-    let mut stayed = false;
+    let mut stayed = (!refused_only.is_empty()).then(|| refused_said(&refused_only, &to_service));
     if mode == Mode::Move {
         // Only what's the same at the destination is deleted: a file added meanwhile is sent
-        // first, and one rclone left out of the copy is sent or stays.
+        // first, and one that couldn't go stays.
+        let clearing = format!("taking the originals out of {from_service}");
+        progress(0, 0, Some(clearing.clone()), None);
         let verb = if folder { "move" } else { "moveto" };
         let mut moving = rclone([verb, source_remote.as_str(), target_remote.as_str()]);
-        moving.args(["--fast-list", "--use-json-log", "-v"]);
+        moving.args(["--fast-list", "--retries", "1", "--use-json-log", "-v", "--stats", "1s"]);
         if folder {
             moving.args(["--delete-empty-src-dirs", "--create-empty-src-dirs"]);
         }
-        let moved = watched(&mut moving, cancel, |_| {});
-        match moved {
-            Ok(ran) if ran.status.success() => {}
+        let moved = watched(&mut moving, cancel, |line| {
+            if let Some(stats) = Stats::of(line)
+                && stats.total_checks > 0
+            {
+                let (done, total) = (stats.checks.min(stats.total_checks), stats.total_checks);
+                progress(done, total, Some(format!("{clearing}: {done} of {total} files")), None);
+            }
+        });
+        let left_why = match moved {
+            Ok(ran) if ran.status.success() => None,
             Ok(ran) => {
-                refresh(&from.point);
-                refresh(&to.point);
-                let why = said_back(&ran.errors, "rclone couldn't take the originals away");
-                return Err(io::Error::other(format!("Copied, but the originals stayed: {why}")));
+                let failed = failures(&ran.errors);
+                if !failed.is_empty() && failed.iter().all(|(_, why)| *why == Why::Refused) {
+                    None
+                } else {
+                    Some(said_back(&ran.errors, "rclone couldn't take every original out"))
+                }
             }
             Err(error) => {
                 refresh(&from.point);
                 refresh(&to.point);
-                return Err(error);
+                return Err(Unfinished { error, left: None, removed_from: None });
             }
-        }
-        if folder {
+        };
+        let emptied = !folder || {
             // rmdir takes only an empty folder: one that isn't means something stayed.
             let mut rmdir = rclone(["rmdir", source_remote.as_str()]);
-            stayed = !watched(&mut rmdir, &AtomicBool::new(false), |_| {}).is_ok_and(|ran| ran.status.success());
+            watched(&mut rmdir, &AtomicBool::new(false), |_| {}).is_ok_and(|ran| ran.status.success())
+        };
+        if let Some(why) = left_why {
+            stayed = Some(format!("some files stayed in {from_service}: {why}"));
+        } else if !emptied && stayed.is_none() {
+            stayed = Some(format!("some files weren't the same there and stayed in {from_service}"));
+        } else if let Some(refused) = stayed.take() {
+            stayed = Some(format!("{refused}, so they stayed in {from_service}"));
         }
     }
     refresh(&from.point);
     refresh(&to.point);
-    let target = dest.join(&target);
     // The mounts take the signal in their own time: the window reads them once they show it.
-    settle(&target, true);
-    if mode == Mode::Move && !stayed {
+    settle(&target_path, true);
+    if mode == Mode::Move && stayed.is_none() {
         settle(source, false);
     }
-    Ok(Carried { target, from: from.service(), to: to.service(), stayed })
+    Ok(Carried { target: target_path, from: from_service, to: to_service, stayed })
+}
+
+/// Takes away what a copy that didn't finish put at the destination, into its trash where it
+/// keeps one: the name was free, so it's only what this put there.
+fn take_away(error: io::Error, folder: bool, remote: &str, path: &Path, to: &End) -> Unfinished {
+    let mut purge = rclone([if folder { "purge" } else { "deletefile" }, remote]);
+    let purged = watched(&mut purge, &AtomicBool::new(false), |_| {});
+    refresh(&to.point);
+    // A purge of nothing fails too: only something there is left.
+    let gone = purged.is_ok_and(|ran| ran.status.success() || ran.errors.contains("not found"));
+    if gone {
+        Unfinished { error, left: None, removed_from: Some(to.service()) }
+    } else {
+        settle(path, true);
+        Unfinished { error, left: path.symlink_metadata().is_ok().then(|| path.to_path_buf()), removed_from: None }
+    }
+}
+
+/// Why a file couldn't go, from what rclone said, so it's said in toca's words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Why {
+    /// The destination doesn't take files of that name, such as .DS_Store in Dropbox.
+    Refused,
+    /// The service it was in wouldn't let it be read.
+    Unreadable,
+    Full,
+    Other,
+}
+
+/// Each file rclone logged it couldn't send, from the top of what was sent, once, and why.
+fn failures(errors: &str) -> Vec<(String, Why)> {
+    let mut failed: Vec<(String, Why)> = Vec::new();
+    for line in errors.lines() {
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+        let (Some(file), Some(said)) =
+            (value.get("object").and_then(|o| o.as_str()), value.get("msg").and_then(|m| m.as_str()))
+        else {
+            continue;
+        };
+        let said = said.to_lowercase();
+        let why = if said.contains("disallowed") {
+            Why::Refused
+        } else if full(&said) {
+            Why::Full
+        } else if ["permission denied", "cannotdownload", "abusive", "insufficientfilepermissions", "access denied"]
+            .iter()
+            .any(|words| said.contains(words))
+        {
+            Why::Unreadable
+        } else {
+            Why::Other
+        };
+        if !failed.iter().any(|(known, _)| known == file) {
+            failed.push((file.to_string(), why));
+        }
+    }
+    failed
+}
+
+/// What the status bar says of a copy that didn't send everything.
+fn not_sent(failed: &[(String, Why)], errors: &str, from: &str, to: &str) -> String {
+    let Some((first, why)) = failed.first() else {
+        return said_back(errors, "rclone couldn't copy it").to_string();
+    };
+    let why = match why {
+        Why::Refused => format!("{to} doesn't take files named like that"),
+        Why::Unreadable => format!("{from} wouldn't let it be read"),
+        Why::Full => format!("there isn't room in {to}"),
+        Why::Other => said_back(errors, "rclone couldn't send it").to_string(),
+    };
+    match failed.len() {
+        1 => format!("{first} couldn't go: {why}"),
+        n => format!("{n} files couldn't go, the first {first}: {why}"),
+    }
+}
+
+/// What the status bar says of files the destination doesn't take, such as .DS_Store.
+fn refused_said(refused: &[(String, Why)], to: &str) -> String {
+    let first = refused[0].0.rsplit('/').next().unwrap_or(&refused[0].0);
+    match refused.len() {
+        1 => format!("{to} doesn't take {first}"),
+        n => format!("{to} doesn't take {n} files, such as {first}"),
+    }
 }
 
 /// Waits a little, two seconds at most, for `path` to be there through its mount, or gone.
@@ -249,11 +386,31 @@ fn full(errors: &str) -> bool {
         .any(|said| errors.contains(said))
 }
 
-/// The bytes copied and how many there are, from a line of rclone's JSON log that has them.
-fn stats(line: &str) -> Option<(u64, u64)> {
-    let value: serde_json::Value = serde_json::from_str(line).ok()?;
-    let stats = value.get("stats")?;
-    Some((stats.get("bytes")?.as_u64()?, stats.get("totalBytes")?.as_u64().unwrap_or(0)))
+/// What a line of rclone's JSON log says of how far it's got, when it says.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Stats {
+    bytes: u64,
+    total_bytes: u64,
+    transfers: u64,
+    checks: u64,
+    total_checks: u64,
+    eta: Option<u64>,
+}
+
+impl Stats {
+    fn of(line: &str) -> Option<Self> {
+        let value: serde_json::Value = serde_json::from_str(line).ok()?;
+        let stats = value.get("stats")?;
+        let number = |key: &str| stats.get(key).and_then(|n| n.as_u64()).unwrap_or(0);
+        Some(Self {
+            bytes: number("bytes"),
+            total_bytes: number("totalBytes"),
+            transfers: number("transfers"),
+            checks: number("checks"),
+            total_checks: number("totalChecks"),
+            eta: stats.get("eta").and_then(|n| n.as_u64()),
+        })
+    }
 }
 
 /// Has the rclone serving the mount at `point` forget the listings it holds, so what changed
@@ -342,10 +499,30 @@ mod tests {
 
     #[test]
     fn reads_how_far_a_copy_has_got() {
-        let line = r#"{"level":"info","msg":"stats","stats":{"bytes":2048,"totalBytes":90000,"eta":3}}"#;
-        assert_eq!(stats(line), Some((2048, 90000)));
-        assert_eq!(stats(r#"{"level":"info","msg":"Copied (new)","object":"a.txt"}"#), None);
-        assert_eq!(stats("2026/12/12 13:00:00 NOTICE: plain"), None);
+        let line = r#"{"level":"info","msg":"x","stats":{"bytes":2048,"totalBytes":90000,"eta":3,"transfers":1}}"#;
+        let stats = Stats::of(line).unwrap();
+        assert_eq!((stats.bytes, stats.total_bytes, stats.transfers, stats.eta), (2048, 90000, 1, Some(3)));
+        assert_eq!(Stats::of(r#"{"level":"info","stats":{"bytes":0,"eta":null}}"#).unwrap().eta, None);
+        assert_eq!(Stats::of(r#"{"level":"info","msg":"Copied (new)","object":"a.txt"}"#), None);
+        assert_eq!(Stats::of("2026/12/12 13:00:00 NOTICE: plain"), None);
+    }
+
+    #[test]
+    fn names_the_files_that_couldnt_go() {
+        let errors = [
+            r#"{"level":"error","msg":"Failed to copy: file name \".DS_Store\" is disallowed - not uploading","object":"Motion/.DS_Store"}"#,
+            r#"{"level":"error","msg":"Attempt 1/1 failed with 2 errors and: x"}"#,
+            r#"{"level":"error","msg":"Failed to copy: failed to open source object: permission denied","object":"Motion/cena.aep"}"#,
+            r#"{"level":"error","msg":"Failed to copy: file name disallowed - not uploading","object":"Motion/.DS_Store"}"#,
+        ]
+        .join("\n");
+        let failed = failures(&errors);
+        assert_eq!(failed, [("Motion/.DS_Store".into(), Why::Refused), ("Motion/cena.aep".into(), Why::Unreadable)]);
+        assert_eq!(
+            not_sent(&failed, &errors, "Google Drive", "Dropbox"),
+            "2 files couldn't go, the first Motion/.DS_Store: Dropbox doesn't take files named like that"
+        );
+        assert_eq!(refused_said(&failed[..1], "Dropbox"), "Dropbox doesn't take .DS_Store");
     }
 
     #[test]
@@ -370,33 +547,103 @@ mod tests {
         let source = PathBuf::from(std::env::var("TOCA_TEST_FROM").unwrap());
         let dest = PathBuf::from(std::env::var("TOCA_TEST_TO").unwrap());
         let mut seen = Vec::new();
-        let carried = carry_between(Mode::Move, &source, &dest, &AtomicBool::new(false), &mut |done, total| {
-            seen.push((done, total))
-        })
-        .unwrap();
-        println!("{carried:?} {:?}", seen.last());
-        assert!(carried.target.is_dir(), "the destination's mount shows it at once");
+        let carried =
+            carry_between(Mode::Move, &source, &dest, &AtomicBool::new(false), &mut |done, total, stage, _| {
+                seen.push((done, total, stage))
+            })
+            .unwrap();
+        println!("{carried:?}\n{seen:?}");
+        assert!(carried.target.exists(), "the destination's mount shows it at once");
         assert!(!source.exists(), "the source's mount no longer shows it");
-        assert!(!carried.stayed);
-        assert_eq!(seen.first().map(|(done, _)| *done), Some(0));
+        assert_eq!(carried.stayed, None);
     }
 }
 
 #[cfg(test)]
-mod failing {
+mod by_hand {
+    //! Run by hand against two accounts mounted from a throwaway config, never real ones:
+    //! TOCA_TEST_FROM is a folder or file in one mount, TOCA_TEST_TO a folder in another.
+
     use super::*;
 
-    /// A move whose copy fails leaves every original where it was: run by hand as the one above,
-    /// with TOCA_TEST_TO a folder the destination's service won't write in.
+    fn ends() -> (PathBuf, PathBuf) {
+        let from = PathBuf::from(std::env::var("TOCA_TEST_FROM").unwrap());
+        (from, PathBuf::from(std::env::var("TOCA_TEST_TO").unwrap()))
+    }
+
+    fn count(path: &Path) -> usize {
+        walkdir(path).len()
+    }
+
+    fn walkdir(path: &Path) -> Vec<PathBuf> {
+        let mut found = vec![path.to_path_buf()];
+        if let Ok(entries) = std::fs::read_dir(path) {
+            for entry in entries.flatten() {
+                found.extend(walkdir(&entry.path()));
+            }
+        }
+        found
+    }
+
+    /// TOCA_TEST_TO a folder the destination's service won't write in.
     #[test]
     #[ignore]
     fn a_failed_copy_leaves_the_originals() {
-        let source = PathBuf::from(std::env::var("TOCA_TEST_FROM").unwrap());
-        let dest = PathBuf::from(std::env::var("TOCA_TEST_TO").unwrap());
-        let before = std::fs::read_dir(&source).unwrap().count();
-        let failed = carry_between(Mode::Move, &source, &dest, &AtomicBool::new(false), &mut |_, _| {});
+        let (source, dest) = ends();
+        let before = count(&source);
+        let failed = carry_between(Mode::Move, &source, &dest, &AtomicBool::new(false), &mut |_, _, _, _| {});
         println!("{failed:?}");
         assert!(failed.is_err());
-        assert_eq!(std::fs::read_dir(&source).unwrap().count(), before);
+        assert_eq!(count(&source), before);
+    }
+
+    /// TOCA_TEST_FROM a folder with one file in it that can't be read.
+    #[test]
+    #[ignore]
+    fn one_file_failing_keeps_the_rest() {
+        let (source, dest) = ends();
+        let before = count(&source);
+        let failed = carry_between(Mode::Move, &source, &dest, &AtomicBool::new(false), &mut |_, _, _, _| {})
+            .expect_err("a file couldn't be read");
+        println!("{failed:?}");
+        let left = failed.left.expect("what arrived is kept");
+        assert!(count(&left) > 1, "the files that could go are there");
+        assert_eq!(count(&source), before, "every original stayed");
+    }
+
+    /// TOCA_TEST_FROM a file.
+    #[test]
+    #[ignore]
+    fn moves_one_file() {
+        let (source, dest) = ends();
+        let carried = carry_between(Mode::Move, &source, &dest, &AtomicBool::new(false), &mut |_, _, _, _| {}).unwrap();
+        println!("{carried:?}");
+        assert!(carried.target.is_file());
+        assert!(!source.exists());
+        assert_eq!(carried.stayed, None);
+    }
+
+    /// With RCLONE_BWLIMIT set low enough that the copy takes some seconds.
+    #[test]
+    #[ignore]
+    fn stops_midway() {
+        let (source, dest) = ends();
+        let before = count(&source);
+        let cancel = AtomicBool::new(false);
+        let mut seen = Vec::new();
+        let stopped = carry_between(Mode::Move, &source, &dest, &cancel, &mut |done, total, stage, eta| {
+            seen.push((done, total, stage.is_some(), eta));
+            if done > 0 && done < total {
+                cancel.store(true, Ordering::Relaxed);
+            }
+        })
+        .expect_err("it was stopped");
+        println!("{stopped:?}\n{seen:?}");
+        assert_eq!(stopped.error.kind(), io::ErrorKind::Interrupted);
+        assert!(stopped.removed_from.is_some(), "the unfinished copy was taken away");
+        assert!(seen.iter().any(|(done, total, _, _)| *done > 0 && done < total), "it heard how far it got");
+        assert_eq!(count(&source), before, "every original stayed");
+        let name = source.file_name().unwrap();
+        assert!(!dest.join(name).exists(), "nothing is left at the destination");
     }
 }

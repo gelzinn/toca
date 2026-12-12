@@ -167,7 +167,7 @@ for kind in ${LOOK_ACCOUNTS:-}; do echo "$kind $kind signed" >>"$added"; done
 # Drive allows. toca reaches it only with --drive-trashed-only, which the stub insists on, as the
 # real one would list the files in use. LOOK_TRASH=fails has it out of reach.
 # A folder copied or moved from one account to another goes between the stand-ins' folders;
-# LOOK_CARRY=fails has the destination full.
+# LOOK_CARRY=fails has the destination full, and LOOK_CARRY=slow has each step take seconds.
 trash=$run/trash
 {
   printf '%s\t%s\n' 2048 'Fotos/praia.jpg' 4096 'Fotos/praia (cópia).jpg' -1 'Notas de reunião' \
@@ -307,12 +307,17 @@ copyto)
   for dest; do :; done
   mkdir -p "$(dirname "$dest")" && printf '%%PDF-1.4 made by look\n' >"$dest" ;;
 size)
+  [ "${LOOK_CARRY:-}" = slow ] && sleep 4
   there=$(local_of "$2")
   find "$there" -type f -printf '%s\n' | awk '{ n++; b += $1 } END { printf "{\"count\":%d,\"bytes\":%d}\n", n, b }' ;;
 move | moveto)
   # What reached the destination leaves the source; a folder's empty folders go with it, the
   # folder itself stays for rmdir.
   from=$(local_of "$2")
+  if [ "${LOOK_CARRY:-}" = slow ]; then
+    printf '{"level":"info","stats":{"checks":1,"totalChecks":%s}}\n' "$(find "$from" -type f | wc -l)" >&2
+    sleep 4
+  fi
   if [ -d "$from" ]; then
     find "$from" -mindepth 1 -type f -delete && find "$from" -mindepth 1 -type d -empty -delete
   else
@@ -329,6 +334,13 @@ copy)
     # A folder from one account to another, with how far it's got as rclone logs it.
     [ "${LOOK_CARRY:-}" = fails ] && { echo '{"level":"error","msg":"Failed to copy: insufficient_space"}' >&2; exit 1; }
     from=$(local_of "$2"); to=$(local_of "$3")
+    if [ "${LOOK_CARRY:-}" = slow ]; then
+      all=$(find "$from" -type f -printf '%s\n' | awk '{ b += $1 } END { print b + 0 }')
+      printf '{"level":"info","stats":{"bytes":0,"totalBytes":0}}\n' >&2
+      sleep 2
+      printf '{"level":"info","stats":{"bytes":%s,"totalBytes":%s,"eta":300}}\n' $((all / 2)) "$all" >&2
+      sleep 4
+    fi
     mkdir -p "$to" && cp -r "$from/." "$to/"
     size=$(find "$to" -type f -printf '%s\n' | awk '{ b += $1 } END { print b + 0 }')
     printf '{"level":"info","msg":"stats","stats":{"bytes":%s,"totalBytes":%s}}\n' "$size" "$size" >&2

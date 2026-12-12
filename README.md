@@ -216,7 +216,9 @@ tabs; holding the gear down opens a quick menu of them instead.
   documents included.
   Files and folders cut or copied in one account and pasted in another go straight from one
   service to the other through rclone, with how far that's got in the status bar: a move copies
-  first, then takes away only what's the same there, into the first service's trash.
+  first, then takes away only what's the same there, into the first service's trash. A file
+  that can't go, such as a .DS_Store Dropbox doesn't take, stays where it was and is named, and
+  what did go is kept.
   An account signed in again with leave to change files, or only to see them, is mounted again
   to match.
   An account in trouble, one that stopped answering or that the service is turning away, gets
