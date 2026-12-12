@@ -61,6 +61,9 @@ pub struct Report {
     pub files: u64,
     /// When a run last failed, and why, unless one sent everything since.
     pub failed: Option<(SystemTime, String)>,
+    /// How far the run going on has got, as rclone says: the bytes sent, how many there are, and
+    /// about how many seconds are left.
+    pub progress: Option<(u64, u64, Option<u64>)>,
 }
 
 fn list_file() -> PathBuf {
@@ -305,6 +308,7 @@ fn parse_report(text: &str, alive: impl Fn(u32) -> bool) -> Report {
     let at = |secs: &str| secs.parse::<u64>().ok().map(|secs| UNIX_EPOCH + std::time::Duration::from_secs(secs));
     let mut report = Report::default();
     let (mut failed_at, mut why, mut pid) = (None, None, None);
+    let (mut done, mut total, mut eta) = (None, None, None);
     for (key, value) in store::pairs(text) {
         match key {
             "sending" => report.sending = at(value),
@@ -313,12 +317,18 @@ fn parse_report(text: &str, alive: impl Fn(u32) -> bool) -> Report {
             "files" => report.files = value.parse().unwrap_or(0),
             "failed" => failed_at = at(value),
             "why" => why = Some(value.to_string()),
+            "done" => done = value.parse::<u64>().ok(),
+            "total" => total = value.parse::<u64>().ok(),
+            "eta" => eta = value.parse::<u64>().ok(),
             _ => {}
         }
     }
     // A run stopped short, as when its timer was, leaves its start behind.
     if pid.is_none_or(|pid| !alive(pid)) {
         report.sending = None;
+    }
+    if report.sending.is_some() {
+        report.progress = done.zip(total).map(|(done, total)| (done, total, eta));
     }
     report.failed = failed_at.zip(why);
     report
@@ -329,6 +339,12 @@ fn write_report(id: &str, report: &Report) -> io::Result<()> {
     let mut text = String::new();
     if let Some(sending) = report.sending {
         text.push_str(&format!("sending={}\npid={}\n", secs(sending), std::process::id()));
+        if let Some((done, total, eta)) = report.progress {
+            text.push_str(&format!("done={done}\ntotal={total}\n"));
+            if let Some(eta) = eta {
+                text.push_str(&format!("eta={eta}\n"));
+            }
+        }
     }
     if let Some(sent) = report.sent {
         text.push_str(&format!("sent={}\nfiles={}\n", secs(sent), report.files));
@@ -347,9 +363,19 @@ pub fn run(id: &str) -> Result<String, String> {
     };
     let mut report = report(&kept);
     report.sending = Some(SystemTime::now());
+    report.progress = None;
     let _ = write_report(id, &report);
-    let sent = send(&kept);
+    // Each write has every window read the reports again: once a second is enough.
+    let mut written = std::time::Instant::now();
+    let sent = send(&kept, &mut |done, total, eta| {
+        report.progress = Some((done, total, eta));
+        if written.elapsed() >= std::time::Duration::from_secs(1) {
+            let _ = write_report(id, &report);
+            written = std::time::Instant::now();
+        }
+    });
     report.sending = None;
+    report.progress = None;
     let answer = match sent {
         Ok(files) => {
             report.sent = Some(SystemTime::now());
@@ -368,23 +394,42 @@ pub fn run(id: &str) -> Result<String, String> {
 }
 
 /// Copies what's new or changed in `kept`'s folder to the account: how many files went.
-fn send(kept: &Kept) -> Result<u64, String> {
+/// `progress` hears the bytes sent, how many there are, and about how many seconds are left.
+fn send(kept: &Kept, progress: &mut dyn FnMut(u64, u64, Option<u64>)) -> Result<u64, String> {
     if !kept.folder.is_dir() {
         return Err("the folder isn't there any more: it was moved, renamed or deleted".into());
     }
-    let output = Command::new("rclone")
-        .arg("copy")
-        .arg(&kept.folder)
-        .arg(kept.destination())
-        .args(["--update", "--create-empty-src-dirs", "--fast-list", "--ask-password=false", "-v"])
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|_| "rclone isn't installed".to_string())?;
-    let said = String::from_utf8_lossy(&output.stderr);
-    if !output.status.success() {
-        return Err(failure(&said));
+    let mut command = Command::new("rclone");
+    command.arg("copy").arg(&kept.folder).arg(kept.destination()).args([
+        "--update",
+        "--create-empty-src-dirs",
+        "--fast-list",
+        "--ask-password=false",
+        "--use-json-log",
+        "-v",
+        "--stats",
+        "1s",
+    ]);
+    let mut copied = 0;
+    let ran = cloud::watched(&mut command, &std::sync::atomic::AtomicBool::new(false), |said| {
+        let cloud::Said::Log(line) = said else { return };
+        if let Some(stats) = cloud::Stats::of(line) {
+            progress(stats.bytes, stats.total_bytes, stats.eta);
+        } else if copied_a_file(line) {
+            copied += 1;
+        }
+    })
+    .map_err(|_| "rclone isn't installed".to_string())?;
+    if !ran.status.success() {
+        return Err(failure(&ran.errors));
     }
-    Ok(said.lines().filter(|line| line.contains(": Copied (")).count() as u64)
+    Ok(copied)
+}
+
+/// Whether a line of rclone's JSON log says it sent a file.
+fn copied_a_file(line: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(line)
+        .is_ok_and(|value| value.get("msg").and_then(|msg| msg.as_str()).is_some_and(|msg| msg.starts_with("Copied (")))
 }
 
 #[cfg(test)]
@@ -425,13 +470,18 @@ mod tests {
 
     #[test]
     fn reads_what_the_runs_did() {
-        let text = "sending=100\npid=42\nsent=90\nfiles=3\nfailed=95\nwhy=the account is full\n";
+        let text =
+            "sending=100\npid=42\ndone=5\ntotal=20\neta=30\nsent=90\nfiles=3\nfailed=95\nwhy=the account is full\n";
         let going = parse_report(text, |pid| pid == 42);
         assert_eq!(going.sending, Some(UNIX_EPOCH + std::time::Duration::from_secs(100)));
+        assert_eq!(going.progress, Some((5, 20, Some(30))));
         assert_eq!(going.files, 3);
         assert_eq!(going.failed.map(|(_, why)| why), Some("the account is full".into()));
-        assert_eq!(parse_report(text, |_| false).sending, None);
+        let stopped = parse_report(text, |_| false);
+        assert_eq!((stopped.sending, stopped.progress), (None, None));
         assert_eq!(parse_report("", |_| true), Report::default());
+        assert!(copied_a_file(r#"{"level":"info","msg":"Copied (new)","object":"a.txt"}"#));
+        assert!(!copied_a_file(r#"{"level":"info","msg":"Unchanged skipping","object":"a.txt"}"#));
     }
 
     #[test]

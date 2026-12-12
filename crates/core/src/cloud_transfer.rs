@@ -16,7 +16,7 @@ use std::{
 };
 
 use crate::{
-    cloud::{self, Said, rclone, said_back, watched},
+    cloud::{self, Said, Stats, rclone, said_back, watched},
     ops::{Mode, split_extension},
 };
 
@@ -423,33 +423,6 @@ fn full(errors: &str) -> bool {
     ["insufficient_space", "storagequotaexceeded", "quota exceeded", "quotaexceeded", "not enough space"]
         .iter()
         .any(|said| errors.contains(said))
-}
-
-/// What a line of rclone's JSON log says of how far it's got, when it says.
-#[derive(Debug, Default, PartialEq, Eq)]
-struct Stats {
-    bytes: u64,
-    total_bytes: u64,
-    transfers: u64,
-    checks: u64,
-    total_checks: u64,
-    eta: Option<u64>,
-}
-
-impl Stats {
-    fn of(line: &str) -> Option<Self> {
-        let value: serde_json::Value = serde_json::from_str(line).ok()?;
-        let stats = value.get("stats")?;
-        let number = |key: &str| stats.get(key).and_then(|n| n.as_u64()).unwrap_or(0);
-        Some(Self {
-            bytes: number("bytes"),
-            total_bytes: number("totalBytes"),
-            transfers: number("transfers"),
-            checks: number("checks"),
-            total_checks: number("totalChecks"),
-            eta: stats.get("eta").and_then(|n| n.as_u64()),
-        })
-    }
 }
 
 /// Has the rclone serving the mount at `point` forget the listings it holds, so what changed

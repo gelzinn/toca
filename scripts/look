@@ -369,7 +369,10 @@ copy)
   [ "$account" = fotos ] && dir="$XDG_RUNTIME_DIR/toca/cloud/OneDrive"
   mkdir -p "$dir/${3#*:}"
   cp -r "$2/." "$dir/${3#*:}/"
-  (cd "$2" && find . -type f) | sed 's|^\./||; s|$|: Copied (new)|; s|^|INFO  : |' >&2 ;;
+  # As rclone logs in JSON: each file sent, then how far it got.
+  (cd "$2" && find . -type f) | sed 's|^\./||; s|^|{"level":"info","msg":"Copied (new)","object":"|; s|$|"}|' >&2
+  size=$(find "$2" -type f -printf '%s\n' | awk '{ b += $1 } END { print b + 0 }')
+  printf '{"level":"info","stats":{"bytes":%s,"totalBytes":%s}}\n' "$size" "$size" >&2 ;;
 about)
   case "$2" in
   gdrive:)
