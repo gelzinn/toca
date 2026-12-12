@@ -97,9 +97,9 @@ open, the request goes on to Folio's, or else GTK's.
 
 ### Finding your way
 
-- **Address bar.** Each step of the path is a button. A click anywhere else in the bar turns
-  it into the full path, selected, to copy or to replace with where to go; `~`, `..` and paths
-  of files work too.
+- **Address bar.** Each step of the path is a button, and right-clicking it opens that
+  folder's menu. A click anywhere else in the bar turns it into the full path, selected, to
+  copy or to replace with where to go; `~`, `..` and paths of files work too.
 - **Search.** The glass beside the address bar, `/` or Ctrl+F turns the bar into a search that
   finds files by name anywhere below the open folder as you type. It skips what git ignores
   until Ctrl+H asks for everything, and Alt+Enter shows a result in its folder.

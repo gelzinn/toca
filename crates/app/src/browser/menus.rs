@@ -147,6 +147,68 @@ impl Browser {
         self.open_menu(position, row.is_some(), window, cx);
     }
 
+    /// The menu for `dir`, from its crumb in the path bar: the folder's own when it's the one in
+    /// view, and otherwise what its row in its parent would have, but for what would move or
+    /// rename a folder the view is in.
+    pub(super) fn open_folder_menu(
+        &mut self,
+        dir: PathBuf,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.picking.is_some() {
+            return;
+        }
+        if dir == self.dir {
+            return self.open_menu(position, false, window, cx);
+        }
+        let mut menu = MenuBuilder::default();
+        let has_clipboard = self.ops.read(cx).has_clipboard();
+        let tools = cx.global::<DevTools>();
+        let (editors, omarchy_editor) = (tools.editors.clone(), tools.omarchy_editor.clone());
+        let changeable = !trash::is_in_trash(&dir);
+        let opened = dir.clone();
+        menu.entry("Open", None, move |this, _, cx| this.navigate(opened.clone(), cx));
+        let opened = dir.clone();
+        menu.entry("Open in New Tab", None, move |_, _, cx| cx.emit(BrowserEvent::OpenInNewTab(opened.clone())));
+        if changeable {
+            Self::bookmark_entry(&mut menu, dir.clone());
+            Self::keep_entries(&mut menu, dir.clone(), cx);
+        }
+        menu.separator();
+        let opened = dir.clone();
+        menu.entry("Open Terminal Here", None, move |this, _, cx| this.open_terminal(opened.clone(), cx));
+        for editor in editors {
+            let opened = dir.clone();
+            menu.entry(format!("Open in {}", editor.name), None, move |this, _, cx| {
+                this.report(launch::open_with(&editor.program, &opened), editor.name, cx)
+            });
+        }
+        if let Some(name) = omarchy_editor {
+            let opened = dir.clone();
+            menu.entry(format!("Open in {name}"), None, move |this, _, cx| {
+                this.report(launch::open_in_omarchy_editor(&opened), "the editor", cx)
+            });
+        }
+        menu.separator();
+        let copied = dir.clone();
+        menu.entry("Copy", None, move |this, _, cx| this.put_on_clipboard(Mode::Copy, vec![copied.clone()], cx));
+        if has_clipboard && changeable {
+            let into = dir.clone();
+            menu.entry("Paste Into Folder", None, move |this, _, cx| this.paste_into(into.clone(), cx));
+        }
+        menu.separator();
+        let path = dir.display().to_string();
+        menu.entry("Copy Path", None, move |this, _, cx| this.copy_text(path.clone(), "Copied the path", cx));
+        if let Some(name) = dir.file_name().map(|name| name.to_string_lossy().into_owned()) {
+            menu.entry("Copy Name", None, move |this, _, cx| this.copy_text(name.clone(), "Copied the name", cx));
+        }
+        menu.separator();
+        menu.entry("Properties", None, move |this, window, cx| this.show_properties_of(vec![dir.clone()], window, cx));
+        self.show_menu(menu, position, Anchor::TopLeft, window, cx);
+    }
+
     /// The menu for the selected entry when `on_entry`, and for the folder itself otherwise.
     pub(super) fn open_menu(
         &mut self,

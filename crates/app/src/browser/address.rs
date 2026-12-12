@@ -156,10 +156,21 @@ impl Browser {
             if path.parent().is_some() && path != home {
                 target = self.draggable_crumb(target, path.clone(), cx);
             }
-            row = row.child(target.on_click(cx.listener(move |this, _, _, cx| {
-                cx.stop_propagation();
-                this.navigate(path.clone(), cx);
-            })));
+            let menu_path = path.clone();
+            row = row.child(
+                target
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.navigate(path.clone(), cx);
+                    }))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            this.open_folder_menu(menu_path.clone(), event.position, window, cx);
+                        }),
+                    ),
+            );
         }
         row
     }

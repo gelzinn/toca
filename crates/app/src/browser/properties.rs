@@ -37,11 +37,16 @@ impl Browser {
     /// The properties of what's selected when `on_entry`, or else of the folder open. Not for
     /// drives, nor in a file chooser.
     pub(super) fn show_properties(&mut self, on_entry: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let selected = if on_entry { self.selected_paths() } else { Vec::new() };
+        let paths = if selected.is_empty() { vec![self.dir.clone()] } else { selected };
+        self.show_properties_of(paths, window, cx);
+    }
+
+    /// The properties of `paths`, as a folder the path bar names.
+    pub(super) fn show_properties_of(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
         if self.computer.is_some() || self.picking.is_some() {
             return;
         }
-        let selected = if on_entry { self.selected_paths() } else { Vec::new() };
-        let paths = if selected.is_empty() { vec![self.dir.clone()] } else { selected };
         let entries: Vec<Entry> = paths
             .iter()
             .filter_map(|path| {
