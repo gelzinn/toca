@@ -17,7 +17,7 @@
 # click and double-click moving the pointer 3 pixels with the button down. `scroll:N` turns
 # the wheel N steps, down when positive. `backclick` and `forwardclick` press the side buttons
 # a mouse has for going back and forward. `close` asks the window to close, as the compositor
-# does on Super+W. -x runs a command against the
+# does on Super+W. `wait:N` waits N seconds before the next key. -x runs a command against the
 # private sway after the keys, as `wl-paste` to read what the app copied; its output goes to
 # stdout. -b starts a command in the private sway before the app, such as a window to drag
 # files out to: sway puts the two side by side, it on the left. It gets no session bus, so it
@@ -249,11 +249,15 @@ if [[ -n $before_cmd ]]; then
   before_pid=$!
   sleep 1.5
 fi
+waits=0
+for key in $keys; do
+  [[ $key == wait:* ]] && waits=$((waits + ${key#wait:}))
+done
 env -u DISPLAY -u HYPRLAND_INSTANCE_SIGNATURE WAYLAND_DISPLAY="$sock" XDG_CURRENT_DESKTOP=sway \
   XDG_CACHE_HOME="$run/cache" XDG_DATA_HOME="$root/target/look-data" \
   XDG_STATE_HOME="$root/target/look-state" PATH="$run/bin:$PATH" TOCA_MOUNTINFO="$mountinfo" XDG_RUNTIME_DIR="$run" \
   ${config:+XDG_CONFIG_HOME=$config} \
-  TOCA_EXIT_AFTER=$((wait_s + 3 + $(wc -w <<<"$keys"))) "$bin" "$@" >"$app_log" 2>&1 &
+  TOCA_EXIT_AFTER=$((wait_s + 3 + $(wc -w <<<"$keys") + waits)) "$bin" "$@" >"$app_log" 2>&1 &
 app_pid=$!
 
 sleep "$wait_s"
@@ -266,6 +270,7 @@ if [[ -n $keys ]]; then
       press) echo "down left" >&3 ;;
       release) echo "up left" >&3 ;;
       scroll:*) echo "scroll ${key#scroll:}" >&3 ;;
+      wait:*) sleep "${key#wait:}" ;;
       rclick) echo "click right" >&3 ;;
       close) swaymsg -s "$(find "$run" -maxdepth 1 -name 'sway-ipc.*.sock' -print -quit)" kill >/dev/null ;;
       mclick) echo "click middle" >&3 ;;
