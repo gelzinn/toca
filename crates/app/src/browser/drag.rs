@@ -1,6 +1,8 @@
 //! Files dragged by their row or tile onto a folder, in the list or the address bar, to move
-//! them there, or onto the sidebar's Bookmarks. Dragged from the list's empty space, the mouse
-//! draws a box that selects instead.
+//! them there, onto the sidebar's Bookmarks, or out of the window into another app. Dragged
+//! from the list's empty space, the mouse draws a box that selects instead.
+
+use gpui::{ExternalDragPayload, FileDragPaths};
 
 use super::*;
 
@@ -69,10 +71,12 @@ impl Browser {
         };
         let drag = FileDrag { path: entry.path.clone(), with_selection };
         let started = cx.entity().downgrade();
-        let item = item.on_drag(drag, move |_, pointer, _, cx| {
-            started.update(cx, |this, _| this.drag_started()).ok();
-            cx.new(|_| DragChip::new(glyph, label.clone(), pointer))
-        });
+        let item = item
+            .on_drag(drag, move |_, pointer, _, cx| {
+                started.update(cx, |this, _| this.drag_started()).ok();
+                cx.new(|_| DragChip::new(glyph, label.clone(), pointer))
+            })
+            .external_drag_payload(self.handed_out(cx));
         if entry.is_dir() { self.drop_target(item, entry.path.clone(), theme, cx) } else { item }
     }
 
@@ -130,6 +134,7 @@ impl Browser {
                     .ok();
                 cx.new(|_| DragChip::new(icons::FOLDER, label.clone(), pointer))
             })
+            .external_drag_payload(self.handed_out(cx))
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseUpEvent, _, cx| {
@@ -155,5 +160,30 @@ impl Browser {
     /// What `drag`, from this tab's list, carries.
     pub fn dragged(&self, drag: &FileDrag) -> Vec<PathBuf> {
         if drag.with_selection { self.chosen.clone() } else { vec![drag.path.clone()] }
+    }
+
+    /// What a drag carried out of the window offers the app it's let go over: the files, as a
+    /// list of their paths, which a browser uploads, an editor opens, another file manager
+    /// copies. The files stay where they are; the app they go to does what it does with them.
+    /// The button is let go over that app, so the list forgets the press it began with here.
+    fn handed_out(
+        &self,
+        cx: &Context<Self>,
+    ) -> impl Fn(&FileDrag, &mut Window, &mut App) -> Option<ExternalDragPayload> + 'static {
+        let browser = cx.entity().downgrade();
+        move |drag, _, cx| {
+            let paths = browser
+                .update(cx, |this, _| {
+                    this.band = None;
+                    this.crumb_press = None;
+                    this.dragged(drag)
+                })
+                .ok()?;
+            let files = paths.into_iter().map(|path| {
+                let dir = path.is_dir();
+                (path, dir)
+            });
+            Some(ExternalDragPayload::Files(FileDragPaths::new(files)))
+        }
     }
 }
