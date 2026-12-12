@@ -135,12 +135,34 @@ fn carry_between(
         return Err(io::Error::other(format!("{to_service} has {free} free, and this takes {needed}")).into());
     }
     let (source_remote, into) = (from.remote(None), to.remote(None));
-    let target = match unfinished_into(&source_remote, &into) {
-        Some(left) if there(&to, &left, cancel)? => left,
-        _ => free_name_there(&to, &name, cancel)?,
+    // What an earlier paste of the same left there is gone on with, and never taken away: it
+    // holds what that one sent.
+    let resumed = match unfinished_into(&source_remote, &into) {
+        Some(left) => match there(&to, &left, cancel) {
+            Ok(true) => Some(left),
+            Ok(false) => None,
+            Err(error) => {
+                remember_left(&source_remote, &into, &left);
+                return Err(error.into());
+            }
+        },
+        None => None,
+    };
+    let target = match &resumed {
+        Some(left) => left.clone(),
+        None => free_name_there(&to, &name, cancel)?,
     };
     let target_remote = to.remote(Some(&target));
     let target_path = dest.join(&target);
+    let left_there = |error: io::Error| {
+        refresh(&to.point);
+        remember_left(&source_remote, &into, &target);
+        let error = match error.kind() {
+            io::ErrorKind::Interrupted => error,
+            _ => io::Error::other(format!("{error}. Pasting it there again sends what's missing")),
+        };
+        Unfinished { error, left: Some(target_path.clone()), removed_from: None }
+    };
 
     let ready = Some(format!("getting ready to send to {to_service}"));
     progress(0, 0, ready.clone(), None);
@@ -170,21 +192,15 @@ fn carry_between(
             if failed.is_empty() || !refused {
                 // A copy that sent nothing is taken away; one that sent some is kept, with
                 // every original as it was, and says which file couldn't go.
-                let said = not_sent(&failed, &ran.errors, &from_service, &to_service);
-                if sent == 0 {
-                    return Err(take_away(io::Error::other(said), folder, &target_remote, &target_path, &to));
+                let error = io::Error::other(not_sent(&failed, &ran.errors, &from_service, &to_service));
+                if sent == 0 && resumed.is_none() {
+                    return Err(take_away(error, folder, &target_remote, &target_path, &to));
                 }
-                refresh(&to.point);
-                UNFINISHED.lock().unwrap_or_else(PoisonError::into_inner).push(Left {
-                    source: source_remote,
-                    into,
-                    name: target,
-                });
-                let error = io::Error::other(format!("{said}. Pasting it there again sends what's missing"));
-                return Err(Unfinished { error, left: Some(target_path), removed_from: None });
+                return Err(left_there(error));
             }
             failed
         }
+        Err(error) if resumed.is_some() => return Err(left_there(error)),
         Err(error) => return Err(take_away(error, folder, &target_remote, &target_path, &to)),
     };
 
@@ -383,6 +399,12 @@ struct Left {
 /// beside it.
 static UNFINISHED: Mutex<Vec<Left>> = Mutex::new(Vec::new());
 
+/// Notes that a copy of `source` into `into` stopped with some of it sent there as `name`.
+fn remember_left(source: &str, into: &str, name: &str) {
+    let left = Left { source: source.to_string(), into: into.to_string(), name: name.to_string() };
+    UNFINISHED.lock().unwrap_or_else(PoisonError::into_inner).push(left);
+}
+
 /// The name of what an earlier copy of `source` into `into` left, taken off the list.
 fn unfinished_into(source: &str, into: &str) -> Option<String> {
     let mut left = UNFINISHED.lock().unwrap_or_else(PoisonError::into_inner);
@@ -570,6 +592,22 @@ mod by_hand {
             .expect_err("a file couldn't be read");
         println!("{first:?}");
         let left = first.left.expect("what arrived is kept");
+        let kept = count(&left);
+        let again = carry_between(Mode::Move, &source, &dest, &AtomicBool::new(false), &mut |_, _, _, _| {})
+            .expect_err("the file still can't be read");
+        println!("{again:?}");
+        assert_eq!(again.left.as_ref(), Some(&left), "it went on in what the first left");
+        assert_eq!(count(&left), kept, "what the first sent is still there");
+        let cancel = AtomicBool::new(false);
+        let stopped = carry_between(Mode::Move, &source, &dest, &cancel, &mut |_, _, stage, _| {
+            // Once it's sending, after it found what the first left.
+            if stage.is_some_and(|stage| stage.starts_with("getting ready")) {
+                cancel.store(true, Ordering::Relaxed);
+            }
+        })
+        .expect_err("it was stopped");
+        assert_eq!(stopped.left.as_ref(), Some(&left), "a stop keeps what an earlier paste sent");
+        assert_eq!(count(&left), kept);
         std::process::Command::new("chmod").arg("644").arg(&locked).status().unwrap();
         let carried = carry_between(Mode::Move, &source, &dest, &AtomicBool::new(false), &mut |_, _, _, _| {}).unwrap();
         println!("{carried:?}");
