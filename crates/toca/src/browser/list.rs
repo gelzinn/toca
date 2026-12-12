@@ -61,17 +61,9 @@ impl Browser {
                 ));
                 Self::item_events(row, ix, cx)
                     .child(self.drag_handle(icon, ix, entry, &theme))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(NAME_MIN))
-                            .flex()
-                            .flex_col()
-                            .child(name)
-                            .children(about.map(|about| {
-                                div().text_size(px(12.)).text_color(theme.muted).truncate().child(about)
-                            })),
-                    )
+                    .child(div().flex_1().min_w(px(NAME_MIN)).flex().flex_col().child(name).children(
+                        about.map(|about| div().text_size(px(12.)).text_color(theme.muted).truncate().child(about)),
+                    ))
                     .when_some(git.filter(|s| *s != FileState::Ignored), |row, state| {
                         row.child(git_letter(state, &theme))
                     })

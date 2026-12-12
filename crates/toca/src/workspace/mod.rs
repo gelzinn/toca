@@ -12,9 +12,9 @@ use gpui::{App, Context, Entity, Focusable, Subscription, Window, actions, prelu
 use toca_core::places::{self, Places};
 
 use crate::{
+    bookmark_watch::Bookmarks,
     browser::Browser,
     icons,
-    bookmark_watch::Bookmarks,
     mount_watch::Mounts,
     shortcuts::{Dismissed, Shortcuts},
 };

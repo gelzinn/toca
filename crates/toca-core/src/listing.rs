@@ -154,7 +154,9 @@ pub fn category(entry: &Entry, db: &MimeDb) -> &'static str {
 fn category_of(mime: Option<&str>, extension: Option<&str>, executable: bool) -> &'static str {
     // Subtitles are text to the type database, but they go with a video, not with code.
     const SUBTITLES: &[&str] = &["application/x-subrip", "text/vtt", "text/x-ssa", "text/x-microdvd"];
-    if mime.is_some_and(|mime| SUBTITLES.contains(&mime)) || matches!(extension, Some("srt" | "vtt" | "ass" | "ssa" | "sbv")) {
+    if mime.is_some_and(|mime| SUBTITLES.contains(&mime))
+        || matches!(extension, Some("srt" | "vtt" | "ass" | "ssa" | "sbv"))
+    {
         return "Subtitle";
     }
     let filtered = mime.and_then(filter_of).map(|filter| match filter {

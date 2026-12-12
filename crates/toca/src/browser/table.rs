@@ -121,8 +121,11 @@ impl Browser {
         // Results are in order of how well they match, which a click on a heading would undo.
         let results = self.results().is_some();
         let heading = |id: &'static str, label: &'static str, key: SortKey| {
-            let arrow = (sort.key == key && !results)
-                .then_some(if sort.descending { icons::SORT_DOWN } else { icons::SORT_UP });
+            let arrow = (sort.key == key && !results).then_some(if sort.descending {
+                icons::SORT_DOWN
+            } else {
+                icons::SORT_UP
+            });
             div()
                 .id(id)
                 .flex()

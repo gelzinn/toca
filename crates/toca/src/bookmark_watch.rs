@@ -30,9 +30,8 @@ pub fn start(cx: &mut App) {
     let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
     let watcher = RecommendedWatcher::new(
         move |event: notify::Result<notify::Event>| {
-            let touches = event.is_ok_and(|event| {
-                event.paths.iter().any(|path| file.starts_with(path) || path == &file)
-            });
+            let touches =
+                event.is_ok_and(|event| event.paths.iter().any(|path| file.starts_with(path) || path == &file));
             if touches {
                 let _ = tx.unbounded_send(());
             }

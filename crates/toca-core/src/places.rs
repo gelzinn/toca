@@ -116,7 +116,9 @@ impl Arrangement {
     pub fn order(self, folders: &[Place]) -> Vec<(Place, bool)> {
         self.0
             .iter()
-            .filter_map(|&(kind, shown)| folders.iter().find(|place| place.kind == kind).map(|place| (place.clone(), shown)))
+            .filter_map(|&(kind, shown)| {
+                folders.iter().find(|place| place.kind == kind).map(|place| (place.clone(), shown))
+            })
             .collect()
     }
 }
@@ -212,7 +214,8 @@ pub fn bookmarks_file() -> PathBuf {
 
 /// Whether `dir` is among the bookmarks.
 pub fn is_bookmarked(dir: &Path) -> bool {
-    fs::read_to_string(bookmarks_file()).is_ok_and(|text| text.lines().any(|line| bookmark_path(line).as_deref() == Some(dir)))
+    fs::read_to_string(bookmarks_file())
+        .is_ok_and(|text| text.lines().any(|line| bookmark_path(line).as_deref() == Some(dir)))
 }
 
 /// Adds `dir` at the end of the bookmarks; false when it's there already.
@@ -482,5 +485,4 @@ mod tests {
         assert_eq!(labels(arrangement), ["Trash", "Downloads", "Home"], "down, after it");
         assert_eq!(Arrangement::parse(""), Arrangement::default());
     }
-
 }

@@ -16,9 +16,9 @@ use std::{
 use futures::StreamExt;
 use gpui::{
     Anchor, AnyElement, App, ClickEvent, ClipboardItem, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
-    Hsla, KeyBinding, KeyDownEvent, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, ObjectFit, Pixels, Point, ScrollStrategy, SharedString, Stateful,
-    StyledImage, Subscription, Task, UniformList, UniformListScrollHandle, Window, actions, anchored, canvas, deferred,
-    div, img, prelude::*, px, relative, uniform_list,
+    Hsla, KeyBinding, KeyDownEvent, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, ObjectFit, Pixels, Point,
+    ScrollStrategy, SharedString, Stateful, StyledImage, Subscription, Task, UniformList, UniformListScrollHandle,
+    Window, actions, anchored, canvas, deferred, div, img, prelude::*, px, relative, uniform_list,
 };
 use jiff::Zoned;
 use notify::{EventKind, RecursiveMode, Watcher};
@@ -55,8 +55,8 @@ use crate::{
 mod address;
 mod band;
 mod bookmarks;
-mod drag;
 mod computer;
+mod drag;
 mod files;
 mod find;
 mod folder_sizes;
@@ -162,7 +162,9 @@ pub enum BrowserEvent {
 
 pub use self::{
     drag::{DragChip, FileDrag},
-    picker::Picking, question::bind_keys as bind_question_keys};
+    picker::Picking,
+    question::bind_keys as bind_question_keys,
+};
 
 /// Where a view can be: a folder, or the Computer view listing the drives.
 #[derive(Clone, Debug, PartialEq, Eq)]

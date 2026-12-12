@@ -104,12 +104,11 @@ impl Render for ContextMenu {
                         .items_center()
                         .gap_2()
                         .when(any_checks, |row| {
-                            row.child(
-                                div()
-                                    .w(px(12.))
-                                    .flex_shrink_0()
-                                    .child(if *checked == Some(true) { icons::CHECK } else { "" }),
-                            )
+                            row.child(div().w(px(12.)).flex_shrink_0().child(if *checked == Some(true) {
+                                icons::CHECK
+                            } else {
+                                ""
+                            }))
                         })
                         .child(label.clone()),
                 )

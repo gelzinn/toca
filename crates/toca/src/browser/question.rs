@@ -126,8 +126,5 @@ impl Browser {
 
 pub fn bind_keys(cx: &mut App) {
     let context = Some("Question");
-    cx.bind_keys([
-        KeyBinding::new("enter", QuestionYes, context),
-        KeyBinding::new("escape", QuestionNo, context),
-    ]);
+    cx.bind_keys([KeyBinding::new("enter", QuestionYes, context), KeyBinding::new("escape", QuestionNo, context)]);
 }

@@ -10,9 +10,9 @@ use std::{
     time::Duration,
 };
 
+use crate::clipboard;
 use futures::StreamExt;
 use gpui::{App, AppContext, ClipboardItem, Context, Entity, EventEmitter, Global, SharedString, Task};
-use crate::clipboard;
 use toca_core::{
     fmt,
     ops::{self, Done, Mode, Partial, Progress, Undo},

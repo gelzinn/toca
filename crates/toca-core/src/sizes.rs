@@ -124,7 +124,13 @@ impl Walk<'_> {
 /// Counts `folders` one at a time, handing each total to `done`, but first only up to `limit`
 /// entries of each: the small ones are all counted then, and only after them the large ones,
 /// in full. For a spinning disk, which reads one folder at a time.
-fn small_first(folders: Vec<PathBuf>, stop: &AtomicBool, limit: u64, keep: &Keep<'_>, done: &(dyn Fn(PathBuf, u64) + Sync)) {
+fn small_first(
+    folders: Vec<PathBuf>,
+    stop: &AtomicBool,
+    limit: u64,
+    keep: &Keep<'_>,
+    done: &(dyn Fn(PathBuf, u64) + Sync),
+) {
     let mut large = Vec::new();
     for folder in folders {
         match count(&folder, stop, limit, keep) {

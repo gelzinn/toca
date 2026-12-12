@@ -5,7 +5,13 @@ use super::{menus::MenuBuilder, *};
 impl Browser {
     /// The menu for a place in the sidebar: the place in a new tab, its path, and taking it out
     /// of the sidebar, as the section it's in allows.
-    pub fn open_place_menu(&mut self, place: Place, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn open_place_menu(
+        &mut self,
+        place: Place,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let mut menu = MenuBuilder::default();
         let path = place.path.clone();
         menu.entry("Open in New Tab", Some("Ctrl+Click"), move |_, _, cx| {

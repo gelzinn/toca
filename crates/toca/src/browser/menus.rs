@@ -30,7 +30,12 @@ impl MenuBuilder {
         hint: Option<&'static str>,
         action: impl Fn(&mut Browser, &mut Window, &mut Context<Browser>) + 'static,
     ) {
-        self.items.push(MenuItem::Entry { label: label.into(), hint: hint.map(Into::into), checked: None, enabled: true });
+        self.items.push(MenuItem::Entry {
+            label: label.into(),
+            hint: hint.map(Into::into),
+            checked: None,
+            enabled: true,
+        });
         self.actions.push(Some(Rc::new(action)));
     }
 

@@ -3,7 +3,11 @@
 //! as the picture into anything that takes one. GPUI puts only text on the clipboard, so these
 //! are served from a thread of their own, through the compositor's data-control protocol.
 
-use std::{fs, io::Cursor, path::{Path, PathBuf}};
+use std::{
+    fs,
+    io::Cursor,
+    path::{Path, PathBuf},
+};
 
 use toca_core::{ops::Mode, thumbnails};
 use wl_clipboard_rs::copy::{MimeSource, MimeType, Options, Source};
@@ -83,7 +87,8 @@ mod tests {
     fn offers_files_as_file_managers_take_them() {
         let paths = vec![PathBuf::from("/tmp/a b.txt"), PathBuf::from("/tmp/c.png")];
         let forms = forms(Mode::Move, &paths, "/tmp/a b.txt\n/tmp/c.png");
-        let get = |mime: &str| forms.iter().find(|(m, _)| m == mime).map(|(_, b)| String::from_utf8_lossy(b).into_owned());
+        let get =
+            |mime: &str| forms.iter().find(|(m, _)| m == mime).map(|(_, b)| String::from_utf8_lossy(b).into_owned());
         assert_eq!(forms[0].0, "text/plain;charset=utf-8");
         assert_eq!(get("text/uri-list").unwrap(), "file:///tmp/a%20b.txt\r\nfile:///tmp/c.png\r\n");
         assert_eq!(get("x-special/gnome-copied-files").unwrap(), "cut\nfile:///tmp/a%20b.txt\nfile:///tmp/c.png");
@@ -96,7 +101,9 @@ mod tests {
     fn offers_a_picture_on_its_own_as_a_png() {
         let dir = tempfile::tempdir().unwrap();
         let jpg = dir.path().join("foto.JPG");
-        image::RgbImage::from_pixel(4, 3, image::Rgb([200, 10, 10])).save_with_format(&jpg, image::ImageFormat::Jpeg).unwrap();
+        image::RgbImage::from_pixel(4, 3, image::Rgb([200, 10, 10]))
+            .save_with_format(&jpg, image::ImageFormat::Jpeg)
+            .unwrap();
         let forms = picture(&[jpg.clone()]);
         let types: Vec<&str> = forms.iter().map(|(m, _)| m.as_str()).collect();
         assert_eq!(types, ["image/jpeg", "image/png"]);

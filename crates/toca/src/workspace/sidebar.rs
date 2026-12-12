@@ -112,26 +112,22 @@ impl Workspace {
         // Folders dragged from the list go in Bookmarks, which shows even empty to take them;
         // Places shows with all its folders hidden, as its heading's menu brings them back.
         let takes_drops = section == Section::Bookmarks;
-        let heading = div()
-            .id(title)
-            .px_3()
-            .pt_3()
-            .pb_1()
-            .text_size(px(11.))
-            .text_color(theme.muted)
-            .child(title)
-            .when(section == Section::Places, |heading| {
-                heading.on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(|this, event: &MouseDownEvent, window, cx| {
-                        let folders = layout::saved(cx).places.order(&this.places.folders);
-                        let at = event.position;
-                        cx.stop_propagation();
-                        this.active_browser()
-                            .update(cx, |browser, cx| browser.open_places_menu(folders, at, window, cx));
-                    }),
-                )
-            });
+        let heading =
+            div().id(title).px_3().pt_3().pb_1().text_size(px(11.)).text_color(theme.muted).child(title).when(
+                section == Section::Places,
+                |heading| {
+                    heading.on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                            let folders = layout::saved(cx).places.order(&this.places.folders);
+                            let at = event.position;
+                            cx.stop_propagation();
+                            this.active_browser()
+                                .update(cx, |browser, cx| browser.open_places_menu(folders, at, window, cx));
+                        }),
+                    )
+                },
+            );
         div()
             .flex()
             .flex_col()
@@ -214,7 +210,8 @@ impl Workspace {
                         cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                             let (place, at) = (menu_place.clone(), event.position);
                             cx.stop_propagation();
-                            this.active_browser().update(cx, |browser, cx| browser.open_place_menu(place, at, window, cx));
+                            this.active_browser()
+                                .update(cx, |browser, cx| browser.open_place_menu(place, at, window, cx));
                         }),
                     )
                     .child(
@@ -243,7 +240,8 @@ impl Workspace {
             .overflow_y_scroll()
             .child({
                 let arranged = layout::saved(cx).places.order(&self.places.folders);
-                let shown: Vec<Place> = arranged.into_iter().filter_map(|(place, shown)| shown.then_some(place)).collect();
+                let shown: Vec<Place> =
+                    arranged.into_iter().filter_map(|(place, shown)| shown.then_some(place)).collect();
                 self.render_section(Section::Places, &shown, current, None, cx)
             })
             .child(self.render_section(Section::Bookmarks, &self.places.bookmarks.clone(), current, None, cx))
