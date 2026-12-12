@@ -342,10 +342,12 @@ impl Browser {
     pub(super) fn open_sort_menu(&mut self, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let sort = layout::saved(cx).sort;
         let mut menu = MenuBuilder::default();
+        menu.heading("Sort By");
         for key in SortKey::ALL {
             menu.check(key.label(), sort.key == key, None, move |this, _, cx| this.change_sort(cx, |s| s.key = key));
         }
         menu.separator();
+        menu.heading("Order");
         menu.check("Ascending", !sort.descending, None, |this, _, cx| this.change_sort(cx, |s| s.descending = false));
         menu.check("Descending", sort.descending, None, |this, _, cx| this.change_sort(cx, |s| s.descending = true));
         self.show_menu(menu, Self::below(position), Anchor::TopLeft, window, cx);
