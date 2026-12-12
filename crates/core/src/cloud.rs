@@ -225,15 +225,50 @@ pub fn holding(path: &std::path::Path) -> Option<(String, PathBuf)> {
     Some((mount.source.trim_end_matches(':').to_string(), mount.point.clone()))
 }
 
+/// The accounts as rclone last said, and when.
+static ACCOUNTS: LazyLock<Mutex<Option<(Instant, Vec<Remote>)>>> = LazyLock::new(Default::default);
+
 /// The account `name`, as its settings say. rclone is asked once a minute at most, however
 /// many files are changed in it.
 fn account(name: &str) -> Option<Remote> {
-    static ASKED: LazyLock<Mutex<Option<(Instant, Vec<Remote>)>>> = LazyLock::new(Default::default);
-    let mut asked = ASKED.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut asked = ACCOUNTS.lock().unwrap_or_else(PoisonError::into_inner);
     if asked.as_ref().is_none_or(|(at, _)| at.elapsed() > Duration::from_secs(60)) {
         *asked = Some((Instant::now(), remotes().unwrap_or_default()));
     }
     asked.as_ref()?.1.iter().find(|remote| remote.name == name).cloned()
+}
+
+/// Forgets what rclone said of the accounts, once its config changed.
+pub fn forget_accounts() {
+    *ACCOUNTS.lock().unwrap_or_else(PoisonError::into_inner) = None;
+}
+
+/// The accounts mounted to read only whose sign-in now lets toca change their files, or the
+/// other way round, with where each is mounted: signed in again since, they're to be mounted
+/// again as the sign-in allows.
+pub fn mounted_wrongly(remotes: &[Remote]) -> Vec<(Remote, PathBuf)> {
+    wrongly(&crate::mounts::Table::read(), remotes)
+}
+
+fn wrongly(table: &crate::mounts::Table, remotes: &[Remote]) -> Vec<(Remote, PathBuf)> {
+    table
+        .cloud()
+        .filter_map(|mount| {
+            let name = mount.source.strip_suffix(':')?;
+            let remote = remotes.iter().find(|remote| remote.name == name)?;
+            (mount.read_only != read_only(remote)).then(|| (remote.clone(), mount.point.clone()))
+        })
+        .collect()
+}
+
+/// Mounts `remote`, mounted at `point`, again, as its sign-in now allows. A file open in it, as
+/// a video playing, keeps it mounted as it was.
+pub fn remount(remote: &Remote, all: &[Remote], point: &Path) -> Result<PathBuf, &'static str> {
+    let unmounted = crate::drives::unmount_command(point).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    if !unmounted.is_ok_and(|status| status.success()) {
+        return Err("its folder is in use");
+    }
+    mount(remote, all)
 }
 
 /// Whether the account `name` keeps what's deleted from it.
@@ -666,6 +701,20 @@ mod tests {
         assert_eq!(explain(refused(), || None).to_string(), refused().to_string());
         let missing = explain(io::Error::from(io::ErrorKind::NotFound), || unreachable!());
         assert_eq!(missing.kind(), io::ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn finds_the_accounts_mounted_otherwise_than_their_sign_in_allows() {
+        let mountinfo = "\
+90 22 0:91 / /run/user/1000/toca/cloud/Google\\040Drive ro,nosuid,nodev - fuse.rclone gdrive: ro
+91 22 0:92 / /run/user/1000/toca/cloud/OneDrive rw,nosuid,nodev - fuse.rclone fotos: rw";
+        let table = crate::mounts::Table::parse(mountinfo);
+        let onedrive = Remote { name: "fotos".into(), kind: "onedrive".into(), ..drive(None) };
+        let changing = Remote { name: "gdrive".into(), ..drive(Some("drive")) };
+        let wrong = wrongly(&table, &[changing.clone(), onedrive.clone()]);
+        assert_eq!(wrong, vec![(changing, PathBuf::from("/run/user/1000/toca/cloud/Google Drive"))]);
+        let seeing = Remote { name: "gdrive".into(), ..drive(Some("drive.readonly")) };
+        assert!(wrongly(&table, &[seeing, onedrive]).is_empty());
     }
 
     #[test]

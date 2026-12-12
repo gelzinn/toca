@@ -16,7 +16,7 @@ use gpui::{
     App, AppContext, Bounds, Context, EventEmitter, FocusHandle, Focusable, Image, ImageFormat, KeyBinding, Pixels,
     ScrollHandle, SharedString, Window, actions, canvas, div, img, point, prelude::*, px,
 };
-use notify::{RecommendedWatcher, RecursiveMode, Watcher};
+use notify::RecommendedWatcher;
 use toca_core::{
     address,
     cloud::{self, Rclone, Remote, Status},
@@ -30,7 +30,7 @@ use toca_core::{
 
 use crate::{
     cloud_mounts::{self, Known},
-    icons, layout,
+    file_watch, icons, layout,
     mount_watch::Mounts,
     prefs,
     theme::Theme,
@@ -311,29 +311,10 @@ impl SettingsPage {
 
     /// Looks for rclone again whenever `file` changes: its config, or where it's installed.
     fn follow(&mut self, file: PathBuf, cx: &mut Context<Self>) {
-        let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
-        let followed = file.clone();
-        let watcher = RecommendedWatcher::new(
-            move |event: notify::Result<notify::Event>| {
-                // rclone reads its config on every run, the checks' too: only a change counts.
-                let touches = event.is_ok_and(|event| {
-                    changes(&event.kind)
-                        && event.paths.iter().any(|path| path == &followed || followed.starts_with(path))
-                });
-                if touches {
-                    let _ = tx.unbounded_send(());
-                }
-            },
-            notify::Config::default(),
-        );
-        let mut watcher = match watcher {
-            Ok(watcher) => watcher,
-            Err(error) => return log::warn!("not following rclone: {error}"),
+        let (watcher, mut rx) = match file_watch::follow(&file) {
+            Ok(following) => following,
+            Err(error) => return log::warn!("not following {}: {error}", file.display()),
         };
-        let Some(dir) = file.ancestors().skip(1).find(|dir| dir.is_dir()) else { return };
-        if let Err(error) = watcher.watch(dir, RecursiveMode::NonRecursive) {
-            return log::warn!("not following {}: {error}", file.display());
-        }
         self.cloud.watch = Some((file, watcher));
         cx.spawn(async move |this, cx| {
             while rx.next().await.is_some() {
@@ -628,16 +609,6 @@ impl SettingsPage {
 }
 
 /// Whether a file event is the file changing, as against being read.
-fn changes(kind: &notify::EventKind) -> bool {
-    use notify::event::{AccessKind, AccessMode, EventKind, ModifyKind};
-    match kind {
-        EventKind::Create(_) | EventKind::Remove(_) => true,
-        EventKind::Modify(ModifyKind::Data(_) | ModifyKind::Name(_) | ModifyKind::Any) => true,
-        EventKind::Access(AccessKind::Close(AccessMode::Write)) => true,
-        _ => false,
-    }
-}
-
 /// Where a place is, as a path under home reads.
 fn homely(place: &Place) -> SharedString {
     address::homely(&place.path, &places::home()).into()

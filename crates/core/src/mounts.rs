@@ -13,6 +13,8 @@ pub(crate) struct Mount {
     pub point: PathBuf,
     pub source: String,
     pub fs_type: String,
+    /// Mounted to be read only.
+    pub read_only: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -45,7 +47,9 @@ impl Table {
             .lines()
             .filter_map(|line| {
                 let (mount, rest) = line.split_once(" - ")?;
-                let point = mount.split(' ').nth(4)?;
+                let mut fields = mount.split(' ').skip(4);
+                let point = fields.next()?;
+                let read_only = fields.next()?.split(',').any(|option| option == "ro");
                 let mut rest = rest.split(' ');
                 let fs_type = rest.next()?;
                 let source = rest.next()?;
@@ -53,6 +57,7 @@ impl Table {
                     point: path_from_bytes(decode_escapes(point, b'\\', 3, 8)),
                     source: String::from_utf8_lossy(&decode_escapes(source, b'\\', 3, 8)).into_owned(),
                     fs_type: fs_type.to_string(),
+                    read_only,
                 })
             })
             .collect();
@@ -111,7 +116,17 @@ mod tests {
 40 22 254:0 /@home /home rw,relatime shared:2 - btrfs /dev/mapper/root rw
 61 22 8:34 / /run/media/me/My\\040Disk rw,relatime shared:3 - ntfs3 /dev/sdc2 rw
 62 61 0:60 / /run/media/me/My\\040Disk/inside rw,relatime shared:4 - tmpfs tmpfs rw
-63 22 8:49 / /run/media/me/Old rw,relatime shared:5 - fuseblk /dev/sdd1 rw";
+63 22 8:49 / /run/media/me/Old rw,relatime shared:5 - fuseblk /dev/sdd1 rw
+64 22 0:91 / /run/user/1000/toca/cloud/Google\\040Drive ro,nosuid,nodev - fuse.rclone gdrive: ro,user_id=1000";
+
+    #[test]
+    fn knows_a_mount_that_reads_only() {
+        let table = Table::parse(MOUNTINFO);
+        let drive = table.cloud().next().unwrap();
+        assert_eq!(drive.point, Path::new("/run/user/1000/toca/cloud/Google Drive"));
+        assert!(drive.read_only);
+        assert!(!table.at(Path::new("/home/me")).unwrap().read_only);
+    }
 
     #[test]
     fn finds_the_mount_behind_a_path() {

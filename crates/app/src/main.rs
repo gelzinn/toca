@@ -9,6 +9,7 @@ mod context_menu;
 mod desktop_watch;
 mod dev_tools;
 mod file_ops;
+mod file_watch;
 mod icons;
 mod ink;
 mod layout;

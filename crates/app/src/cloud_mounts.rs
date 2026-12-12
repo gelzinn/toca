@@ -2,7 +2,9 @@
 //! sign-in works, and stays mounted after toca closes, as the desktop's own online accounts do.
 //! What's learned of the accounts on the way is kept, for the Settings page to open on and for
 //! the sidebar and the Computer view to mark an account that's in trouble; while one is, it's
-//! asked again every minute, so the mark goes once it's fine.
+//! asked again every minute, so the mark goes once it's fine. rclone's config is followed: an
+//! account signed in again with leave to change files, or only to see them, is mounted again
+//! to match.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -11,7 +13,8 @@ use std::{
     time::Duration,
 };
 
-use gpui::{App, AppContext, Global, Task};
+use futures::StreamExt;
+use gpui::{App, AppContext, AsyncApp, Global, Task};
 use toca_core::{
     cloud::{self, Rclone, Remote, Status},
     drives::{self, Measured, Space},
@@ -20,6 +23,9 @@ use toca_core::{
 
 /// How long an account in trouble is left before it's asked again.
 const RETRY: Duration = Duration::from_secs(60);
+
+/// rclone writes its config in a few goes; one look covers them.
+const SETTLE: Duration = Duration::from_millis(300);
 
 /// What toca last learned of rclone and its accounts: the Settings page opens on it, rather than
 /// on a blank that fills in and pushes the page down.
@@ -49,6 +55,10 @@ pub fn start(cx: &mut App) {
         let found = cx.background_spawn(async { cloud::find() }).await;
         cx.update(|cx| cx.global_mut::<Known>().rclone = Some(found.clone()));
         let Some(rclone) = found else { return };
+        if let Some(config) = rclone.config.clone() {
+            cx.update(|cx| follow_config(config, cx));
+        }
+        remount_changed(rclone.remotes.clone(), cx).await;
         let sidebar = Sidebar::load();
         for remote in rclone.remotes.clone() {
             let mounted = rclone.mounted.get(&remote.name).cloned();
@@ -195,6 +205,37 @@ fn retry(cx: &mut App) {
         }
     })
     .detach();
+}
+
+/// Follows rclone's config, `file`, mounting again the accounts signed in again otherwise.
+fn follow_config(file: PathBuf, cx: &mut App) {
+    let (watcher, mut changed) = match crate::file_watch::follow(&file) {
+        Ok(following) => following,
+        Err(error) => return log::warn!("not following {}: {error}", file.display()),
+    };
+    cx.spawn(async move |cx| {
+        let _watcher = watcher;
+        while changed.next().await.is_some() {
+            cx.background_executor().timer(SETTLE).await;
+            while changed.try_recv().is_ok() {}
+            cloud::forget_accounts();
+            if let Some(remotes) = cx.background_spawn(async { cloud::remotes() }).await {
+                remount_changed(remotes, cx).await;
+            }
+        }
+    })
+    .detach();
+}
+
+/// Mounts again, as their sign-in now allows, the accounts mounted to read only that may now
+/// change files, or the other way round.
+async fn remount_changed(remotes: Vec<Remote>, cx: &mut AsyncApp) {
+    let all = remotes.clone();
+    let changed = cx.background_spawn(async move { cloud::mounted_wrongly(&all) }).await;
+    for (remote, point) in changed {
+        let all = remotes.clone();
+        cx.background_spawn(async move { report(&remote, cloud::remount(&remote, &all, &point).map(drop)) }).await;
+    }
 }
 
 /// Mounts `remote` off the window's thread: why it didn't, when it didn't.

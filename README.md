@@ -201,6 +201,8 @@ tabs; holding the gear down opens a quick menu of them instead.
   A file opened there is brought down first, with how far that's got in the status bar and
   Esc to stop it: all of it, or for a video or a song only its start and end, enough for the
   player to begin.
+  An account signed in again with leave to change files, or only to see them, is mounted again
+  to match.
   An account in trouble, one that stopped answering or that the service is turning away, gets
   a red dot in the sidebar and in Computer, which says what's wrong; it's asked again every
   minute, and the dot goes once it's fine.

@@ -380,6 +380,9 @@ impl Browser {
                 cx.observe_global::<Mounts>(|this, cx| {
                     if this.computer.is_some() {
                         this.load_drives(cx);
+                    } else if this.search.is_none() && this.dir.starts_with(toca_core::cloud::mount_root()) {
+                        // An account mounted again, as its sign-in changed, shows what it has.
+                        this.reload(cx);
                     }
                 }),
                 cx.observe_global::<cloud_mounts::Known>(|this, cx| {
