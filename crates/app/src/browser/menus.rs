@@ -101,6 +101,21 @@ impl MenuBuilder {
         self.actions.push(None);
     }
 
+    /// The entries `add` puts in, as a block of their own between separators; nothing when it
+    /// adds none.
+    pub(super) fn block(&mut self, add: impl FnOnce(&mut Self)) {
+        let before = self.items.len();
+        add(self);
+        if self.items.len() == before {
+            return;
+        }
+        if before > 0 && matches!(self.items[before - 1], MenuItem::Entry { .. }) {
+            self.items.insert(before, MenuItem::Separator);
+            self.actions.insert(before, None);
+        }
+        self.separator();
+    }
+
     pub(super) fn separator(&mut self) {
         if self.items.last().is_some_and(|i| matches!(i, MenuItem::Entry { .. })) {
             self.items.push(MenuItem::Separator);

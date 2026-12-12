@@ -222,7 +222,8 @@ tabs; holding the gear down opens a quick menu of them instead.
   instance: a copy goes there at once, then what's new or changed every 15 minutes, through a
   timer of your own systemd, so it goes on while toca is closed. What's deleted on the computer
   stays in the account. Settings lists the kept folders with when each was last sent, or why it
-  couldn't be, in red, and the folder's status bar says so too.
+  couldn't be, in red, and the folder's status bar says so too. The menu of a kept folder, and
+  of any folder inside it, sends it now or stops keeping it.
 - **The sidebar**: switch each folder of Places, each bookmark and each drive on or off, and
   whether it lists the drives that aren't mounted.
 

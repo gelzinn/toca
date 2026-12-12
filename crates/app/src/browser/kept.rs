@@ -11,12 +11,24 @@ use crate::keeping;
 impl Browser {
     /// One "Keep in" entry for each account `folder` can be kept in, or, once it's kept,
     /// entries to send it now and to stop keeping it.
+    /// They're a block of their own in the menu.
     pub(super) fn keep_entries(menu: &mut MenuBuilder, folder: PathBuf, cx: &App) {
-        if let Some((kept, _)) = keeping::of(&folder, cx) {
+        menu.block(|menu| Self::keep_block(menu, folder, cx));
+    }
+
+    fn keep_block(menu: &mut MenuBuilder, folder: PathBuf, cx: &App) {
+        // A folder inside a kept one names the kept folder the entries are for.
+        if let Some(kept) = keeping::holding(&folder, cx) {
             let service = kept.service.clone();
+            let named = match kept.folder == folder {
+                true => String::new(),
+                false => kept.folder.file_name().map(|name| format!("{} ", name.to_string_lossy())).unwrap_or_default(),
+            };
             let sending = kept.clone();
-            menu.entry(format!("Send to {service} Now"), None, move |this, _, cx| this.send_kept(sending.clone(), cx));
-            menu.entry(format!("Stop Keeping in {service}"), None, move |this, _, cx| {
+            menu.entry(format!("Send {named}to {service} Now"), None, move |this, _, cx| {
+                this.send_kept(sending.clone(), cx)
+            });
+            menu.entry(format!("Stop Keeping {named}in {service}"), None, move |this, _, cx| {
                 this.stop_keeping(kept.clone(), cx)
             });
             return;

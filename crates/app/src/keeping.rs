@@ -59,6 +59,12 @@ fn follow(path: PathBuf, dir: bool, cx: &mut App) {
     .detach();
 }
 
+/// The kept folder `folder` is, or is in.
+pub fn holding(folder: &Path, cx: &App) -> Option<Kept> {
+    let keeping = cx.try_global::<Keeping>()?;
+    keeping.kept.iter().find(|kept| folder.starts_with(&kept.folder)).cloned()
+}
+
 /// The kept folder `folder` is, and what its runs did, if it's one.
 pub fn of(folder: &Path, cx: &App) -> Option<(Kept, Report)> {
     let keeping = cx.try_global::<Keeping>()?;
