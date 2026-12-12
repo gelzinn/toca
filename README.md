@@ -38,7 +38,9 @@ sidebar of places, driven from the keyboard, following the desktop's theme as it
   sizes, counted through every folder inside in the background, all folders at once, and
   remembered, so a folder shows its last size the moment it's listed while it's counted again
   (off until asked for), and git's state for files.
-- **Careful with files.** Deleting goes to the trash other file managers restore from. A
+- **Careful with files.** Deleting goes to the trash other file managers restore from; only
+  Delete inside the trash, or Shift+Delete, deletes for good, and both ask first, except
+  Shift+Delete in the trash, which is the answer already. A
   copy never replaces a file, a stopped copy leaves nothing half-written behind, and Ctrl+Z
   takes back a trash, rename, new folder, copy or move.
 - **The desktop's open and save dialogs.** Through xdg-desktop-portal, toca can be the dialog
@@ -69,7 +71,8 @@ sidebar of places, driven from the keyboard, following the desktop's theme as it
 | Ctrl+click, Shift+click | Add one to the selection, or select from the last one clicked |
 | Shift+arrows, Shift+Home, Shift+End, Ctrl+A | Select several from the keyboard, or all |
 | F2 | Rename |
-| Delete | Move to the trash |
+| Delete | Move to the trash; in the trash, delete for good, after asking |
+| Shift+Delete | Delete for good: asks first, except in the trash |
 | Ctrl+X, Ctrl+C, Ctrl+V | Cut, copy, paste |
 | Ctrl+Z | Undo |
 | Ctrl+Shift+N | New folder |

@@ -175,10 +175,8 @@ impl Render for Browser {
             .on_action(cx.listener(|this, _: &OpenTerminal, _, cx| this.open_terminal(this.dir.clone(), cx)))
             .on_action(cx.listener(|this, _: &OpenInEditor, _, cx| this.open_in_editor(cx)))
             .on_action(cx.listener(|this, _: &OpenMenu, window, cx| this.open_menu_from_keys(window, cx)))
-            .on_action(cx.listener(|this, _: &MoveToTrash, _, cx| {
-                let paths = this.selected_paths();
-                this.trash(paths, cx);
-            }))
+            .on_action(cx.listener(|this, _: &MoveToTrash, window, cx| this.delete_selected(false, window, cx)))
+            .on_action(cx.listener(|this, _: &DeleteForever, window, cx| this.delete_selected(true, window, cx)))
             .on_action(cx.listener(|this, _: &Rename, window, cx| {
                 // A name is for one file: with several selected, there's no telling which.
                 if let [path] = this.selected_paths().as_slice() {
@@ -217,6 +215,7 @@ impl Render for Browser {
             }))
             .on_action(cx.listener(|this, _: &Reveal, _, cx| this.reveal_selected(cx)))
             .on_action(cx.listener(|this, _: &TogglePreview, _, cx| this.toggle_preview(cx)))
+            .relative()
             .size_full()
             .flex()
             .flex_col()
@@ -277,5 +276,6 @@ impl Render for Browser {
                     .with_priority(1),
                 )
             })
+            .children(self.render_question(cx))
     }
 }

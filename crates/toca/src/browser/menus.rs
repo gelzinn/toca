@@ -168,14 +168,19 @@ impl Browser {
                     let dir = entry.path.clone();
                     menu.entry("Paste Into Folder", None, move |this, _, cx| this.paste_into(dir.clone(), cx));
                 }
+                menu.separator();
                 if changeable {
-                    menu.separator();
                     let path = entry.path.clone();
                     menu.entry("Rename…", Some("F2"), move |this, window, cx| {
                         this.start_rename(path.clone(), window, cx)
                     });
                     let path = entry.path.clone();
                     menu.entry("Move to Trash", Some("Delete"), move |this, _, cx| this.trash(vec![path.clone()], cx));
+                } else {
+                    let path = entry.path.clone();
+                    menu.entry("Delete Forever…", Some("Delete"), move |this, window, cx| {
+                        this.ask_delete_forever(vec![path.clone()], window, cx)
+                    });
                 }
                 menu.separator();
                 let path = entry.path.display().to_string();
@@ -240,10 +245,15 @@ impl Browser {
         }
         let copied = paths.clone();
         menu.entry("Copy", Some("Ctrl+C"), move |this, _, cx| this.put_on_clipboard(Mode::Copy, copied.clone(), cx));
+        menu.separator();
         if changeable {
-            menu.separator();
             let paths = paths.clone();
             menu.entry("Move to Trash", Some("Delete"), move |this, _, cx| this.trash(paths.clone(), cx));
+        } else {
+            let paths = paths.clone();
+            menu.entry("Delete Forever…", Some("Delete"), move |this, window, cx| {
+                this.ask_delete_forever(paths.clone(), window, cx)
+            });
         }
         menu.separator();
         menu.entry("Copy Paths", Some("Ctrl+Shift+C"), |this, _, cx| this.copy_paths(cx));

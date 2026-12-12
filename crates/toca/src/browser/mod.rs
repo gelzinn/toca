@@ -16,7 +16,7 @@ use std::{
 use futures::StreamExt;
 use gpui::{
     Anchor, AnyElement, App, ClickEvent, ClipboardItem, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
-    Hsla, KeyDownEvent, MouseButton, MouseDownEvent, ObjectFit, Pixels, Point, ScrollStrategy, SharedString, Stateful,
+    Hsla, KeyBinding, KeyDownEvent, MouseButton, MouseDownEvent, ObjectFit, Pixels, Point, ScrollStrategy, SharedString, Stateful,
     StyledImage, Subscription, Task, UniformList, UniformListScrollHandle, Window, actions, anchored, canvas, deferred,
     div, img, prelude::*, px, relative, uniform_list,
 };
@@ -64,6 +64,7 @@ mod menus;
 mod navigation;
 mod picker;
 mod preview;
+mod question;
 mod render;
 mod repo;
 mod selection;
@@ -81,6 +82,7 @@ use self::{
     items::icon_column,
     list::LIST_ICON,
     menus::Menu,
+    question::Question,
     repo::git_color,
     table::{NAME_MIN, git_letter},
     view::{GRID_EXTRA, GRID_ICON, GRID_TILE, LIST_HEIGHT, ROW_HEIGHT},
@@ -127,6 +129,7 @@ actions!(
         CopyPath,
         OpenMenu,
         MoveToTrash,
+        DeleteForever,
         Rename,
         CutFiles,
         CopyFiles,
@@ -146,7 +149,7 @@ pub enum BrowserEvent {
     Selected(PathBuf),
 }
 
-pub use self::picker::Picking;
+pub use self::{picker::Picking, question::bind_keys as bind_question_keys};
 
 /// Where a view can be: a folder, or the Computer view listing the drives.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -227,6 +230,8 @@ pub struct Browser {
     ops: Entity<FileOps>,
     _ops: [gpui::Subscription; 2],
     renaming: Option<Renaming>,
+    /// Asking before deleting for good.
+    question: Option<Question>,
     location_edit: Option<LocationEdit>,
     /// How wide the path's row was when last drawn, to know how many steps fit in it.
     crumbs_width: Rc<Cell<f32>>,
@@ -295,6 +300,7 @@ impl Browser {
             ],
             ops,
             renaming: None,
+            question: None,
             location_edit: None,
             crumbs_width: Rc::default(),
             list_width: Rc::default(),

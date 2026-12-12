@@ -303,6 +303,38 @@ impl FileOps {
         .detach();
     }
 
+    /// Deletes for good, after the window has asked: nothing to undo, and nothing in the trash.
+    pub fn delete_forever(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        if paths.is_empty() || self.busy {
+            return;
+        }
+        self.busy = true;
+        let work = cx.background_spawn(async move {
+            for (n, path) in paths.iter().enumerate() {
+                if let Err(e) = trash::delete_forever(path) {
+                    return (n, Some((name(path), e)), paths);
+                }
+            }
+            (paths.len(), None, paths)
+        });
+        cx.spawn(async move |this, cx| {
+            let (deleted, error, paths) = work.await;
+            this.update(cx, |this, cx| {
+                this.busy = false;
+                let message = match error {
+                    Some((name, e)) => format!("Couldn't delete {name}: {e}"),
+                    None => format!("Deleted {} for good", items(&paths)),
+                };
+                if deleted > 0 {
+                    cx.emit(OpsEvent::Changed);
+                }
+                this.tell(message, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     pub fn rename(&mut self, path: &Path, new_name: &str, cx: &mut Context<Self>) -> Result<PathBuf, String> {
         let renamed = ops::rename(path, new_name.trim()).map_err(|e| e.to_string())?;
         if renamed != path {

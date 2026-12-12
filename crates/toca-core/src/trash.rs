@@ -1,5 +1,5 @@
 //! The freedesktop trash, the one file managers share: what toca deletes can be restored from
-//! any of them, and nothing is ever deleted for good.
+//! any of them. Only [`delete_forever`], which the window asks about first, deletes for good.
 
 use std::{
     fs,
@@ -142,6 +142,31 @@ pub fn restore(trashed: &Trashed) -> io::Result<()> {
     Ok(())
 }
 
+/// Deletes `path` for good, a folder with all it holds. A link is removed, not what it points
+/// to. Something straight in a trash takes its note of where it came from with it, so the trash
+/// doesn't list what it no longer holds.
+pub fn delete_forever(path: &Path) -> io::Result<()> {
+    let metadata = fs::symlink_metadata(path)?;
+    if metadata.is_dir() {
+        fs::remove_dir_all(path)?;
+    } else {
+        fs::remove_file(path)?;
+    }
+    if let (Some(files), Some(name)) = (path.parent(), path.file_name())
+        && files.file_name().is_some_and(|n| n == "files")
+        && is_in_trash(path)
+        && let Some(can) = files.parent()
+    {
+        let mut note = name.to_os_string();
+        note.push(".trashinfo");
+        match fs::remove_file(can.join("info").join(note)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// The folder at the top of the drive `path` is on: the highest ancestor still on `device`.
 fn mount_top(path: &Path, device: u64) -> PathBuf {
     let mut top = path.to_path_buf();
@@ -200,6 +225,37 @@ mod tests {
         restore(&trashed).unwrap();
         assert_eq!(fs::read_to_string(&file).unwrap(), "conteúdo");
         assert!(!trashed.info.exists() && !trashed.in_trash.exists());
+    }
+
+    #[test]
+    fn deletes_forever_with_the_note() {
+        let home = tempfile::tempdir().unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let trash = Trash::at(&home.path().join("Trash"));
+        trash.create().unwrap();
+        fs::create_dir_all(work.path().join("pasta/dentro")).unwrap();
+        fs::write(work.path().join("pasta/dentro/a.txt"), "a").unwrap();
+        fs::write(work.path().join("b.txt"), "b").unwrap();
+        let folder = trash.put(&work.path().join("pasta"), &now()).unwrap();
+        let file = trash.put(&work.path().join("b.txt"), &now()).unwrap();
+
+        // Inside a folder in the trash: only that file goes, and the folder's note stays.
+        delete_forever(&folder.in_trash.join("dentro/a.txt")).unwrap();
+        assert!(folder.in_trash.join("dentro").exists() && folder.info.exists());
+        delete_forever(&folder.in_trash).unwrap();
+        assert!(!folder.in_trash.exists() && !folder.info.exists());
+        delete_forever(&file.in_trash).unwrap();
+        assert!(!file.info.exists());
+
+        // Outside a trash, a link goes and what it points to stays.
+        let target = work.path().join("kept.txt");
+        fs::write(&target, "kept").unwrap();
+        std::os::unix::fs::symlink(&target, work.path().join("link")).unwrap();
+        delete_forever(&work.path().join("link")).unwrap();
+        assert!(target.exists());
+        delete_forever(&target).unwrap();
+        assert!(!target.exists());
+        assert!(delete_forever(&target).is_err(), "gone already");
     }
 
     #[test]
