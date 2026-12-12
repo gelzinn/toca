@@ -119,11 +119,11 @@ impl Browser {
             None
         };
         match thumb {
-            // A small thumbnail fills its square; a large one keeps the picture's shape.
-            Some(image) if side <= 20. => {
-                frame.child(img(image).size(px(side)).object_fit(ObjectFit::Cover).rounded(px(3.)))
+            // The whole picture fits its square, smaller where it's wider or taller than it.
+            Some(image) => {
+                let corner = if side <= 20. { 3. } else { 4. };
+                frame.child(img(image).size(px(side)).object_fit(ObjectFit::Contain).rounded(px(corner)))
             }
-            Some(image) => frame.child(img(image).size(px(side)).object_fit(ObjectFit::Contain).rounded(px(4.))),
             None => {
                 let (glyph, tint) = icons::entry_in(entry, theme, cx);
                 frame.text_color(tint).child(icons::glyph(glyph, icon_text(side, theme), theme))
