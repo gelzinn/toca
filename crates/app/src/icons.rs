@@ -194,14 +194,20 @@ fn brand(kind: &str) -> Option<Hsla> {
     Some(Rgba { r: f32::from(r) / 255., g: f32::from(g) / 255., b: f32::from(b) / 255., a: 1. }.into())
 }
 
-/// A cloud service's mark in its own colors, `size` high: Google Drive's logo, the others' glyphs
-/// in their color, and a plain cloud, in the color around it, for the rest.
+/// A cloud service's mark in its own colors, for icons of `size`: Google Drive's logo, the
+/// others' glyphs in their color, and a plain cloud, in the color around it, for the rest. Each
+/// is drawn as wide as a folder's icon, so a mark the font draws small doesn't look out of place
+/// beside the icons around it, nor the logo large.
 pub fn service_mark(kind: &str, size: Pixels, theme: &Theme) -> Div {
+    let width = theme.ink.get(FOLDER).width.clamp(0.6, 1.2);
     if kind == "drive" {
-        let logo = img(GOOGLE_DRIVE_LOGO.clone()).w(size * 1.15).h(size).object_fit(ObjectFit::Contain);
-        return div().flex().items_center().child(logo);
+        let logo = img(GOOGLE_DRIVE_LOGO.clone()).w(size * width).h(size * width * (78. / 87.3));
+        return div().flex().items_center().child(logo.object_fit(ObjectFit::Contain));
     }
-    let mark = glyph(service(kind), size, theme);
+    let glyph_char = service(kind);
+    let drawn = theme.ink.get(glyph_char).width;
+    let scale = if drawn > 0. { (width / drawn).clamp(1., 1.6) } else { 1. };
+    let mark = glyph(glyph_char, size * scale, theme).line_height(size);
     match brand(kind) {
         Some(color) => mark.text_color(color),
         None => mark,
