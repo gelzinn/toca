@@ -53,6 +53,7 @@ use crate::{
 };
 
 mod address;
+mod band;
 mod computer;
 mod files;
 mod find;
@@ -236,6 +237,8 @@ pub struct Browser {
     ops: Entity<FileOps>,
     _ops: [gpui::Subscription; 2],
     renaming: Option<Renaming>,
+    /// A box drawn with the mouse to select what it touches.
+    band: Option<band::Band>,
     /// Asking before deleting for good.
     question: Option<Question>,
     location_edit: Option<LocationEdit>,
@@ -306,6 +309,7 @@ impl Browser {
             ],
             ops,
             renaming: None,
+            band: None,
             question: None,
             location_edit: None,
             crumbs_width: Rc::default(),

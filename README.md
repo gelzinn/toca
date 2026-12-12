@@ -21,7 +21,8 @@ sidebar of places, driven from the keyboard, following the desktop's theme as it
   first by date; by type, folders come first. The window keeps the view, the columns, the
   icon size and the order for next time.
 - **Several at once.** Ctrl and a click adds a file to the selection or takes it out, Shift and
-  a click or an arrow selects everything from the last one clicked, and Ctrl+A selects the
+  a click or an arrow selects everything from the last one clicked, a drag over the list draws
+  a box that selects what it touches, adding to the selection with Ctrl, and Ctrl+A selects the
   whole folder. Delete, cut, copy, Copy Path and the right-click menu act on all of them; the
   status bar says how many and how much they hold, and Esc lets them go.
 - **An address bar.** Each step of the path is a button; a click anywhere else in the bar

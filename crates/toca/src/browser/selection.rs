@@ -108,8 +108,19 @@ impl Browser {
         self.anchor = self.selected_entry().map(|entry| entry.path.clone());
     }
 
-    /// Moves the selected row to `ix`, leaving what's picked as it is.
+    /// Moves the selected row to `ix`, leaving what's picked as it is, and scrolls to it.
     pub(super) fn place_cursor(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let count = self.row_count();
+        if count == 0 {
+            return;
+        }
+        let ix = ix.min(count - 1);
+        self.put_cursor(ix, cx);
+        self.scroll.scroll_to_item(ix / self.columns.max(1), ScrollStrategy::Nearest);
+    }
+
+    /// Moves the selected row to `ix` where the list is.
+    pub(super) fn put_cursor(&mut self, ix: usize, cx: &mut Context<Self>) {
         let count = self.row_count();
         if count == 0 {
             return;
@@ -123,7 +134,6 @@ impl Browser {
             }
             (None, None) => self.selected = Some(ix),
         }
-        self.scroll.scroll_to_item(ix / self.columns.max(1), ScrollStrategy::Nearest);
         if self.picking.is_some()
             && let Some(entry) = self.selected_entry().filter(|e| !e.is_dir())
         {
@@ -154,7 +164,7 @@ impl Browser {
 
     /// Whether `entry` can join a selection of several: anything in the file manager, and in a
     /// chooser what it picks, a folder when it picks folders and a file otherwise.
-    fn choosable(&self, entry: &Entry) -> bool {
+    pub(super) fn choosable(&self, entry: &Entry) -> bool {
         match &self.picking {
             None => true,
             Some(picking) => entry.is_dir() == picking.folders && self.pickable(entry),

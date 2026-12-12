@@ -9,6 +9,10 @@ impl Browser {
     /// shows the menu for it, or for all those selected when it's one of them.
     pub(super) fn item_events(item: Stateful<Div>, ix: usize, cx: &mut Context<Self>) -> Stateful<Div> {
         item.on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+            // A box drawn from this entry ends here; what it selected stays.
+            if this.drawing_band() {
+                return;
+            }
             // The list around the entry would take the click as one on its empty space.
             cx.stop_propagation();
             // While searching, the field keeps the keyboard, so typing goes on.
@@ -77,9 +81,10 @@ impl Browser {
     }
 
     /// The list around the entries, with its scrollbar over the right edge: a click on its
-    /// empty space lets go of the selection.
+    /// empty space lets go of the selection, and a drag draws a box that selects.
     pub(super) fn list_space(&self, list: UniformList, cx: &mut Context<Self>) -> AnyElement {
         let scrolled = self.scroll.0.borrow().base_handle.clone();
+        let theme = cx.global::<Theme>().clone();
         div()
             .id("list-space")
             .relative()
@@ -87,9 +92,16 @@ impl Browser {
             .min_h_0()
             .flex()
             .flex_col()
+            .overflow_hidden()
             .on_click(cx.listener(|this, _, _, cx| this.deselect(cx)))
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, _, _| this.press_band(event)))
+            .on_drag(band::BandDrag, |_, _, _, cx| cx.new(|_| band::Unseen))
+            .on_drag_move(cx.listener(|this, event, _, cx| this.drag_band(event, cx)))
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| this.release_band(cx)))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.release_band(cx)))
             .child(list.track_scroll(&self.scroll).flex_1().px_1().pb_1())
-            .child(self.scrollbar.render(&scrolled, cx.global::<Theme>().muted))
+            .children(self.render_band(&theme))
+            .child(self.scrollbar.render(&scrolled, theme.muted))
             .into_any_element()
     }
 

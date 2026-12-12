@@ -27,6 +27,7 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
         "Files",
         &[
             ("Ctrl+Click  Shift+Click", "Select several"),
+            ("Drag over the list", "Select with a box; Ctrl adds"),
             ("Shift+Arrows  Ctrl+A", "Select several, or all"),
             ("Ctrl+Arrows  Ctrl+Space", "Pick rows apart from each other"),
             ("Ctrl+Shift+I", "Invert the selection"),
