@@ -81,9 +81,9 @@ impl Columns {
         let words: Vec<&str> = value.split(',').map(str::trim).collect();
         let extension = Column::Extension.sort_key().word();
         let named = words.iter().any(|word| word.trim_start_matches('-') == extension);
-        let columns = Column::ALL.into_iter().filter(|column| {
-            words.contains(&column.sort_key().word()) || (*column == Column::Extension && !named)
-        });
+        let columns = Column::ALL
+            .into_iter()
+            .filter(|column| words.contains(&column.sort_key().word()) || (*column == Column::Extension && !named));
         Self(columns.fold(0, |bits, column| bits | column.bit()))
     }
 
@@ -116,6 +116,10 @@ impl View {
         }
     }
 
+    fn from_word(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|view| view.word() == word)
+    }
+
     fn word(self) -> &'static str {
         match self {
             View::List => "list",
@@ -130,6 +134,8 @@ pub struct Layout {
     pub sidebar: f32,
     pub preview: f32,
     pub view: View,
+    /// How the Computer view shows the drives, apart from the folders: tiles at first.
+    pub drives: View,
     pub zoom: u8,
     pub sort: Sort,
     pub thumbnails: bool,
@@ -146,6 +152,7 @@ impl Default for Layout {
             sidebar: SIDEBAR,
             preview: PREVIEW,
             view: View::default(),
+            drives: View::Grid,
             zoom: 1,
             sort: Sort::default(),
             thumbnails: true,
@@ -167,7 +174,8 @@ impl Layout {
             match key {
                 "sidebar" => layout.sidebar = width.map_or(layout.sidebar, clamp_sidebar),
                 "preview" => layout.preview = width.map_or(layout.preview, clamp_preview),
-                "view" => layout.view = View::ALL.into_iter().find(|v| v.word() == value).unwrap_or(layout.view),
+                "view" => layout.view = View::from_word(value).unwrap_or(layout.view),
+                "drives" => layout.drives = View::from_word(value).unwrap_or(layout.drives),
                 "zoom" => layout.zoom = value.parse::<u8>().map_or(layout.zoom, |z| z.min(ZOOM_MAX)),
                 "sort" => layout.sort.key = SortKey::from_word(value).unwrap_or(layout.sort.key),
                 "descending" => layout.sort.descending = flag(value).unwrap_or(layout.sort.descending),
@@ -183,11 +191,12 @@ impl Layout {
 
     pub fn to_text(self) -> String {
         format!(
-            "sidebar={}\npreview={}\nview={}\nzoom={}\nsort={}\ndescending={}\nthumbnails={}\ncolumns={}\nhidden={}\n\
-             places={}\n",
+            "sidebar={}\npreview={}\nview={}\ndrives={}\nzoom={}\nsort={}\ndescending={}\nthumbnails={}\ncolumns={}\n\
+             hidden={}\nplaces={}\n",
             self.sidebar.round(),
             self.preview.round(),
             self.view.word(),
+            self.drives.word(),
             self.zoom,
             self.sort.key.word(),
             self.sort.descending,
@@ -225,6 +234,7 @@ mod tests {
             sidebar: 260.,
             preview: 410.,
             view: View::Grid,
+            drives: View::Details,
             zoom: 2,
             sort: Sort { key: SortKey::Created, descending: true },
             thumbnails: false,

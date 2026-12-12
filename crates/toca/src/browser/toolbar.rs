@@ -116,12 +116,13 @@ impl Browser {
                         }),
                 )
             })
-            .when(self.computer.is_none(), |bar| bar.child(self.render_view_buttons(searching, cx)))
+            .child(self.render_view_buttons(searching, cx))
     }
 
     /// The buttons after the address bar and git's branch: the glass, which turns the address
     /// bar into a search under this folder and back; then how the list shows the folder: filter
-    /// and order, the three views, the preview, and the options for icons.
+    /// and order, the three views, the preview, and the options for icons. The Computer view
+    /// has only the views.
     pub(super) fn render_view_buttons(&self, searching: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<Theme>().clone();
         let window_layout = layout::get(cx);
@@ -142,8 +143,10 @@ impl Browser {
         };
         let divider = || div().w(px(1.)).h(px(16.)).mx_1().flex_shrink_0().bg(theme.border);
         let icon = |glyph| icons::glyph(glyph, theme.text_size, &theme);
+        let chosen = self.chosen_view(cx);
+        let folder = self.computer.is_none();
         let view_button = |id: &'static str, glyph: &'static str, view: View| {
-            button(id, saved.view == view)
+            button(id, chosen == view)
                 .on_click(cx.listener(move |this, _, _, cx| this.set_view(view, cx)))
                 .child(icon(glyph))
         };
@@ -154,37 +157,41 @@ impl Browser {
             .flex_shrink_0()
             .items_center()
             .gap_0p5()
-            .child(
-                button("toolbar-search", searching)
-                    .when(searching, |b| b.text_color(theme.accent))
-                    .on_click(cx.listener(|this, _, window, cx| this.toggle_search(window, cx)))
-                    .child(icon(icons::SEARCH)),
-            )
-            .child(divider())
-            .child(
-                menu_button(button("filter", filtered), "filter", Self::open_filter_menu, cx)
-                    .when(filtered, |b| b.text_color(theme.accent))
-                    .child(icon(icons::FILTER)),
-            )
-            .child({
-                let glyph = if saved.sort.descending { icons::SORTED_DOWN } else { icons::SORTED_UP };
-                menu_button(button("sort", false), "sort", Self::open_sort_menu, cx).child(icon(glyph))
+            .when(folder, |bar| {
+                bar.child(
+                    button("toolbar-search", searching)
+                        .when(searching, |b| b.text_color(theme.accent))
+                        .on_click(cx.listener(|this, _, window, cx| this.toggle_search(window, cx)))
+                        .child(icon(icons::SEARCH)),
+                )
+                .child(divider())
+                .child(
+                    menu_button(button("filter", filtered), "filter", Self::open_filter_menu, cx)
+                        .when(filtered, |b| b.text_color(theme.accent))
+                        .child(icon(icons::FILTER)),
+                )
+                .child({
+                    let glyph = if saved.sort.descending { icons::SORTED_DOWN } else { icons::SORTED_UP };
+                    menu_button(button("sort", false), "sort", Self::open_sort_menu, cx).child(icon(glyph))
+                })
+                .child(divider())
             })
-            .child(divider())
             .child(view_button("view-list", icons::VIEW_LIST, View::List))
             .child(view_button("view-details", icons::VIEW_DETAILS, View::Details))
             .child(view_button("view-grid", icons::VIEW_GRID, View::Grid))
-            .child(divider())
-            .child(
-                menu_button(button("view-options", false), "options", Self::open_options_menu, cx)
-                    .child(icon(icons::OPTIONS)),
-            )
-            // Last, over the pane it opens.
-            .child(
-                button("toolbar-preview", preview)
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_preview(cx)))
-                    .child(icon(icons::PREVIEW_PANE)),
-            )
+            .when(folder, |bar| {
+                bar.child(divider())
+                    .child(
+                        menu_button(button("view-options", false), "options", Self::open_options_menu, cx)
+                            .child(icon(icons::OPTIONS)),
+                    )
+                    // Last, over the pane it opens.
+                    .child(
+                        button("toolbar-preview", preview)
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_preview(cx)))
+                            .child(icon(icons::PREVIEW_PANE)),
+                    )
+            })
     }
 }
 
@@ -195,10 +202,10 @@ fn menu_button(
     open: fn(&mut Browser, Point<Pixels>, &mut Window, &mut Context<Browser>),
     cx: &Context<Browser>,
 ) -> Stateful<Div> {
-    button
-        .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, _| this.press_menu_button(trigger)))
-        .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+    button.on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, _| this.press_menu_button(trigger))).on_click(
+        cx.listener(move |this, event: &ClickEvent, window, cx| {
             let at = event.position();
             this.click_menu_button(trigger, |this, window, cx| open(this, at, window, cx), window, cx)
-        }))
+        }),
+    )
 }

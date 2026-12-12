@@ -17,10 +17,10 @@ impl Render for Browser {
         }
         let view = self.view(cx);
         let zoom = layout::saved(cx).zoom as usize;
-        let columns = if view == View::Grid && self.computer.is_none() {
-            ((self.list_width.get() - 8.) / GRID_TILE[zoom]).floor().max(1.) as usize
-        } else {
-            1
+        let columns = match view {
+            View::Grid if self.computer.is_some() => computer::tiles_per_row(self.list_width.get()),
+            View::Grid => ((self.list_width.get() - 8.) / GRID_TILE[zoom]).floor().max(1.) as usize,
+            _ => 1,
         };
         if columns != self.columns {
             self.columns = columns;

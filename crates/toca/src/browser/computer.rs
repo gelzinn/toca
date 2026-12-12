@@ -1,6 +1,55 @@
-//! The Computer view: every drive, with how full it is.
+//! The Computer view: every drive, with how full it is, as tiles, a list or a table.
 
 use super::*;
+
+/// A tile's width in the Grid view, the gap between tiles, and the space around them.
+const TILE: f32 = 320.;
+const TILE_GAP: f32 = 12.;
+const PAD: f32 = 16.;
+
+/// How many tiles a row of the Grid view holds in a list `width` wide, for the arrows to move
+/// between rows.
+pub(super) fn tiles_per_row(width: f32) -> usize {
+    ((width - 2. * PAD + TILE_GAP) / (TILE + TILE_GAP)).floor().max(1.) as usize
+}
+
+/// What's said about a drive, worked out once for whichever view shows it.
+struct About {
+    fraction: f32,
+    /// Its bar's color: nearly full is worth noticing from across the room, as on Windows.
+    bar: Hsla,
+    usage: String,
+    /// Its label, when the name isn't it already, and its filesystem.
+    details: String,
+}
+
+impl About {
+    fn of(drive: &Drive, theme: &Theme) -> Self {
+        let fraction = drive.space.map_or(0., |s| s.fraction());
+        let mut details = vec![drives::describe_fs(&drive.fs_type)];
+        if let Some(label) = drive.label.as_ref().filter(|l| **l != drive.name) {
+            details.insert(0, label.clone());
+        }
+        Self {
+            fraction,
+            bar: if fraction >= 0.9 { theme.error } else { theme.accent },
+            usage: match drive.space {
+                Some(space) => format!("{} free of {}", fmt::size(space.free), fmt::size(space.total)),
+                None => "Size unknown".to_string(),
+            },
+            details: details.join(" · "),
+        }
+    }
+
+    fn meter(&self, theme: &Theme) -> Div {
+        div()
+            .h(px(6.))
+            .w_full()
+            .rounded_full()
+            .bg(theme.border)
+            .child(div().h_full().w(relative(self.fraction)).rounded_full().bg(self.bar))
+    }
+}
 
 impl Browser {
     pub(super) fn render_computer(&self, computer: &Computer, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -16,34 +65,12 @@ impl Browser {
                 .child(text)
                 .into_any_element();
         }
-        let tiles = computer.drives.iter().enumerate().map(|(ix, drive)| {
+        let view = self.view(cx);
+        let drives = computer.drives.iter().enumerate().map(|(ix, drive)| {
             let selected = computer.selected == Some(ix);
-            let fraction = drive.space.map_or(0., |s| s.fraction());
-            // Nearly full is worth noticing from across the room, as on Windows.
-            let bar = if fraction >= 0.9 { theme.error } else { theme.accent };
-            let usage = match drive.space {
-                Some(space) => format!("{} free of {}", fmt::size(space.free), fmt::size(space.total)),
-                None => "Size unknown".to_string(),
-            };
-            let mut details = vec![drives::describe_fs(&drive.fs_type)];
-            if let Some(label) = drive.label.as_ref().filter(|l| **l != drive.name) {
-                details.insert(0, label.clone());
-            }
-            div()
-                .id(("drive", ix))
-                .w(px(320.))
-                .p_3()
-                .gap_3()
-                .flex()
-                .items_center()
-                .rounded(theme.radius.max(px(4.)))
-                .border_1()
-                .cursor_pointer()
-                .when(selected, |tile| tile.bg(theme.selection).border_color(theme.selection))
-                .when(!selected, |tile| {
-                    tile.bg(theme.surface).border_color(theme.border).hover(|tile| tile.bg(theme.hover))
-                })
-                .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+            let about = About::of(drive, &theme);
+            let item = div().id(("drive", ix)).cursor_pointer().on_click(cx.listener(
+                move |this, event: &ClickEvent, window, cx| {
                     cx.stop_propagation();
                     this.focus.focus(window, cx);
                     this.select(ix, cx);
@@ -52,66 +79,205 @@ impl Browser {
                     } else if event.click_count() >= 2 {
                         this.open_selected(cx);
                     }
-                }))
-                .child(
-                    div()
-                        .w(px(36.))
-                        .flex_shrink_0()
-                        .flex()
-                        .justify_center()
-                        .text_color(if selected { theme.accent } else { theme.muted })
-                        .child(icons::glyph(icons::drive(drive), px(30.), &theme)),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap_1p5()
-                        .child(
-                            div()
-                                .flex()
-                                .items_baseline()
-                                .justify_between()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .truncate()
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .child(drive.name.clone()),
-                                )
-                                .child(
-                                    div()
-                                        .flex_shrink_0()
-                                        .text_size(px(11.))
-                                        .text_color(theme.muted)
-                                        .child(details.join(" · ")),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .h(px(6.))
-                                .w_full()
-                                .rounded_full()
-                                .bg(theme.border)
-                                .child(div().h_full().w(relative(fraction)).rounded_full().bg(bar)),
-                        )
-                        .child(div().text_size(px(12.)).text_color(theme.muted).child(usage)),
-                )
+                },
+            ));
+            let glyph = |side: f32| {
+                div()
+                    .flex_shrink_0()
+                    .flex()
+                    .justify_center()
+                    .text_color(if selected { theme.accent } else { theme.muted })
+                    .child(icons::glyph(icons::drive(drive), px(side), &theme))
+            };
+            match view {
+                View::Grid => drive_tile(item, drive, &about, selected, glyph(30.).w(px(36.)), &theme),
+                View::List => drive_line(item, drive, &about, selected, glyph(24.).w(px(32.)), &theme),
+                View::Details => drive_row(item, drive, &about, selected, glyph(16.).w(px(20.)), &theme),
+            }
         });
-        div()
+        let drives: Vec<_> = drives.collect();
+        let space = div()
             .id("drives")
             .flex_1()
             .overflow_y_scroll()
-            .p_4()
             .flex()
             .flex_col()
-            .gap_2()
-            .child(div().text_size(px(12.)).text_color(theme.muted).child("Drives"))
-            .child(div().flex().flex_wrap().gap_3().children(tiles))
-            .on_click(cx.listener(|this, _, _, cx| this.deselect(cx)))
-            .into_any_element()
+            .on_click(cx.listener(|this, _, _, cx| this.deselect(cx)));
+        match view {
+            View::Grid => space
+                .p(px(PAD))
+                .gap_2()
+                .child(div().text_size(px(12.)).text_color(theme.muted).child("Drives"))
+                .child(div().flex().flex_wrap().gap(px(TILE_GAP)).children(drives)),
+            View::List => space.p_1().children(drives),
+            View::Details => space.child(drive_headings(&theme)).child(div().px_1().children(drives)),
+        }
+        .into_any_element()
     }
+}
+
+/// A tile of the Grid view: the icon, then the name over the bar and the space left.
+fn drive_tile(
+    item: Stateful<Div>,
+    drive: &Drive,
+    about: &About,
+    selected: bool,
+    icon: Div,
+    theme: &Theme,
+) -> Stateful<Div> {
+    item.w(px(TILE))
+        .p_3()
+        .gap_3()
+        .flex()
+        .items_center()
+        .rounded(theme.radius.max(px(4.)))
+        .border_1()
+        .when(selected, |tile| tile.bg(theme.selection).border_color(theme.selection))
+        .when(!selected, |tile| tile.bg(theme.surface).border_color(theme.border).hover(|tile| tile.bg(theme.hover)))
+        .child(icon)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap_1p5()
+                .child(
+                    div()
+                        .flex()
+                        .items_baseline()
+                        .justify_between()
+                        .gap_2()
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .child(drive.name.clone()),
+                        )
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .text_size(px(11.))
+                                .text_color(theme.muted)
+                                .child(about.details.clone()),
+                        ),
+                )
+                .child(about.meter(theme))
+                .child(div().text_size(px(12.)).text_color(theme.muted).child(about.usage.clone())),
+        )
+}
+
+/// A line of the List view: the icon, the name with its label and filesystem under it, and on
+/// the right the bar with the space left.
+fn drive_line(
+    item: Stateful<Div>,
+    drive: &Drive,
+    about: &About,
+    selected: bool,
+    icon: Div,
+    theme: &Theme,
+) -> Stateful<Div> {
+    item.w_full()
+        .h(px(LIST_HEIGHT[1]))
+        .px_2()
+        .gap_3()
+        .flex()
+        .items_center()
+        .rounded(theme.small_radius())
+        .when(selected, |line| line.bg(theme.selection))
+        .when(!selected, |line| line.hover(|line| line.bg(theme.hover)))
+        .child(icon)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(div().truncate().child(drive.name.clone()))
+                .child(div().truncate().text_size(px(12.)).text_color(theme.muted).child(about.details.clone())),
+        )
+        .child(
+            div()
+                .w(px(220.))
+                .flex_shrink_0()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(about.meter(theme))
+                .child(div().text_size(px(12.)).text_color(theme.muted).child(about.usage.clone())),
+        )
+}
+
+/// The Details view's columns beside the name, with their widths; the place it's mounted takes
+/// what's left after the name.
+const DETAILS: [(&str, f32); 5] = [("Label", 130.), ("Format", 70.), ("Used", 150.), ("Free", 84.), ("Size", 84.)];
+
+/// A column's cell: the sizes line up on the right.
+fn detail_cell(ix: usize) -> Div {
+    let (_, width) = DETAILS[ix];
+    let cell = div().w(px(width)).flex_shrink_0().pl_4();
+    if ix >= 3 { cell.flex().justify_end() } else { cell }
+}
+
+fn drive_headings(theme: &Theme) -> Div {
+    div()
+        .h(px(26.))
+        .mx_1()
+        .px_2()
+        .flex_shrink_0()
+        .gap_2()
+        .flex()
+        .items_center()
+        .text_color(theme.muted)
+        .text_size(px(12.))
+        .child(div().w(px(20.)).flex_shrink_0())
+        .child(div().flex_1().min_w(px(table::NAME_MIN)).child("Name"))
+        .children((0..DETAILS.len()).map(|ix| detail_cell(ix).child(DETAILS[ix].0)))
+        .child(div().flex_1().min_w_0().pl_4().child("Mounted At"))
+}
+
+/// A row of the Details view: a column for each thing known about the drive.
+fn drive_row(
+    item: Stateful<Div>,
+    drive: &Drive,
+    about: &About,
+    selected: bool,
+    icon: Div,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let size = |bytes: Option<u64>| bytes.map(fmt::size).unwrap_or_default();
+    let used = div().flex().items_center().gap_2().w_full().child(div().flex_1().child(about.meter(theme))).when_some(
+        drive.space,
+        |used, _| {
+            used.child(
+                div()
+                    .w(px(34.))
+                    .flex()
+                    .justify_end()
+                    .text_color(theme.muted)
+                    .child(format!("{:.0}%", about.fraction * 100.)),
+            )
+        },
+    );
+    let label = drive.label.clone().filter(|label| *label != drive.name).unwrap_or_default();
+    item.w_full()
+        .h(px(ROW_HEIGHT))
+        .px_2()
+        .gap_2()
+        .flex()
+        .items_center()
+        .rounded(theme.small_radius())
+        .when(selected, |row| row.bg(theme.selection))
+        .when(!selected, |row| row.hover(|row| row.bg(theme.hover)))
+        .child(icon)
+        .child(div().flex_1().min_w(px(table::NAME_MIN)).truncate().child(drive.name.clone()))
+        .child(detail_cell(0).text_color(theme.muted).child(div().truncate().child(label)))
+        .child(detail_cell(1).text_color(theme.muted).child(drives::describe_fs(&drive.fs_type)))
+        .child(detail_cell(2).child(used))
+        .child(detail_cell(3).text_color(theme.muted).child(size(drive.space.map(|s| s.free))))
+        .child(detail_cell(4).text_color(theme.muted).child(size(drive.space.map(|s| s.total))))
+        .child(
+            div().flex_1().min_w_0().pl_4().truncate().text_color(theme.muted).child(drive.mount.display().to_string()),
+        )
 }

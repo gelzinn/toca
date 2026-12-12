@@ -51,9 +51,18 @@ impl Browser {
         cx.notify();
     }
 
+    /// The view for folders, or the one for the drives in the Computer view, which each keep
+    /// their own.
     pub(super) fn set_view(&mut self, view: View, cx: &mut Context<Self>) {
-        layout::change(cx, |saved| saved.view = view);
+        let drives = self.computer.is_some();
+        layout::change(cx, |saved| if drives { saved.drives = view } else { saved.view = view });
         cx.notify();
+    }
+
+    /// The view picked for what's shown, folders or drives, as its button says.
+    pub(super) fn chosen_view(&self, cx: &App) -> View {
+        let saved = layout::saved(cx);
+        if self.computer.is_some() { saved.drives } else { saved.view }
     }
 
     pub(super) fn zoom(&mut self, by: i8, cx: &mut Context<Self>) {
@@ -69,7 +78,7 @@ impl Browser {
     /// How the list shows what it has: search results keep the table, whose column of folders
     /// says where each one was found.
     pub(super) fn view(&self, cx: &App) -> View {
-        if self.results().is_some() { View::Details } else { layout::saved(cx).view }
+        if self.results().is_some() { View::Details } else { self.chosen_view(cx) }
     }
 
     pub(super) fn item_height(&self, cx: &App) -> f32 {

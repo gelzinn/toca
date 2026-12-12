@@ -34,7 +34,8 @@ sidebar of places, driven from the keyboard, following the desktop's theme as it
   that finds files by name anywhere below the open folder as you type, skipping what git
   ignores until Ctrl+H asks for everything.
 - **Computer.** Every drive, with how full it is, as one view; mounted ones show up and go
-  away as they're plugged in and out.
+  away as they're plugged in and out. Tiles at first, a list, or a table with the label,
+  format, space used and free, size and where it's mounted, kept apart from the folders' view.
 - **For developers.** Open a terminal or an editor (Cursor, Zed, VS Code, or Omarchy's own)
   on a folder, copy paths, and see git's state for every file and the branch in the toolbar.
 - **Bookmarks.** Ctrl+D, the right-click menu, or a folder dragged by its icon or name onto
