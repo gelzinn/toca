@@ -89,6 +89,8 @@ impl Render for SettingsPage {
         let theme = cx.global::<Theme>().clone();
         let settings = prefs::get(cx);
         let focused = self.focus.is_focused(window);
+        let card_radius = theme.radius.max(px(4.));
+        let inner = (card_radius - px(1.)).max(px(0.));
         let rows = GENERAL.iter().enumerate().map(|(ix, switch)| {
             let on = (switch.on)(&settings);
             div()
@@ -100,6 +102,10 @@ impl Render for SettingsPage {
                 .gap_6()
                 .cursor_pointer()
                 .when(ix > 0, |row| row.border_t_1().border_color(theme.border))
+                // A row's color stops at the card's rounded corners: GPUI clips children to a
+                // square, so the first and last rows round their own outer corners.
+                .when(ix == 0, |row| row.rounded_t(inner))
+                .when(ix + 1 == GENERAL.len(), |row| row.rounded_b(inner))
                 .hover(|row| row.bg(theme.hover))
                 .when(focused && ix == self.cursor, |row| row.bg(theme.selection))
                 .on_click(cx.listener(move |this, _, _, cx| this.flip(ix, cx)))
@@ -167,8 +173,7 @@ impl Render for SettingsPage {
                                 .bg(theme.surface)
                                 .border_1()
                                 .border_color(theme.border)
-                                .rounded(theme.radius.max(px(4.)))
-                                .overflow_hidden()
+                                .rounded(card_radius)
                                 .children(rows),
                         ),
                     ),
