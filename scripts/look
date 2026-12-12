@@ -114,9 +114,10 @@ for program in zed zeditor xdg-terminal-exec omarchy-launch-editor xdg-open; do
   chmod +x "$run/bin/$program"
 done
 # Mounting and unmounting only note what they were asked, whether or not the tools are
-# installed, so a test never mounts a disk or takes one away from the user. lsblk lists made-up
+# installed, so a test never mounts a disk or takes one away from the user; nor does Ghostty
+# open a window, which it would on the user's screen through their session's bus. lsblk lists made-up
 # disks instead of the machine's.
-for program in udisksctl umount; do
+for program in udisksctl umount ghostty; do
   printf '#!/bin/sh\necho "%s $*" >>"%s"\n' "$program" "$launched" >"$run/bin/$program"
   chmod +x "$run/bin/$program"
 done
