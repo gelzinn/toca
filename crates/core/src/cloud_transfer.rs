@@ -10,7 +10,7 @@
 use std::{
     io,
     path::{Path, PathBuf},
-    sync::atomic::AtomicBool,
+    sync::{Mutex, PoisonError, atomic::AtomicBool},
     thread,
     time::Duration,
 };
@@ -134,15 +134,19 @@ fn carry_between(
         let (needed, free) = (crate::fmt::size(bytes), crate::fmt::size(free));
         return Err(io::Error::other(format!("{to_service} has {free} free, and this takes {needed}")).into());
     }
-    let target = free_name_there(&to, &name, cancel)?;
-    let (source_remote, target_remote) = (from.remote(None), to.remote(Some(&target)));
+    let (source_remote, into) = (from.remote(None), to.remote(None));
+    let target = match unfinished_into(&source_remote, &into) {
+        Some(left) if there(&to, &left, cancel)? => left,
+        _ => free_name_there(&to, &name, cancel)?,
+    };
+    let target_remote = to.remote(Some(&target));
     let target_path = dest.join(&target);
 
     let ready = Some(format!("getting ready to send to {to_service}"));
     progress(0, 0, ready.clone(), None);
     let verb = if folder { "copy" } else { "copyto" };
     let mut copy = rclone([verb, source_remote.as_str(), target_remote.as_str()]);
-    copy.args(["--check-first", "--fast-list", "--retries", "1", "--use-json-log", "-v", "--stats", "1s"]);
+    copy.args(["--check-first", "--fast-list", "--use-json-log", "-v", "--stats", "1s"]);
     if folder {
         copy.arg("--create-empty-src-dirs");
     }
@@ -166,11 +170,17 @@ fn carry_between(
             if failed.is_empty() || !refused {
                 // A copy that sent nothing is taken away; one that sent some is kept, with
                 // every original as it was, and says which file couldn't go.
-                let error = io::Error::other(not_sent(&failed, &ran.errors, &from_service, &to_service));
+                let said = not_sent(&failed, &ran.errors, &from_service, &to_service);
                 if sent == 0 {
-                    return Err(take_away(error, folder, &target_remote, &target_path, &to));
+                    return Err(take_away(io::Error::other(said), folder, &target_remote, &target_path, &to));
                 }
                 refresh(&to.point);
+                UNFINISHED.lock().unwrap_or_else(PoisonError::into_inner).push(Left {
+                    source: source_remote,
+                    into,
+                    name: target,
+                });
+                let error = io::Error::other(format!("{said}. Pasting it there again sends what's missing"));
                 return Err(Unfinished { error, left: Some(target_path), removed_from: None });
             }
             failed
@@ -186,7 +196,7 @@ fn carry_between(
         progress(0, 0, Some(clearing.clone()), None);
         let verb = if folder { "move" } else { "moveto" };
         let mut moving = rclone([verb, source_remote.as_str(), target_remote.as_str()]);
-        moving.args(["--fast-list", "--retries", "1", "--use-json-log", "-v", "--stats", "1s"]);
+        moving.args(["--fast-list", "--use-json-log", "-v", "--stats", "1s"]);
         if folder {
             moving.args(["--delete-empty-src-dirs", "--create-empty-src-dirs"]);
         }
@@ -360,21 +370,48 @@ fn free_space(name: &str) -> Option<u64> {
     ran.status.success().then(|| serde_json::from_str::<About>(&out).ok()?.free).flatten()
 }
 
+/// A copy between accounts that stopped with some of it sent: from where, into which folder,
+/// and the name it has there.
+struct Left {
+    source: String,
+    into: String,
+    name: String,
+}
+
+/// The copies between accounts that stopped with some of it sent, this run: pasting the same
+/// again in the same folder sends what's missing into what's there, rather than starting over
+/// beside it.
+static UNFINISHED: Mutex<Vec<Left>> = Mutex::new(Vec::new());
+
+/// The name of what an earlier copy of `source` into `into` left, taken off the list.
+fn unfinished_into(source: &str, into: &str) -> Option<String> {
+    let mut left = UNFINISHED.lock().unwrap_or_else(PoisonError::into_inner);
+    let at = left.iter().position(|left| left.source == source && left.into == into)?;
+    Some(left.remove(at).name)
+}
+
+/// Whether `name` is in the folder `to` in its account, asked of the service itself.
+fn there(to: &End, name: &str, cancel: &AtomicBool) -> io::Result<bool> {
+    let remote = to.remote(Some(name));
+    let mut stat = rclone(["lsjson", remote.as_str(), "--stat", "--no-mimetype", "--no-modtime"]);
+    let ran = watched(&mut stat, cancel, |_| {})?;
+    // 3 and 4 are rclone's "directory not found" and "file not found".
+    match ran.status.code() {
+        Some(0) => Ok(true),
+        Some(3 | 4) => Ok(false),
+        _ if ran.errors.contains("not found") => Ok(false),
+        _ => Err(io::Error::other(said_back(&ran.errors, "rclone couldn't look in the destination"))),
+    }
+}
+
 /// A name for `name` free in the folder `to` in its account, asked of the service itself: the
 /// mount's listing may not know yet what's arrived there some other way.
 fn free_name_there(to: &End, name: &str, cancel: &AtomicBool) -> io::Result<String> {
     let (stem, ext) = split_extension(name);
     for n in 1..100 {
         let candidate = if n == 1 { name.to_string() } else { format!("{stem} ({n}){ext}") };
-        let remote = to.remote(Some(&candidate));
-        let mut stat = rclone(["lsjson", remote.as_str(), "--stat", "--no-mimetype", "--no-modtime"]);
-        let ran = watched(&mut stat, cancel, |_| {})?;
-        // 3 and 4 are rclone's "directory not found" and "file not found".
-        match ran.status.code() {
-            Some(0) => continue,
-            Some(3 | 4) => return Ok(candidate),
-            _ if ran.errors.contains("not found") => return Ok(candidate),
-            _ => return Err(io::Error::other(said_back(&ran.errors, "rclone couldn't look in the destination"))),
+        if !there(to, &candidate, cancel)? {
+            return Ok(candidate);
         }
     }
     Err(io::Error::other("every name like it is taken there"))
@@ -547,6 +584,24 @@ mod by_hand {
         let left = failed.left.expect("what arrived is kept");
         assert!(count(&left) > 1, "the files that could go are there");
         assert_eq!(count(&source), before, "every original stayed");
+    }
+
+    /// TOCA_TEST_FROM a folder with one file in it that can't be read, made readable between
+    /// the two pastes.
+    #[test]
+    #[ignore]
+    fn pasting_again_sends_whats_missing() {
+        let (source, dest) = ends();
+        let locked = PathBuf::from(std::env::var("TOCA_TEST_LOCKED").unwrap());
+        let first = carry_between(Mode::Move, &source, &dest, &AtomicBool::new(false), &mut |_, _, _, _| {})
+            .expect_err("a file couldn't be read");
+        println!("{first:?}");
+        let left = first.left.expect("what arrived is kept");
+        std::process::Command::new("chmod").arg("644").arg(&locked).status().unwrap();
+        let carried = carry_between(Mode::Move, &source, &dest, &AtomicBool::new(false), &mut |_, _, _, _| {}).unwrap();
+        println!("{carried:?}");
+        assert_eq!(carried.target, left, "it went on in what the first left");
+        assert!(!source.exists());
     }
 
     /// TOCA_TEST_FROM a file.
