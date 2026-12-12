@@ -3,12 +3,19 @@
 
 use std::path::{Component, Path, PathBuf};
 
-/// Each folder from the top down to `dir`, labelled as the crumbs show it: below `home` the
-/// trail starts at `~`, anywhere else at `/`.
+/// Each folder from the top down to `dir`, labelled as the crumbs show it: in a cloud account
+/// the trail starts at the account, below `home` at `~`, anywhere else at `/`.
 pub fn breadcrumbs(dir: &Path, home: &Path) -> Vec<(String, PathBuf)> {
-    let (mut path, rest, first) = match dir.strip_prefix(home) {
-        Ok(rest) => (home.to_path_buf(), rest.to_path_buf(), "~".to_string()),
-        Err(_) => (PathBuf::from("/"), dir.strip_prefix("/").unwrap_or(dir).to_path_buf(), "/".to_string()),
+    let clouds = crate::cloud::mount_root();
+    let account = dir.strip_prefix(&clouds).ok().and_then(|rest| rest.components().next());
+    let (mut path, rest, first) = match (account, dir.strip_prefix(home)) {
+        (Some(account), _) => {
+            let top = clouds.join(account);
+            let rest = dir.strip_prefix(&top).unwrap_or(Path::new("")).to_path_buf();
+            (top, rest, account.as_os_str().to_string_lossy().into_owned())
+        }
+        (None, Ok(rest)) => (home.to_path_buf(), rest.to_path_buf(), "~".to_string()),
+        (None, Err(_)) => (PathBuf::from("/"), dir.strip_prefix("/").unwrap_or(dir).to_path_buf(), "/".to_string()),
     };
     let mut crumbs = vec![(first, path.clone())];
     for part in rest.components() {
@@ -82,6 +89,13 @@ mod tests {
         assert_eq!(labels("/home/user2"), ["/", "home", "user2"]);
         let last = breadcrumbs(Path::new("/home/u/www/toca"), home).pop().unwrap().1;
         assert_eq!(last, PathBuf::from("/home/u/www/toca"));
+
+        let drive = crate::cloud::mount_root().join("Google Drive");
+        let trail = breadcrumbs(&drive.join("Fotos/2024"), home);
+        let got: Vec<_> = trail.iter().map(|(label, _)| label.as_str()).collect();
+        assert_eq!(got, ["Google Drive", "Fotos", "2024"]);
+        assert_eq!(trail[0].1, drive);
+        assert_eq!(labels(drive.to_str().unwrap()), ["Google Drive"]);
     }
 
     #[test]
