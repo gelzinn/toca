@@ -18,8 +18,12 @@ pub struct Trashed {
     /// Where it was, from the account's top: `Fotos/praia.jpg`.
     pub path: String,
     pub name: String,
-    /// None for what the service makes rather than stores, as a Google Doc.
+    /// None for what the service makes rather than stores, as a Google Doc; all of them when
+    /// there are copies.
     pub size: Option<u64>,
+    /// How many files are at this path: Drive lets a folder hold several of one name, and
+    /// deleting by the path deletes them all.
+    pub copies: usize,
 }
 
 impl Trashed {
@@ -134,11 +138,22 @@ fn parse(json: &str) -> Option<Vec<Trashed>> {
         is_dir: bool,
     }
     let items: Vec<Item> = serde_json::from_str(json).ok()?;
-    let mut trashed: Vec<Trashed> = items
-        .into_iter()
-        .filter(|item| !item.is_dir)
-        .map(|item| Trashed { path: item.path, name: item.name, size: u64::try_from(item.size).ok() })
-        .collect();
+    let mut trashed: Vec<Trashed> = Vec::new();
+    let mut at_path: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for item in items.into_iter().filter(|item| !item.is_dir) {
+        let size = u64::try_from(item.size).ok();
+        match at_path.get(&item.path) {
+            Some(&at) => {
+                let same = &mut trashed[at];
+                same.copies += 1;
+                same.size = same.size.zip(size).map(|(a, b)| a + b);
+            }
+            None => {
+                at_path.insert(item.path.clone(), trashed.len());
+                trashed.push(Trashed { path: item.path, name: item.name, size, copies: 1 });
+            }
+        }
+    }
     trashed.sort_by(|a, b| crate::natural::natural_cmp(&a.path, &b.path));
     Some(trashed)
 }
@@ -178,7 +193,8 @@ mod tests {
             {"Path":"Fotos/praia.jpg","Name":"praia.jpg","Size":2048,"ModTime":"2025-01-02T03:04:05Z","IsDir":false},
             {"Path":"Fotos","Name":"Fotos","Size":-1,"IsDir":true},
             {"Path":"Notas de reunião","Name":"Notas de reunião","Size":-1,"IsDir":false},
-            {"Path":"a.txt","Name":"a.txt","Size":3,"IsDir":false}
+            {"Path":"a.txt","Name":"a.txt","Size":3,"IsDir":false},
+            {"Path":"a.txt","Name":"a.txt","Size":4,"IsDir":false}
         ]"#;
         let trashed = parse(json).unwrap();
         assert_eq!(
@@ -188,6 +204,8 @@ mod tests {
         assert_eq!(trashed[1].folder(), "Fotos");
         assert_eq!(trashed[0].folder(), "");
         assert_eq!(trashed[2].size, None);
+        assert_eq!((trashed[0].copies, trashed[0].size), (2, Some(7)));
+        assert_eq!(trashed[1].copies, 1);
         assert!(parse("not json").is_none());
     }
 

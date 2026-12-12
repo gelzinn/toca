@@ -163,12 +163,14 @@ rclone_conf=$root/target/look-rclone.conf
 added=$run/added
 : >"$added"
 for kind in ${LOOK_ACCOUNTS:-}; do echo "$kind $kind signed" >>"$added"; done
-# gdrive's trash, a file a line: its size, a tab, and where it was. toca reaches it only with
-# --drive-trashed-only, which the stub insists on, as the real one would list the files in use.
+# gdrive's trash, a file a line: its size, a tab, and where it was, two of them at one path as
+# Drive allows. toca reaches it only with --drive-trashed-only, which the stub insists on, as the
+# real one would list the files in use. LOOK_TRASH=fails has it out of reach.
 trash=$run/trash
 {
   printf '%s\t%s\n' 2048 'Fotos/praia.jpg' 4096 'Fotos/praia (cópia).jpg' -1 'Notas de reunião' \
-    18874368 'Vídeos/aniversário.mp4' 512 'relatório antigo.pdf' 120 'Projetos/toca/rascunho.md'
+    18874368 'Vídeos/aniversário.mp4' 512 'relatório antigo.pdf' 700 'relatório antigo.pdf' \
+    120 'Projetos/toca/rascunho.md'
   for n in $(seq 1 24); do printf '%s\t%s\n' "$((n * 1000))" "Downloads/arquivo-$n.zip"; done
 } >"$trash"
 [ "${LOOK_RCLONE:-}" = read-only ] && echo "signed-in read-only" >"$rclone_conf"

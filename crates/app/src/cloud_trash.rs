@@ -168,23 +168,51 @@ impl CloudTrash {
     }
 
     fn delete_chosen(&mut self, cx: &mut Context<Self>) {
-        let paths: Vec<String> =
-            self.chosen.iter().filter_map(|&at| self.items.get(at)).map(|t| t.path.clone()).collect();
-        if paths.is_empty() {
+        let chosen: Vec<Trashed> = self.chosen.iter().filter_map(|&at| self.items.get(at)).cloned().collect();
+        if chosen.is_empty() {
             return;
         }
-        let count = paths.len();
-        self.page = Page::Working(format!("Deleting {} for good…", files(count)));
+        let asked: usize = chosen.iter().map(|trashed| trashed.copies).sum();
+        self.page = Page::Working(format!("Deleting {} for good…", files(asked)));
         let remote = self.remote.clone();
-        let work = cx.background_spawn(async move { cloud_trash::delete_forever(&remote, &paths) });
+        let paths: Vec<String> = chosen.iter().map(|trashed| trashed.path.clone()).collect();
+        // What's gone is told by looking in the trash again, not by what rclone said: a file it
+        // didn't find is no error to it.
+        let work = cx.background_spawn(async move {
+            let deleted = cloud_trash::delete_forever(&remote, &paths);
+            (deleted, cloud_trash::list(&remote))
+        });
         self._work = Some(cx.spawn(async move |this, cx| {
-            let done = work.await;
+            let (deleted, listed) = work.await;
             this.update(cx, |this, cx| {
-                this.said = Some(match done {
-                    Ok(()) => (format!("Deleted {} for good", files(count)), false),
-                    Err(why) => (format!("Couldn't delete them: {why}"), true),
-                });
-                this.fetch(cx);
+                this.chosen.clear();
+                match listed {
+                    Ok(items) => {
+                        let left: usize = chosen
+                            .iter()
+                            .filter_map(|asked| {
+                                items
+                                    .iter()
+                                    .find(|item| item.path == asked.path)
+                                    .map(|item| item.copies.min(asked.copies))
+                            })
+                            .sum();
+                        this.said = Some(said(asked - left, asked, deleted.err()));
+                        this.items = items;
+                        this.page = Page::Listed;
+                    }
+                    Err(why) => {
+                        this.said = Some(match deleted {
+                            Ok(()) => {
+                                ("rclone deleted them, but couldn't look in the trash again to be sure".into(), true)
+                            }
+                            Err(why) => (format!("Couldn't delete them: {why}"), true),
+                        });
+                        this.page = Page::Failed(why);
+                    }
+                }
+                this.cursor = this.cursor.min(this.items.len().saturating_sub(1));
+                cx.notify();
             })
             .ok();
         }));
@@ -267,7 +295,10 @@ impl CloudTrash {
                         .when(at != self.cursor, |row| row.hover(|row| row.bg(theme.hover)))
                         .on_click(cx.listener(move |this, _, _, cx| this.toggle(at, cx)))
                         .child(mark)
-                        .child(div().flex_1().min_w_0().truncate().child(item.name.clone()))
+                        .child(div().flex_1().min_w_0().truncate().child(match item.copies {
+                            1 => item.name.clone(),
+                            copies => format!("{} ({copies} copies)", item.name),
+                        }))
                         .child(div().w(px(200.)).flex_shrink_0().truncate().text_color(theme.muted).child(folder))
                         .child(
                             div()
@@ -282,6 +313,18 @@ impl CloudTrash {
                 )
             })
             .collect()
+    }
+}
+
+/// What to say once `gone` of the `asked` files left the trash, and what went wrong, if rclone
+/// said something did.
+fn said(gone: usize, asked: usize, why: Option<&'static str>) -> (String, bool) {
+    match (gone, why) {
+        (0, Some(why)) => (format!("Couldn't delete them: {why}"), true),
+        (0, None) => ("Nothing was deleted: they're still in the trash".into(), true),
+        (gone, _) if gone == asked => (format!("Deleted {} for good", files(gone)), false),
+        (gone, Some(why)) => (format!("Deleted {gone} of {asked} files for good: {why}"), true),
+        (gone, None) => (format!("Deleted {gone} of {asked} files for good: the others are still in the trash"), true),
     }
 }
 
@@ -319,7 +362,8 @@ impl Render for CloudTrash {
         let label = self.label.clone();
         let muted = |text: String| div().text_color(theme.muted).child(text);
         let total: u64 = self.items.iter().filter_map(|item| item.size).sum();
-        let summary = match (&self.page, self.items.len()) {
+        let count: usize = self.items.iter().map(|item| item.copies).sum();
+        let summary = match (&self.page, count) {
             (Page::Listed, 0) => String::new(),
             (Page::Listed, count) => format!("{} · {}", files(count), fmt::size(total)),
             _ => String::new(),
@@ -386,7 +430,8 @@ impl Render for CloudTrash {
 
         let question = self.asking.map(|asking| {
             let what = match asking {
-                Asking::Chosen => match self.chosen.len() {
+                Asking::Chosen => match self.chosen.iter().filter_map(|&at| self.items.get(at)).map(|t| t.copies).sum()
+                {
                     1 => {
                         let name = self.chosen.first().and_then(|&at| self.items.get(at)).map(|t| t.name.clone());
                         format!("Delete “{}” for good?", name.unwrap_or_default())
@@ -400,7 +445,7 @@ impl Render for CloudTrash {
                 Asking::Everything => {
                     format!(
                         "Everything in it leaves for good, {} and any folders, and can't be restored.",
-                        files(self.items.len())
+                        files(count)
                     )
                 }
             };
