@@ -4,7 +4,7 @@
 use std::{
     fs,
     io::{self, Read, Write},
-    os::unix::fs::{OpenOptionsExt, PermissionsExt},
+    os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
 };
@@ -205,7 +205,15 @@ pub fn transfer(
     progress: &mut dyn FnMut(&Progress),
 ) -> (Done, Option<io::Error>) {
     let mut done = Done::default();
-    let mut state = Progress { done: 0, total: sources.iter().map(|s| tree_size(s)).sum() };
+    // A move on the same drive renames, which takes no time to speak of: only what's copied is
+    // counted, rather than walking each folder, which in a cloud account asks the service for
+    // every folder inside.
+    let dest_drive = fs::metadata(dest).map(|meta| meta.dev()).ok();
+    let renamed = |source: &PathBuf| {
+        mode == Mode::Move && fs::symlink_metadata(source).is_ok_and(|meta| Some(meta.dev()) == dest_drive)
+    };
+    let total = sources.iter().filter(|source| !renamed(source)).map(|source| tree_size(source)).sum();
+    let mut state = Progress { done: 0, total };
     progress(&state);
     for source in sources {
         if cancel.load(Ordering::Relaxed) {
@@ -225,12 +233,13 @@ pub fn transfer(
             Mode::Copy => copy_tree(source, &target, &mut state, &mut done, cancel, progress),
             Mode::Move => match rename_no_replace(source, &target) {
                 Ok(()) => {
-                    state.done += tree_size(&target);
-                    progress(&state);
                     done.placed.push((source.clone(), target));
                     continue;
                 }
                 Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {
+                    if renamed(source) {
+                        state.total += tree_size(source);
+                    }
                     copy_tree(source, &target, &mut state, &mut done, cancel, progress)
                 }
                 Err(e) => return (done, Some(cloud::explained(source, e))),
@@ -541,13 +550,37 @@ mod tests {
     }
 
     #[test]
+    fn a_move_within_a_drive_has_nothing_to_count() {
+        let root = tempfile::tempdir().unwrap();
+        let trash = Trash::at(&root.path().join("Trash"));
+        let folder = root.path().join("Fotos");
+        fs::create_dir_all(folder.join("2024")).unwrap();
+        fs::write(folder.join("2024/praia.jpg"), "pixels").unwrap();
+        let dest = root.path().join("Arquivo");
+        fs::create_dir(&dest).unwrap();
+        let mut totals = Vec::new();
+        let (done, error) = transfer(
+            Mode::Move,
+            std::slice::from_ref(&folder),
+            &dest,
+            &trash,
+            &now(),
+            &AtomicBool::new(false),
+            &mut |p| totals.push(p.total),
+        );
+        assert!(error.is_none(), "{error:?}");
+        assert_eq!(done.placed.len(), 1);
+        assert!(dest.join("Fotos/2024/praia.jpg").exists());
+        assert_eq!(totals, vec![0]);
+    }
+
+    #[test]
     fn moves_across_drives_trash_the_original() {
         // /dev/shm and the temp folder are separate mounts where both exist.
         let Ok(other) = tempfile::tempdir_in("/dev/shm") else {
             return;
         };
         let here = tempfile::tempdir().unwrap();
-        use std::os::unix::fs::MetadataExt;
         if fs::metadata(other.path()).unwrap().dev() == fs::metadata(here.path()).unwrap().dev() {
             return;
         }
