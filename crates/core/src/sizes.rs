@@ -16,7 +16,14 @@ use std::{
 
 use rayon::prelude::*;
 
-use crate::{mounts, store};
+use crate::{
+    cloud::{self, Said},
+    mounts, store,
+};
+
+/// How long the sizes counted in a cloud account are taken as they are, without listing the
+/// account again: a listing asks the service for every file below the folder.
+const CLOUD_FRESH: u64 = 5 * 60;
 
 /// How far below a counted folder the totals of every folder inside are kept too, so opening
 /// one of them, or one inside that, shows its folders' sizes without waiting.
@@ -165,6 +172,90 @@ pub fn spawn(folders: Vec<PathBuf>, stop: Arc<AtomicBool>, done: impl Fn(PathBuf
     });
 }
 
+/// Counts what the folders inside `folder`, in a cloud account, hold, with one listing of every
+/// file below it that rclone asks the service for: a walk through the mount would ask it once
+/// for each folder. Hands each of `wanted` its total once the listing is whole, and remembers
+/// those of every folder down to [`DEPTH`] levels below, and of `folder` itself. Setting `stop`
+/// ends the listing, and nothing is handed over.
+pub fn spawn_cloud(
+    folder: PathBuf,
+    wanted: Vec<PathBuf>,
+    stop: Arc<AtomicBool>,
+    done: impl Fn(PathBuf, u64) + Send + 'static,
+) {
+    let counting = move || {
+        let Some(remote) = cloud::remote_of(&folder) else { return };
+        let mut totals = Totals::default();
+        let listing = ["lsjson", remote.as_str(), "-R", "--fast-list", "--no-mimetype", "--no-modtime"];
+        let mut command = cloud::rclone(listing);
+        let ran = cloud::watched(&mut command, &stop, |said| {
+            if let Said::Out(line) = said {
+                totals.add(line);
+            }
+        });
+        if !ran.is_ok_and(|ran| ran.status.success()) {
+            return;
+        }
+        let counted = now();
+        let wanted: Vec<(PathBuf, u64)> = wanted
+            .into_iter()
+            .map(|path| {
+                let inside = path.strip_prefix(&folder).ok();
+                let size = inside.and_then(|inside| totals.folders.get(inside)).copied().unwrap_or(0);
+                (path, size)
+            })
+            .collect();
+        {
+            let mut cache = remembered();
+            cache.put(folder.clone(), totals.all, counted);
+            for (inside, size) in &totals.folders {
+                cache.put(folder.join(inside), *size, counted);
+            }
+            for (path, size) in &wanted {
+                cache.put(path.clone(), *size, counted);
+            }
+        }
+        for (path, size) in wanted {
+            done(path, size);
+        }
+    };
+    let _ = std::thread::Builder::new().name("toca-cloud-sizes".into()).spawn(counting);
+}
+
+/// What a listing of a cloud folder adds up to: all of it, and each folder down to [`DEPTH`]
+/// levels below, by its path from the top of the listing.
+#[derive(Debug, Default)]
+struct Totals {
+    all: u64,
+    folders: HashMap<PathBuf, u64>,
+}
+
+impl Totals {
+    /// Adds a line of `rclone lsjson`, which lists one file or folder a line, with its path from
+    /// the top. A folder holding no files is kept too, as holding nothing.
+    fn add(&mut self, line: &str) {
+        #[derive(serde::Deserialize)]
+        struct Listed {
+            #[serde(rename = "Path")]
+            path: String,
+            #[serde(rename = "Size")]
+            size: i64,
+            #[serde(rename = "IsDir", default)]
+            is_dir: bool,
+        }
+        let Ok(listed) = serde_json::from_str::<Listed>(line.trim().trim_end_matches(',')) else { return };
+        // Google documents have no size of their own, and list as -1, as folders do.
+        let size = if listed.is_dir { 0 } else { u64::try_from(listed.size).unwrap_or(0) };
+        self.all += size;
+        let mut inside = PathBuf::new();
+        let folders = listed.path.split('/').count() - usize::from(!listed.is_dir);
+        for part in listed.path.split('/').take(folders.min(DEPTH + 1)) {
+            inside.push(part);
+            *self.folders.entry(inside.clone()).or_default() += size;
+        }
+    }
+}
+
 struct Pools {
     /// A thread a core, below the window in priority, for drives that read anywhere at once.
     fast: rayon::ThreadPool,
@@ -246,6 +337,17 @@ const HEADER: &[u8] = b"toca folder sizes 1\n";
 impl Cache {
     pub fn get(&self, folder: &Path) -> Option<u64> {
         self.folders.get(folder).map(|remembered| remembered.size)
+    }
+
+    /// Whether `folder` was counted less than `seconds` ago.
+    pub fn counted_within(&self, folder: &Path, seconds: u64) -> bool {
+        self.folders.get(folder).is_some_and(|remembered| now().saturating_sub(remembered.counted) < seconds)
+    }
+
+    /// Whether a folder in a cloud account was counted a little while ago, so it needn't be
+    /// listed again yet.
+    pub fn fresh_in_cloud(&self, folder: &Path) -> bool {
+        self.counted_within(folder, CLOUD_FRESH)
     }
 
     pub fn put(&mut self, folder: PathBuf, size: u64, counted: u64) {
@@ -395,6 +497,33 @@ pub fn save() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn adds_up_a_cloud_listing() {
+        let mut totals = Totals::default();
+        for line in [
+            "[",
+            r#"{"Path":"top.txt","Name":"top.txt","Size":10,"ModTime":"","IsDir":false},"#,
+            r#"{"Path":"Motion/a.mp4","Name":"a.mp4","Size":100,"ModTime":"","IsDir":false},"#,
+            r#"{"Path":"Motion/Cenas/Fundo/Mais/b.aep","Name":"b.aep","Size":5,"IsDir":false},"#,
+            r#"{"Path":"Motion/Planilha.xlsx","Name":"Planilha.xlsx","Size":-1,"IsDir":false},"#,
+            r#"{"Path":"Motion","Name":"Motion","Size":-1,"IsDir":true},"#,
+            r#"{"Path":"Vazia","Name":"Vazia","Size":-1,"IsDir":true},"#,
+            r#"{"Path":"Vazia/Dentro","Name":"Dentro","Size":-1,"IsDir":true}"#,
+            "]",
+        ] {
+            totals.add(line);
+        }
+        assert_eq!(totals.all, 115);
+        let size = |path: &str| totals.folders.get(Path::new(path)).copied();
+        assert_eq!(size("Motion"), Some(105));
+        assert_eq!(size("Motion/Cenas"), Some(5));
+        assert_eq!(size("Motion/Cenas/Fundo"), Some(5));
+        assert_eq!(size("Motion/Cenas/Fundo/Mais"), None, "deeper than what's kept");
+        assert_eq!(size("top.txt"), None);
+        assert_eq!(size("Vazia"), Some(0), "a folder holding no files is known to hold nothing");
+        assert_eq!(size("Vazia/Dentro"), Some(0));
+    }
     use std::os::unix::fs::symlink;
 
     /// The count one folder at a time, as toca did before, to check the parallel one against.

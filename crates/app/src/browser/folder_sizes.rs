@@ -33,7 +33,7 @@ impl Browser {
     /// folder only adds the folders that are new, so one that keeps changing doesn't keep a big
     /// count from finishing.
     pub(super) fn count_folders(&mut self, cx: &mut Context<Self>) {
-        if !prefs::get(cx).folder_sizes || self.computer.is_some() || self.in_cloud {
+        if !prefs::get(cx).folder_sizes || self.computer.is_some() {
             self.forget_sizes();
             return;
         }
@@ -56,6 +56,12 @@ impl Browser {
                     self.folder_sizes.insert(entry.path.clone(), size);
                     recalled = true;
                 }
+                // A folder in a cloud account counted a little while ago isn't listed again:
+                // that asks the service for every file below it.
+                if self.in_cloud && remembered.fresh_in_cloud(&entry.path) {
+                    self.counted.insert(entry.path.clone());
+                    continue;
+                }
                 wanted.push(entry.path.clone());
             }
         }
@@ -73,9 +79,14 @@ impl Browser {
             None => self.sizing.insert(Self::size_job(cx)),
         };
         let counts = job.counts.clone();
-        sizes::spawn(wanted, job.stop.clone(), move |folder, size| {
+        let hand = move |folder, size| {
             let _ = counts.try_send((folder, size));
-        });
+        };
+        if self.in_cloud {
+            sizes::spawn_cloud(self.dir.clone(), wanted, job.stop.clone(), hand);
+        } else {
+            sizes::spawn(wanted, job.stop.clone(), hand);
+        }
     }
 
     /// Takes the counts in as they come, all those that came in together at once, so a hundred
@@ -120,10 +131,10 @@ impl Browser {
         self.folder_sizes.clear();
     }
 
-    /// What a folder holds, for the list: nothing with the preference off or in a cloud
-    /// account, where folders aren't counted, and an ellipsis until it's known.
+    /// What a folder holds, for the list: nothing with the preference off, and an ellipsis
+    /// until it's known.
     pub(super) fn folder_size_text(&self, entry: &Entry, cx: &App) -> Option<String> {
-        if !prefs::get(cx).folder_sizes || entry.symlink || self.in_cloud {
+        if !prefs::get(cx).folder_sizes || entry.symlink {
             return None;
         }
         Some(self.folder_sizes.get(&entry.path).map_or_else(|| "…".to_string(), |size| fmt::size(*size)))

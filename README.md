@@ -196,13 +196,15 @@ tabs; holding the gear down opens a quick menu of them instead.
 
 - **Folder sizes** (off until asked for): counted through every folder inside, all folders at
   once, in the background. What was counted is kept even when you leave before the count ends,
-  and on a spinning disk the small folders come in first.
+  and on a spinning disk the small folders come in first. In a cloud account one listing that
+  rclone asks the service for counts every folder below, and isn't asked again for five
+  minutes.
 - **Git status**: the state of each file in a repository.
 - **Cloud** (new since 0.1.0, in the next release): the accounts rclone has, such as Google
   Drive or OneDrive, each with whether its sign-in still works, how much of its space is used,
   and what it lets toca do with your files. Each account signed in is a drive in the sidebar,
   to browse like any folder: toca mounts it through rclone, reads only what you open (no
-  thumbnails, folder sizes or git status there), and its switch takes it out of the sidebar.
+  thumbnails or git status there), and its switch takes it out of the sidebar.
   What's deleted there goes to the service's own trash, Google Drive's for instance, to be
   restored from it; an account whose service keeps nothing deleted takes Shift+Delete instead.
   A file opened there is brought down first, with how far that's got in the status bar and

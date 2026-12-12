@@ -276,6 +276,18 @@ lsjson)
     printf '{"Path":"%s","Name":"%s","Size":0,"IsDir":false,"ID":"1LookFileId_x-9"}\n' "${2#*:}" "${2##*/}"
     exit 0 ;;
   esac
+  # Every file below a folder, one a line, to add up what its folders hold.
+  case " $* " in *" -R "*)
+    there=$(local_of "$2")
+    [ -d "$there" ] || { echo "ERROR : directory not found" >&2; exit 3; }
+    [ "${LOOK_CARRY:-}" = slow ] && sleep 4
+    echo "rclone listed $2" >>"@LAUNCHED@"
+    (cd "$there" && find . -mindepth 1 \( -type f -printf '%P\t%s\tfalse\n' \) -o \( -type d -printf '%P\t-1\ttrue\n' \)) |
+      awk -F '\t' 'BEGIN { print "[" }
+      NR > 1 { print line "," } { line = sprintf("{\"Path\":\"%s\",\"Size\":%s,\"IsDir\":%s}", $1, $2, $3) }
+      END { if (NR) print line; print "]" }'
+    exit 0 ;;
+  esac
   case " $* " in *" --drive-trashed-only "*) ;; *) echo "lsjson without --drive-trashed-only" >&2; exit 1 ;; esac
   [ "$2" = gdrive: ] || { echo '[]'; exit 0; }
   [ "${LOOK_TRASH:-}" = fails ] && { echo 'Failed to lsjson: dial tcp: lookup www.googleapis.com: no such host' >&2; exit 1; }
