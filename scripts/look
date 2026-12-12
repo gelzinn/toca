@@ -135,9 +135,10 @@ chmod +x "$run/bin/xdg-terminal-exec" "$run/bin/ghostty"
 # rclone never reaches a real account: its stand-in has three made-up ones, gdrive signed out
 # until "signed-in" is written into its config, target/look-rclone.conf, fotos signed in and
 # arquivo offline. LOOK_RCLONE=signed-in signs gdrive in from the start, =missing makes it as
-# if rclone weren't installed, and =none leaves it with no accounts. Mounting one fills its folder with made-up files and lists it in
-# the copied mount table; fusermount3 takes it out again. systemctl only notes what it was
-# asked, so no test starts or enables a unit of the user's.
+# if rclone weren't installed, and =none leaves it with no accounts. Mounting one fills its
+# folder with made-up files and lists it in the copied mount table, or fails as FUSE would
+# without its device when LOOK_MOUNT=fails; fusermount3 takes it out again. systemctl only
+# notes what it was asked, so no test starts or enables a unit of the user's.
 rclone_conf=$root/target/look-rclone.conf
 : >"$rclone_conf"
 cat >"$run/bin/rclone" <<'RCLONE'
@@ -166,10 +167,21 @@ about)
 mount)
   remote=$2
   point=
+  log=
   shift 2
-  for arg; do
-    case $arg in --*) ;; *) [ -z "$point" ] && point=$arg ;; esac
+  while [ $# -gt 0 ]; do
+    case $1 in
+    --log-file) log=$2; shift ;;
+    --devname | --vfs-cache-mode) shift ;;
+    --*) ;;
+    *) [ -z "$point" ] && point=$1 ;;
+    esac
+    shift
   done
+  if [ "${LOOK_MOUNT:-}" = fails ]; then
+    echo "CRITICAL: mount helper error: fusermount3: fuse device not found" >"$log"
+    exit 1
+  fi
   mkdir -p "$point/Documentos/Contratos" "$point/Fotos de 2024" "$point/Projetos" || exit 1
   printf 'Lista de compras\n' >"$point/Documentos/lista.txt"
   printf 'Orçamento\n' >"$point/Documentos/Orçamento 2025.csv"

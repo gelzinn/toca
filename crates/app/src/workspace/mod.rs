@@ -39,7 +39,7 @@ pub struct Workspace {
     places: Places,
     shortcuts: Option<(Entity<Shortcuts>, Subscription)>,
     /// The settings page, in place of the tabs while it's open.
-    settings: Option<(Entity<SettingsPage>, Subscription)>,
+    settings: Option<(Entity<SettingsPage>, [Subscription; 2])>,
     gear: Gear,
     /// Set in the window `toca --choose` opens: the file chooser.
     chooser: Option<chooser::Chooser>,
@@ -135,8 +135,11 @@ impl Workspace {
         let lists = SidebarLists { places: self.places.clone(), unmounted: self.drives.unmounted.clone() };
         let page = cx.new(|cx| SettingsPage::new(lists, cx));
         let closed = cx.subscribe(&page, |this, _, _: &settings_page::Closed, cx| this.close_settings(cx));
+        let unmount = cx.subscribe(&page, |this, _, settings_page::UnmountCloud(point, label), cx| {
+            this.unmount(point.clone(), label.clone(), cx)
+        });
         page.read(cx).focus_handle(cx).focus(window, cx);
-        self.settings = Some((page, closed));
+        self.settings = Some((page, [closed, unmount]));
         cx.notify();
     }
 

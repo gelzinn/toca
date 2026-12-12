@@ -25,13 +25,12 @@ pub fn start(cx: &mut App) {
     .detach();
 }
 
-/// Mounts `remote` off the window's thread.
-pub fn mount(remote: Remote, all: Vec<Remote>, cx: &mut App) -> Task<bool> {
+/// Mounts `remote` off the window's thread: why it didn't, when it didn't.
+pub fn mount(remote: Remote, all: Vec<Remote>, cx: &mut App) -> Task<Result<(), &'static str>> {
     cx.background_spawn(async move {
         let mounted = cloud::mount(&remote, &all).map(drop);
-        let ok = mounted.is_ok();
         report(&remote, mounted);
-        ok
+        mounted
     })
 }
 

@@ -10,6 +10,7 @@ use std::{
     io::Read,
     path::PathBuf,
     process::{Command, Stdio},
+    sync::{Mutex, PoisonError},
     thread,
     time::{Duration, Instant},
 };
@@ -164,22 +165,51 @@ pub fn mounted_at(point: &std::path::Path) -> Option<String> {
 /// it after toca closes. Files read are kept in rclone's cache, so opening one again doesn't
 /// fetch it again, and an account that can only read is mounted to only read.
 pub fn mount(remote: &Remote, all: &[Remote]) -> Result<PathBuf, &'static str> {
+    // A second mount of the same account would stack on the first: one mount at a time, each
+    // looking first whether it's needed.
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(point) = mounted().remove(&remote.name) {
+        return Ok(point);
+    }
     let point = mount_point(remote, all);
     std::fs::create_dir_all(&point).map_err(|_| "couldn't make the folder to mount it in")?;
+    let log = mount_root().with_file_name(format!("rclone-{}.log", remote.name));
+    let _ = std::fs::remove_file(&log);
     let target = format!("{}:", remote.name);
     let mut command = rclone(["mount", target.as_str()]);
-    command.arg(&point).args(["--daemon", "--vfs-cache-mode", "full"]);
+    // The mount table names the account as --devname has it; rclone's own name for some
+    // accounts is what they stand for, as an alias's folder.
+    command.arg(&point).args(["--daemon", "--vfs-cache-mode", "full", "--devname", target.as_str()]);
     if read_only(remote) {
         command.arg("--read-only");
     }
-    // The rclone left serving the mount would hold pipes open for as long as it runs, so
-    // nothing it says is read: only whether the mount came up.
-    command.stdout(Stdio::null()).stderr(Stdio::null());
-    if succeeds_within(&mut command, Duration::from_secs(60)) {
+    // The rclone left serving the mount would hold pipes open for as long as it runs: what it
+    // says goes to a file, read only if the mount doesn't come up.
+    command.arg("--log-file").arg(&log).stdout(Stdio::null()).stderr(Stdio::null());
+    if succeeds_within(&mut command, Duration::from_secs(90)) {
         Ok(point)
     } else {
         let _ = std::fs::remove_dir(&point);
-        Err("couldn't mount it")
+        Err(mount_failure(&std::fs::read_to_string(&log).unwrap_or_default()))
+    }
+}
+
+/// Why a mount didn't come up, from the words rclone logged; the words go no further.
+fn mount_failure(log: &str) -> &'static str {
+    let said = log.to_lowercase();
+    if said.contains("didn't find section in config") {
+        "rclone no longer has this account"
+    } else if ["fusermount", "/dev/fuse", "fuse: device not found"].iter().any(|word| said.contains(word)) {
+        "FUSE isn't working on this computer"
+    } else if ["already mounted", "not empty", "busy"].iter().any(|word| said.contains(word)) {
+        "its folder is in use"
+    } else {
+        match classify_failure(&said) {
+            Status::SignedOut => "the sign-in expired",
+            Status::Unreachable => "couldn't reach it",
+            _ => "couldn't mount it",
+        }
     }
 }
 
@@ -532,6 +562,23 @@ mod tests {
         let two = [drive(None), work.clone()];
         assert_eq!(mount_point(&work, &two), mount_root().join("Google Drive (work)"));
         assert!(mount_root().ends_with("toca/cloud"));
+    }
+
+    #[test]
+    fn says_why_a_mount_failed_in_words_of_its_own() {
+        let said = |log: &str| mount_failure(log);
+        assert_eq!(
+            said("CRITICAL: Failed to create file system for \"nope:\": didn't find section in config file (\"nope\")"),
+            "rclone no longer has this account"
+        );
+        assert_eq!(
+            said("mount helper error: fusermount3: fuse device not found"),
+            "FUSE isn't working on this computer"
+        );
+        assert_eq!(said("Fatal error: directory already mounted"), "its folder is in use");
+        assert_eq!(said("couldn't fetch token: invalid_grant: maybe token expired?"), "the sign-in expired");
+        assert_eq!(said("dial tcp: lookup www.googleapis.com: no such host"), "couldn't reach it");
+        assert_eq!(said(""), "couldn't mount it");
     }
 
     #[test]

@@ -28,7 +28,7 @@ use toca_core::{
     sidebar::{self, List, Sidebar},
 };
 
-use crate::{cloud_mounts, icons, layout, prefs, theme::Theme};
+use crate::{cloud_mounts, icons, layout, mount_watch::Mounts, prefs, theme::Theme};
 
 /// Google Drive's mark, in its own colours.
 static GOOGLE_DRIVE: LazyLock<Arc<Image>> = LazyLock::new(|| {
@@ -38,6 +38,10 @@ static GOOGLE_DRIVE: LazyLock<Arc<Image>> = LazyLock::new(|| {
 actions!(settings_page, [CloseSettings, NextSetting, PrevSetting, ToggleSetting]);
 
 pub struct Closed;
+
+/// A cloud account switched off: the window unmounts it as it does a drive, moving the tabs in
+/// it out first.
+pub struct UnmountCloud(pub PathBuf, pub String);
 
 /// A setting that's on or off, with what it does in words.
 struct Switch {
@@ -125,6 +129,8 @@ struct Cloud {
     watch: Option<(PathBuf, RecommendedWatcher)>,
     /// The accounts being mounted now.
     mounting: HashSet<String>,
+    /// Why each account that didn't mount didn't, until it's tried again.
+    unmountable: HashMap<String, &'static str>,
 }
 
 /// A save writes beside a file and renames it over; one look covers both.
@@ -139,6 +145,8 @@ pub struct SettingsPage {
     cloud: Cloud,
     /// Where each row was drawn, to scroll the one the keyboard moves to into view.
     rows: Rc<RefCell<Vec<Bounds<Pixels>>>>,
+    /// Follows the mount table, so an account's row says whether it's mounted.
+    _mounts: gpui::Subscription,
 }
 
 impl SettingsPage {
@@ -150,6 +158,7 @@ impl SettingsPage {
             lists,
             cloud: Cloud::default(),
             rows: Rc::default(),
+            _mounts: cx.observe_global::<Mounts>(|page, cx| page.read_mounts(cx)),
         };
         page.look_for_rclone(cx);
         page
@@ -224,17 +233,36 @@ impl SettingsPage {
         {
             return;
         }
+        self.cloud.unmountable.remove(name);
         let mounting = cloud_mounts::mount(remote.clone(), rclone.remotes.clone(), cx);
         let name = name.to_string();
         cx.spawn(async move |this, cx| {
-            mounting.await;
+            let result = mounting.await;
             let mounted = cx.background_spawn(async { cloud::mounted() }).await;
             this.update(cx, |page, cx| {
                 page.cloud.mounting.remove(&name);
+                if let Err(why) = result {
+                    page.cloud.unmountable.insert(name, why);
+                }
                 if let Some(Some(rclone)) = &mut page.cloud.rclone {
                     rclone.mounted = mounted;
                 }
                 cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Reads which accounts are mounted again, once the mount table changed.
+    fn read_mounts(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let mounted = cx.background_spawn(async { cloud::mounted() }).await;
+            this.update(cx, |page, cx| {
+                if let Some(Some(rclone)) = &mut page.cloud.rclone {
+                    rclone.mounted = mounted;
+                    cx.notify();
+                }
             })
             .ok();
         })
@@ -255,17 +283,14 @@ impl SettingsPage {
         if !shown {
             return self.mount(name, cx);
         }
-        let Some(Some(rclone)) = &mut self.cloud.rclone else { return };
-        let Some(point) = rclone.mounted.remove(name) else { return };
-        cx.background_spawn(async move {
-            let unmounted = drives::unmount_command(&point).status().is_ok_and(|status| status.success());
-            if unmounted {
-                let _ = std::fs::remove_dir(&point);
-            } else {
-                log::warn!("couldn't unmount {}", point.display());
-            }
-        })
-        .detach();
+        self.cloud.unmountable.remove(name);
+        let Some(Some(rclone)) = &self.cloud.rclone else { return };
+        let (Some(point), Some(remote)) =
+            (rclone.mounted.get(name), rclone.remotes.iter().find(|remote| remote.name == name))
+        else {
+            return;
+        };
+        cx.emit(UnmountCloud(point.clone(), cloud::label(remote, &rclone.remotes)));
     }
 
     /// Looks for rclone again whenever `file` changes: its config, or where it's installed.
@@ -360,6 +385,8 @@ impl SettingsPage {
         let status = self.cloud.statuses.get(&remote.name).copied().unwrap_or(Status::Checking);
         let shown = self.in_sidebar(&remote.name);
         let mounting = self.cloud.mounting.contains(&remote.name);
+        let mounted = matches!(&self.cloud.rclone, Some(Some(rclone)) if rclone.mounted.contains_key(&remote.name));
+        let unmountable = self.cloud.unmountable.get(&remote.name).copied();
         let state = match status {
             Status::Checking => "checking its sign-in".to_string(),
             Status::SignedIn { used: Some(used), total: Some(total) } => {
@@ -371,17 +398,24 @@ impl SettingsPage {
             Status::Unreachable => "couldn't reach it".to_string(),
             Status::Failed => "couldn't check the sign-in".to_string(),
         };
+        let signed_in = matches!(status, Status::SignedIn { .. });
         let control = match status {
             Status::Checking => Control::Note("Checking…".into()),
-            Status::SignedIn { .. } if mounting => Control::Note("Mounting…".into()),
+            Status::SignedIn { .. } if mounting || (shown && !mounted && unmountable.is_none()) => {
+                Control::Note("Mounting…".into())
+            }
+            Status::SignedIn { .. } if shown && unmountable.is_some() => Control::Action("Try again"),
             Status::SignedIn { .. } => Control::Switch(shown),
             Status::Unreachable => Control::Action("Check again"),
             Status::SignedOut | Status::Failed => Control::Action("Sign in again"),
         };
-        let place = match status {
-            Status::SignedIn { .. } if shown => " · in the sidebar",
-            Status::SignedIn { .. } => " · not in the sidebar",
-            _ => "",
+        let place = match (signed_in, shown, mounted, unmountable) {
+            (false, ..) => String::new(),
+            (true, true, false, Some(why)) => format!(" · couldn't put it in the sidebar: {why}"),
+            (true, true, true, _) => " · in the sidebar".into(),
+            (true, false, true, _) => " · still in the sidebar, in use".into(),
+            (true, false, false, _) => " · not in the sidebar".into(),
+            (true, true, false, None) => " · going in the sidebar".into(),
         };
         Line {
             row: Row::Account(remote.name.clone()),
@@ -530,7 +564,9 @@ impl SettingsPage {
             Row::Account(name) => {
                 let status = self.cloud.statuses.get(&name).copied();
                 if matches!(status, Some(Status::SignedIn { .. })) {
-                    if !self.cloud.mounting.contains(&name) {
+                    if self.in_sidebar(&name) && self.cloud.unmountable.contains_key(&name) {
+                        self.mount(&name, cx);
+                    } else if !self.cloud.mounting.contains(&name) {
                         self.flip_account(&name, cx);
                     }
                 } else if status.is_some_and(Status::needs_sign_in) {
@@ -591,6 +627,8 @@ fn homely(place: &Place) -> SharedString {
 }
 
 impl EventEmitter<Closed> for SettingsPage {}
+
+impl EventEmitter<UnmountCloud> for SettingsPage {}
 
 impl Focusable for SettingsPage {
     fn focus_handle(&self, _: &App) -> FocusHandle {
