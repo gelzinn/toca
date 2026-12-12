@@ -38,7 +38,7 @@ window, it moves to the core.
 | Where | What |
 | --- | --- |
 | `main.rs` | Starting up: the window, the chooser or the portal service; the key bindings |
-| `workspace/` | The window: the sidebar, the tabs, the preview pane, the settings page, the chooser's bar |
+| `workspace/` | The window: the sidebar, the tabs, the preview pane, the settings page, the chooser's bar, mounting and unmounting drives |
 | `browser/` | One folder view, one per tab: the toolbar, the list in its three views, selection, menus, drag and drop, search, properties |
 | `settings_page.rs`, `shortcuts.rs` | The settings page and the F1 sheet |
 | `text_input.rs`, `context_menu.rs`, `scrollbar.rs` | Widgets used across the window |
@@ -78,7 +78,7 @@ arrive together are taken together, so a burst of them redraws once.
 | Views, columns, pane widths, hidden files, the order of Places | `$XDG_STATE_HOME/toca/layout` |
 | Folder sizes | `$XDG_STATE_HOME/toca/folder-sizes` |
 | The drives' order | `$XDG_STATE_HOME/toca/drives` |
-| Bookmarks and drives hidden from the sidebar | `$XDG_STATE_HOME/toca/hidden` |
+| Bookmarks and drives hidden from the sidebar, and whether it lists unmounted drives | `$XDG_STATE_HOME/toca/sidebar` |
 | Bookmarks | GTK's, in `$XDG_CONFIG_HOME/gtk-3.0/bookmarks`, shared with other file managers |
 | Thumbnails | The freedesktop cache, `$XDG_CACHE_HOME/thumbnails`, shared the same way |
 | Deleted files | The freedesktop trash, on each drive |

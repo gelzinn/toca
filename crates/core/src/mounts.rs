@@ -56,6 +56,12 @@ impl Table {
         found
     }
 
+    /// Where the drive at `source` (a device, as `/dev/sda1`) is mounted, the first of its mount
+    /// points when it has several.
+    pub fn point_of(&self, source: &Path) -> Option<&Path> {
+        self.0.iter().find(|mount| Path::new(&mount.source) == source).map(|mount| mount.point.as_path())
+    }
+
     /// Whether any NTFS drive is mounted: without one, nothing carries Windows' attributes.
     pub fn has_ntfs(&self) -> bool {
         self.0.iter().any(|mount| is_ntfs(&mount.fs_type))

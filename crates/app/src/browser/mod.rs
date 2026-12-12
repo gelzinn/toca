@@ -165,6 +165,10 @@ pub enum BrowserEvent {
     Chosen(PathBuf),
     /// A file selected in the chooser, which a save takes the name of.
     Selected(PathBuf),
+    /// A drive to mount, and open once it is when `true`.
+    Mount(toca_core::drives::Unmounted, bool),
+    /// The drive mounted at the path to unmount, with its name.
+    Unmount(PathBuf, String),
 }
 
 pub use self::{

@@ -20,6 +20,8 @@ impl Workspace {
                 BrowserEvent::OpenInNewTab(dir) => this.open_tab(dir.clone(), false, cx),
                 BrowserEvent::Chosen(path) => this.chooser_chosen(path.clone(), cx),
                 BrowserEvent::Selected(path) => this.chooser_selected(path, cx),
+                BrowserEvent::Mount(drive, open) => this.mount(drive.clone(), *open, cx),
+                BrowserEvent::Unmount(point, label) => this.unmount(point.clone(), label.clone(), cx),
             }),
         ];
         self.tabs.push(Tab { browser, _subscriptions: subscriptions });

@@ -2,7 +2,10 @@
 
 use std::ffi::OsStr;
 
-use toca_core::sidebar::{self, List};
+use toca_core::{
+    drives::Unmounted,
+    sidebar::{self, List},
+};
 
 use super::{menus::MenuBuilder, *};
 
@@ -29,7 +32,14 @@ impl Browser {
                 let path = place.path.clone();
                 menu.entry("Remove from Bookmarks", None, move |this, _, cx| this.unbookmark(path.clone(), cx));
             }
-            PlaceKind::Drive | PlaceKind::Root => {}
+            PlaceKind::Drive => {
+                menu.separator();
+                let (point, label) = (place.path.clone(), place.label.clone());
+                menu.entry("Unmount", None, move |_, _, cx| {
+                    cx.emit(BrowserEvent::Unmount(point.clone(), label.clone()))
+                });
+            }
+            PlaceKind::Root => {}
             kind => {
                 menu.separator();
                 menu.entry("Hide from Places", None, move |_, _, cx| {
@@ -87,6 +97,55 @@ impl Browser {
         if !menu.is_empty() {
             self.show_menu(menu, position, Anchor::TopLeft, window, cx);
         }
+    }
+
+    /// The menu on the Drives heading: each drive, checked when the sidebar lists it, and
+    /// whether it lists the drives that aren't mounted, to mount from there.
+    pub fn open_drives_menu(
+        &mut self,
+        drives: Vec<(Place, bool)>,
+        unmounted: Vec<(Unmounted, bool)>,
+        listing_unmounted: bool,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut menu = MenuBuilder::default();
+        menu.heading("Show in Drives");
+        for (place, shown) in drives {
+            let key = place.path.into_os_string();
+            menu.check(place.label, shown, None, move |this, _, cx| this.hide_in_sidebar(List::Drives, &key, cx));
+            menu.icon_last(icons::place(place.kind));
+        }
+        for (drive, shown) in unmounted {
+            let key = drive.key;
+            menu.check(drive.label, shown, Some("Not mounted"), move |this, _, cx| {
+                this.hide_in_sidebar(List::Drives, &key, cx)
+            });
+            menu.icon_last(icons::place(PlaceKind::Drive));
+        }
+        menu.separator();
+        menu.check("Show Unmounted Drives", listing_unmounted, None, |this, _, cx| {
+            if let Err(error) = sidebar::toggle_unmounted() {
+                this.flash(format!("Couldn't change the sidebar: {error}"), cx);
+            }
+        });
+        self.show_menu(menu, position, Anchor::TopLeft, window, cx);
+    }
+
+    /// The menu for a drive that isn't mounted.
+    pub fn open_unmounted_menu(
+        &mut self,
+        drive: Unmounted,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut menu = MenuBuilder::default();
+        let opened = drive.clone();
+        menu.entry("Mount and Open", Some("Click"), move |_, _, cx| cx.emit(BrowserEvent::Mount(opened.clone(), true)));
+        menu.entry("Mount", None, move |_, _, cx| cx.emit(BrowserEvent::Mount(drive.clone(), false)));
+        self.show_menu(menu, position, Anchor::TopLeft, window, cx);
     }
 
     /// Hides a bookmark or a drive from the sidebar, or brings it back; the sidebars of every

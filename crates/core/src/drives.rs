@@ -2,10 +2,14 @@
 
 use std::{
     collections::HashMap,
+    ffi::OsString,
     fs, io,
     os::fd::AsFd,
     path::{Path, PathBuf},
+    process::Command,
 };
+
+use serde::Deserialize;
 
 use crate::places::{decode_escapes, path_from_bytes};
 
@@ -182,6 +186,144 @@ pub fn wait_for_mount_change(mountinfo: &fs::File) -> io::Result<()> {
     }
 }
 
+/// A drive with a filesystem that isn't mounted, which the sidebar lists to mount.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unmounted {
+    /// The block device, as `/dev/sda1`.
+    pub device: PathBuf,
+    pub label: String,
+    /// What names it while it isn't mounted, to hide it by: its filesystem's UUID, or the
+    /// device when it has none.
+    pub key: OsString,
+    pub fs_type: String,
+    pub size: u64,
+}
+
+/// Filesystems a drive is mounted with to read and write files on it; not swap, encrypted
+/// containers, or the members of an array.
+const MOUNTABLE: [&str; 15] = [
+    "ext2", "ext3", "ext4", "btrfs", "xfs", "f2fs", "bcachefs", "ntfs", "ntfs3", "exfat", "vfat", "hfsplus", "iso9660",
+    "udf", "jfs",
+];
+
+/// Partition types that hold a system's own workings rather than files: EFI, Microsoft's
+/// reserved and recovery partitions, and BIOS boot, as GPT and MBR write them.
+const SYSTEM_PARTITIONS: [&str; 6] = [
+    "c12a7328-f81f-11d2-ba4b-00a0c93ec93b",
+    "e3c9e316-0b5c-4db8-817d-f92df00215ae",
+    "de94bba4-06d1-4d40-a16a-bfd50179d6ac",
+    "21686148-6449-6e6f-744e-656564454649",
+    "0xef",
+    "0x27",
+];
+
+/// Names partitioning tools give every partition, which say nothing about one.
+const GENERIC_NAMES: [&str; 3] = ["Basic data partition", "Microsoft basic data", "Linux filesystem"];
+
+#[derive(Deserialize)]
+struct Lsblk {
+    blockdevices: Vec<Block>,
+}
+
+#[derive(Deserialize)]
+struct Block {
+    path: Option<String>,
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    fstype: Option<String>,
+    parttype: Option<String>,
+    label: Option<String>,
+    partlabel: Option<String>,
+    uuid: Option<String>,
+    size: Option<u64>,
+    #[serde(default)]
+    mountpoints: Vec<Option<String>>,
+}
+
+/// The drives with a filesystem that aren't mounted, as udev knows them; nothing is read from
+/// the drives.
+pub fn unmounted() -> Vec<Unmounted> {
+    let output = Command::new("lsblk")
+        .args(["--json", "--list", "--bytes", "--output"])
+        .arg("PATH,TYPE,FSTYPE,PARTTYPE,LABEL,PARTLABEL,UUID,SIZE,MOUNTPOINTS")
+        .output();
+    match output {
+        Ok(output) if output.status.success() => parse_lsblk(&String::from_utf8_lossy(&output.stdout)),
+        _ => Vec::new(),
+    }
+}
+
+fn parse_lsblk(json: &str) -> Vec<Unmounted> {
+    let Ok(lsblk) = serde_json::from_str::<Lsblk>(json) else { return Vec::new() };
+    lsblk
+        .blockdevices
+        .into_iter()
+        .filter_map(|block| {
+            let device = block.path?;
+            let fs_type = block.fstype.filter(|fs_type| MOUNTABLE.contains(&fs_type.as_str()))?;
+            let mounted = block.mountpoints.iter().flatten().any(|point| !point.is_empty());
+            let system = block.parttype.is_some_and(|kind| SYSTEM_PARTITIONS.contains(&kind.to_lowercase().as_str()));
+            if mounted || system || block.kind.as_deref() == Some("loop") {
+                return None;
+            }
+            let size = block.size.unwrap_or(0);
+            let named = |name: &Option<String>| name.clone().filter(|name| !name.trim().is_empty());
+            let label = named(&block.label)
+                .or_else(|| named(&block.partlabel).filter(|name| !GENERIC_NAMES.contains(&name.as_str())))
+                .unwrap_or_else(|| format!("{} Drive", crate::fmt::size(size)));
+            let key = block.uuid.filter(|uuid| !uuid.is_empty()).unwrap_or_else(|| device.clone()).into();
+            Some(Unmounted { device: device.into(), label, key, fs_type, size })
+        })
+        .collect()
+}
+
+/// What mounts a drive: udisks, as the desktop does, which asks for a password through the
+/// desktop's prompt when the drive isn't one a user may mount freely.
+pub fn mount_command(device: &Path) -> Command {
+    let mut command = Command::new("udisksctl");
+    command.args(["mount", "--block-device"]).arg(device);
+    command
+}
+
+/// Where the drive at `device` is mounted now, once a mount has finished.
+pub fn mounted_at(device: &Path) -> Option<PathBuf> {
+    crate::mounts::Table::read().point_of(device).map(Path::to_path_buf)
+}
+
+/// What unmounts the drive mounted at `point`: udisks for a device, as it was likely mounted
+/// with, and `umount` for anything else, such as a network share.
+pub fn unmount_command(point: &Path) -> Command {
+    let table = crate::mounts::Table::read();
+    unmount_args(point, table.at(point).filter(|mount| mount.point == point).map(|mount| mount.source.as_str()))
+}
+
+fn unmount_args(point: &Path, source: Option<&str>) -> Command {
+    match source.filter(|source| source.starts_with("/dev/")) {
+        Some(device) => {
+            let mut command = Command::new("udisksctl");
+            command.args(["unmount", "--block-device", device]);
+            command
+        }
+        None => {
+            let mut command = Command::new("umount");
+            command.arg(point);
+            command
+        }
+    }
+}
+
+/// What went wrong, from what `udisksctl` or `umount` printed: its last line carries D-Bus's
+/// names and the device before the reason, as "Error unmounting /dev/sdc2: target is busy".
+pub fn failure(stderr: &str) -> String {
+    let line = stderr.lines().rev().map(str::trim).find(|line| !line.is_empty()).unwrap_or("it failed");
+    let reason = line.rsplit(": ").next().unwrap_or(line).trim_end_matches('.');
+    let mut reason = reason.to_string();
+    if let Some(first) = reason.get(..1) {
+        reason.replace_range(..1, &first.to_uppercase());
+    }
+    reason
+}
+
 /// How a filesystem type reads to someone who isn't reading `mount` output.
 pub fn describe_fs(fs_type: &str) -> String {
     match fs_type {
@@ -199,6 +341,52 @@ pub fn describe_fs(fs_type: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lists_only_drives_to_mount() {
+        let json = r#"{"blockdevices": [
+          {"path": "/dev/sda", "type": "disk", "fstype": null, "parttype": null, "label": null, "partlabel": null, "uuid": null, "size": 960197124096, "mountpoints": [null]},
+          {"path": "/dev/sda1", "type": "part", "fstype": "exfat", "parttype": "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7", "label": "SSD-960GB", "partlabel": "SSD 960GB", "uuid": "1A2B-3C4D", "size": 960196058624, "mountpoints": [null]},
+          {"path": "/dev/sdb1", "type": "part", "fstype": "crypto_LUKS", "parttype": null, "label": "Backup", "partlabel": null, "uuid": "u2", "size": 1, "mountpoints": [null]},
+          {"path": "/dev/sdc2", "type": "part", "fstype": "ntfs", "parttype": null, "label": "HD", "partlabel": null, "uuid": "u3", "size": 1, "mountpoints": ["/run/media/u/HD"]},
+          {"path": "/dev/nvme0n1p1", "type": "part", "fstype": "vfat", "parttype": "C12A7328-F81F-11D2-BA4B-00A0C93EC93B", "label": null, "partlabel": null, "uuid": "u4", "size": 1, "mountpoints": [null]},
+          {"path": "/dev/nvme0n1p4", "type": "part", "fstype": "ntfs", "parttype": "de94bba4-06d1-4d40-a16a-bfd50179d6ac", "label": null, "partlabel": null, "uuid": "u5", "size": 1, "mountpoints": [null]},
+          {"path": "/dev/zram0", "type": "disk", "fstype": "swap", "parttype": null, "label": null, "partlabel": null, "uuid": "u6", "size": 1, "mountpoints": ["[SWAP]"]},
+          {"path": "/dev/loop0", "type": "loop", "fstype": "iso9660", "parttype": null, "label": "CD", "partlabel": null, "uuid": "u7", "size": 1, "mountpoints": [null]},
+          {"path": "/dev/sdd1", "type": "part", "fstype": "ext4", "parttype": null, "label": null, "partlabel": "Linux filesystem", "uuid": null, "size": 500107862016, "mountpoints": []}
+        ]}"#;
+        let drives = parse_lsblk(json);
+        let found: Vec<(&str, &str, &str)> =
+            drives.iter().map(|d| (d.device.to_str().unwrap(), d.label.as_str(), d.key.to_str().unwrap())).collect();
+        assert_eq!(found, [("/dev/sda1", "SSD-960GB", "1A2B-3C4D"), ("/dev/sdd1", "500 GB Drive", "/dev/sdd1")]);
+        assert!(parse_lsblk("not json").is_empty());
+    }
+
+    #[test]
+    fn failures_read_as_their_reason() {
+        let busy = "Error unmounting /dev/sdc2: GDBus.Error:org.freedesktop.UDisks2.Error.DeviceBusy: \
+                    Error unmounting /dev/sdc2: target is busy\n";
+        assert_eq!(failure(busy), "Target is busy");
+        let refused = "Error mounting /dev/sda1: GDBus.Error:org.freedesktop.UDisks2.Error.NotAuthorizedDismissed: \
+                       Not authorized to perform operation\n\n";
+        assert_eq!(failure(refused), "Not authorized to perform operation");
+        assert_eq!(failure(""), "It failed");
+    }
+
+    #[test]
+    fn unmounts_a_device_through_udisks_and_the_rest_with_umount() {
+        let argv = |command: Command| {
+            std::iter::once(command.get_program().to_owned())
+                .chain(command.get_args().map(|a| a.to_owned()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            argv(unmount_args(Path::new("/run/media/u/HD"), Some("/dev/sdc2"))),
+            ["udisksctl", "unmount", "--block-device", "/dev/sdc2"]
+        );
+        assert_eq!(argv(unmount_args(Path::new("/mnt/share"), Some("//nas/share"))), ["umount", "/mnt/share"]);
+        assert_eq!(argv(mount_command(Path::new("/dev/sda1"))), ["udisksctl", "mount", "--block-device", "/dev/sda1"]);
+    }
 
     #[test]
     fn one_entry_per_device_root_first() {

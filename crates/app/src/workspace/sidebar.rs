@@ -4,7 +4,8 @@ use std::path::Path;
 
 use gpui::{AnyElement, Context, Div, Focusable, MouseButton, MouseDownEvent, Pixels, div, prelude::*, px};
 use toca_core::{
-    places::{self, Place},
+    drives::Unmounted,
+    places::{self, Place, PlaceKind},
     sidebar::List,
 };
 
@@ -134,7 +135,19 @@ impl Workspace {
                             this.active_browser()
                                 .update(cx, |browser, cx| browser.open_bookmarks_menu(bookmarks, at, window, cx));
                         }
-                        Section::Drives => {}
+                        Section::Drives => {
+                            let drives = this.with_shown(List::Drives, &this.places.drives);
+                            let unmounted = this
+                                .drives
+                                .unmounted
+                                .iter()
+                                .map(|drive| (drive.clone(), !this.places.sidebar.hides(List::Drives, &drive.key)))
+                                .collect();
+                            let listing = this.places.sidebar.unmounted;
+                            this.active_browser().update(cx, |browser, cx| {
+                                browser.open_drives_menu(drives, unmounted, listing, at, window, cx)
+                            });
+                        }
                     }
                 }),
             );
@@ -239,9 +252,44 @@ impl Workspace {
             }))
     }
 
+    /// A drive that isn't mounted, dimmed: a click mounts it and opens it.
+    fn render_unmounted_row(&self, i: usize, drive: Unmounted, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.global::<Theme>().clone();
+        let icon_column = self.icon_column(&theme);
+        let menu_drive = drive.clone();
+        let label = drive.label.clone();
+        div()
+            .id(("unmounted", i))
+            .h(px(28.))
+            .mx_1p5()
+            .px_2()
+            .gap_2()
+            .flex()
+            .items_center()
+            .rounded(theme.small_radius())
+            .cursor_pointer()
+            .text_color(theme.muted)
+            .hover(|row| row.bg(theme.hover))
+            .on_click(cx.listener(move |this, _, _, cx| this.mount(drive.clone(), true, cx)))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    let (drive, at) = (menu_drive.clone(), event.position);
+                    cx.stop_propagation();
+                    this.active_browser().update(cx, |browser, cx| browser.open_unmounted_menu(drive, at, window, cx));
+                }),
+            )
+            .child(div().w(icon_column).flex().flex_shrink_0().justify_center().opacity(0.6).child(icons::glyph(
+                icons::place(PlaceKind::Drive),
+                theme.text_size,
+                &theme,
+            )))
+            .child(div().min_w_0().truncate().child(label))
+    }
+
     /// Each place in `list`, with whether the sidebar shows it.
     fn with_shown(&self, list: List, places: &[Place]) -> Vec<(Place, bool)> {
-        places.iter().map(|place| (place.clone(), !self.places.hidden.hides(list, place.path.as_os_str()))).collect()
+        places.iter().map(|place| (place.clone(), !self.places.sidebar.hides(list, place.path.as_os_str()))).collect()
     }
 
     /// The places in `list` the sidebar shows.
@@ -272,7 +320,21 @@ impl Workspace {
             })
             .child({
                 let computer_row = self.render_computer_row(computer, cx).into_any_element();
-                self.render_section(Section::Drives, &self.places.drives.clone(), current, Some(computer_row), cx)
+                let drives = self.shown(List::Drives, &self.places.drives);
+                let unmounted: Vec<Unmounted> = self
+                    .drives
+                    .unmounted
+                    .iter()
+                    .filter(|drive| !self.places.sidebar.hides(List::Drives, &drive.key))
+                    .cloned()
+                    .collect();
+                self.render_section(Section::Drives, &drives, current, Some(computer_row), cx).children(
+                    unmounted
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, drive)| self.render_unmounted_row(i, drive, cx).into_any_element())
+                        .collect::<Vec<_>>(),
+                )
             });
         // The preferences sit at the foot of the sidebar, level with the status bar beside it.
         let anchors = self.active_browser().read(cx).menu_anchors();

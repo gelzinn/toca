@@ -1,6 +1,7 @@
 //! The window: the sidebar of places, the open tabs, and the preview as a sidebar on the right.
 
 mod chooser;
+mod drives;
 mod render;
 mod resize;
 mod sidebar;
@@ -42,6 +43,7 @@ pub struct Workspace {
     gear: Gear,
     /// Set in the window `toca --choose` opens: the file chooser.
     chooser: Option<chooser::Chooser>,
+    drives: drives::DriveWork,
     _mounts: [Subscription; 2],
 }
 
@@ -69,6 +71,7 @@ impl Workspace {
     fn reload_places(&mut self, cx: &mut Context<Self>) {
         self.places = places::load();
         share_place_folders(&self.places, cx);
+        self.load_unmounted(cx);
         cx.notify();
     }
 
@@ -86,9 +89,11 @@ impl Workspace {
             settings: None,
             gear: Gear::default(),
             chooser: None,
+            drives: drives::DriveWork::default(),
             _mounts: [mounts, bookmarks],
         };
         share_place_folders(&this.places, cx);
+        this.load_unmounted(cx);
         let browser = cx.new(|cx| Browser::new(dir, select, cx));
         this.push_tab(browser, cx);
         this
