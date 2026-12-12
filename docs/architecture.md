@@ -48,7 +48,7 @@ window, it moves to the core.
 | `cloud_mounts.rs` | Mounting the cloud accounts the sidebar shows, as toca starts and as one is signed in, and which accounts are in trouble, asked again every minute until they're fine |
 | `keeping.rs`, `file_watch.rs` | The folders kept in cloud accounts and what their runs did, followed as the timers write it; following a file or a folder for changes |
 | `thumbs.rs`, `icons.rs`, `ink.rs` | Thumbnails in memory, file icons as Nerd Font glyphs, and where each glyph's drawing sits |
-| `portal.rs`, `dev_tools.rs` | The file chooser service; the terminals and editors found at startup |
+| `portal.rs`, `file_manager.rs`, `dev_tools.rs` | The file chooser service; the "Show in folder" service (`org.freedesktop.FileManager1`); the terminals and editors found at startup |
 
 ## The core crate
 
@@ -60,7 +60,7 @@ window, it moves to the core.
 | `ops`, `trash` | Making, renaming, copying and moving files, and the freedesktop trash |
 | `places`, `drives`, `mounts` | The sidebar's places and bookmarks, the drives, and the mount table |
 | `thumbnails`, `preview`, `facts` | Thumbnails in the shared cache, what the preview and the properties show |
-| `git`, `launch`, `chooser` | Git's state, handing files to other programs, and the portal's requests |
+| `git`, `launch`, `chooser`, `shown` | Git's state, handing files to other programs, the portal's requests, and what other programs ask to be shown |
 | `cloud`, `sign_in` | Cloud accounts through rclone: which it has, what each may do, whether its sign-in works, and mounting each as a drive; adding one, or signing it in again, through rclone's questions |
 | `keep` | Folders kept in a cloud account: the list, the user's systemd timer for each, and the runs (`toca --keep`) that copy what's new |
 | `address`, `fmt` | Paths as the address bar shows them, and sizes and dates in words |
