@@ -1,7 +1,7 @@
 //! Handing files and folders to other programs.
 
 use std::{
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
     io,
     os::unix::process::CommandExt,
     path::{Path, PathBuf},
@@ -14,9 +14,37 @@ pub fn open(path: &Path) -> io::Result<()> {
     spawn_detached(Command::new("xdg-open").arg(path))
 }
 
-/// Opens the user's terminal in `dir`, through Omarchy's own launcher for it.
+/// Opens the user's terminal in `dir`: the one xdg-terminal-exec picks, which is where Omarchy
+/// sets it.
 pub fn open_terminal(dir: &Path) -> io::Result<()> {
-    spawn_detached(Command::new("xdg-terminal-exec").arg(format!("--dir={}", dir.display())))
+    let terminal = Command::new("xdg-terminal-exec").arg("--print-id").stderr(Stdio::null()).output();
+    let id = terminal.ok().map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string());
+    spawn_detached(&mut terminal_command(id.as_deref(), dir))
+}
+
+/// What opens the terminal the desktop entry `id` names in `dir`. Ghostty runs one instance for
+/// all its windows, and a window asked for on its command line, as xdg-terminal-exec asks,
+/// opens where the instance started, whatever folder it's given: only its own `+new-window`
+/// takes the folder along.
+fn terminal_command(id: Option<&str>, dir: &Path) -> Command {
+    let flag = |name: &str| {
+        let mut flag = OsString::from(name);
+        flag.push(dir);
+        flag
+    };
+    let entry = id.and_then(|id| id.split(':').next()).unwrap_or_default();
+    let mut command = if entry.ends_with("ghostty.desktop") {
+        let mut command = Command::new("ghostty");
+        command.arg("+new-window").arg(flag("--working-directory="));
+        command
+    } else {
+        let mut command = Command::new("xdg-terminal-exec");
+        command.arg(flag("--dir="));
+        command
+    };
+    // Terminals that take no folder start where they're started.
+    command.current_dir(dir);
+    command
 }
 
 /// Runs `program` with `path` as its only argument, for editors like `cursor` or `zed`.
@@ -100,6 +128,24 @@ mod tests {
         let path = dir.join(name);
         std::fs::write(&path, "#!/bin/sh\n").unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    #[test]
+    fn ghostty_gets_its_folder_through_a_new_window() {
+        let argv = |command: Command| {
+            std::iter::once(command.get_program().to_owned())
+                .chain(command.get_args().map(|arg| arg.to_owned()))
+                .collect::<Vec<_>>()
+        };
+        let dir = Path::new("/home/u/My Project");
+        let ghostty = terminal_command(Some("com.mitchellh.ghostty.desktop"), dir);
+        assert_eq!(ghostty.get_current_dir(), Some(dir));
+        assert_eq!(argv(ghostty), ["ghostty", "+new-window", "--working-directory=/home/u/My Project"]);
+        assert_eq!(
+            argv(terminal_command(Some("foot.desktop"), dir)),
+            ["xdg-terminal-exec", "--dir=/home/u/My Project"]
+        );
+        assert_eq!(argv(terminal_command(None, dir)), ["xdg-terminal-exec", "--dir=/home/u/My Project"]);
     }
 
     #[test]
