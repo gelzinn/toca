@@ -100,11 +100,13 @@ sidebar of places, driven from the keyboard, following the desktop's theme as it
 | Ctrl+D | Bookmark the selected folders, or the open one |
 | Esc | Let go of the selection, or stop a copy |
 | Ctrl+1, Ctrl+2, Ctrl+3 | List, details, grid |
+| Ctrl+Shift+F, Ctrl+Shift+S, Ctrl+Shift+O | The filter, order and view options menus |
+| Ctrl+, | Preferences |
 | Ctrl+=, Ctrl+-, Ctrl+0 | Larger, smaller, usual icons |
 | Space, F3 | Show or hide the preview |
 | Ctrl+H | Hidden and git-ignored files, also in the options menu; remembered, and off at first |
 | F5 | Reload |
-| Shift+F10, right click | Menu |
+| Shift+F10, Menu, right click | The selection's menu, or the folder's: arrows, Enter and Esc in it |
 | Ctrl+T, Ctrl+W | New tab, close tab |
 | Ctrl+Tab, Ctrl+Shift+Tab | Next and previous tab |
 | Ctrl+Alt+T | Terminal here |

@@ -1,7 +1,7 @@
 //! One folder view: the list, the keyboard on it, and the history behind it.
 
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     ops::Range,
     path::{Path, PathBuf},
@@ -139,6 +139,10 @@ actions!(
         OpenInEditor,
         CopyPath,
         OpenMenu,
+        OpenFilterMenu,
+        OpenSortMenu,
+        OpenViewOptions,
+        OpenPreferences,
         MoveToTrash,
         DeleteForever,
         Rename,
@@ -162,6 +166,7 @@ pub enum BrowserEvent {
 
 pub use self::{
     drag::{DragChip, FileDrag},
+    menus::MenuAnchors,
     picker::Picking,
     question::bind_keys as bind_question_keys,
 };
@@ -255,6 +260,7 @@ pub struct Browser {
     location_edit: Option<LocationEdit>,
     /// How wide the path's row was when last drawn, to know how many steps fit in it.
     crumbs_width: Rc<Cell<f32>>,
+    anchors: MenuAnchors,
     /// How wide the list was when last drawn, and how many tiles a row of the grid held then.
     list_width: Rc<Cell<f32>>,
     columns: usize,
@@ -325,6 +331,7 @@ impl Browser {
             question: None,
             location_edit: None,
             crumbs_width: Rc::default(),
+            anchors: MenuAnchors::default(),
             list_width: Rc::default(),
             columns: 1,
             mimes,

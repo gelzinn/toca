@@ -252,8 +252,10 @@ impl Workspace {
                 self.render_section(Section::Drives, &self.places.drives.clone(), current, Some(computer_row), cx)
             });
         // The preferences sit at the foot of the sidebar, level with the status bar beside it.
+        let anchors = self.active_browser().read(cx).menu_anchors();
         let preferences = div()
             .id("preferences")
+            .relative()
             .size(px(28.))
             .flex()
             .items_center()
@@ -279,7 +281,8 @@ impl Workspace {
                     )
                 })
             }))
-            .child(icons::glyph(icons::SETTINGS, theme.text_size, &theme));
+            .child(icons::glyph(icons::SETTINGS, theme.text_size, &theme))
+            .child(anchors.mark("preferences"));
         div()
             .size_full()
             .flex()

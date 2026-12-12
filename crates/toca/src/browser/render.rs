@@ -193,6 +193,18 @@ impl Render for Browser {
             .on_action(cx.listener(|this, _: &OpenTerminal, _, cx| this.open_terminal(this.dir.clone(), cx)))
             .on_action(cx.listener(|this, _: &OpenInEditor, _, cx| this.open_in_editor(cx)))
             .on_action(cx.listener(|this, _: &OpenMenu, window, cx| this.open_menu_from_keys(window, cx)))
+            .on_action(cx.listener(|this, _: &OpenFilterMenu, window, cx| {
+                this.open_menu_by_key("filter", Self::open_filter_menu, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &OpenSortMenu, window, cx| {
+                this.open_menu_by_key("sort", Self::open_sort_menu, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &OpenViewOptions, window, cx| {
+                this.open_menu_by_key("options", Self::open_options_menu, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &OpenPreferences, window, cx| {
+                this.open_menu_by_key("preferences", Self::open_preferences_menu, window, cx)
+            }))
             .on_action(cx.listener(|this, _: &MoveToTrash, window, cx| this.delete_selected(false, window, cx)))
             .on_action(cx.listener(|this, _: &DeleteForever, window, cx| this.delete_selected(true, window, cx)))
             .on_action(cx.listener(|this, _: &Rename, window, cx| {

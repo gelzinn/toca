@@ -130,6 +130,7 @@ impl Browser {
         let button = |id: &'static str, on: bool| {
             div()
                 .id(id)
+                .relative()
                 .size(px(28.))
                 .flex()
                 .flex_shrink_0()
@@ -158,6 +159,7 @@ impl Browser {
             .items_center()
             .gap_0p5()
             .when(folder, |bar| {
+                let anchors = self.anchors.clone();
                 bar.child(
                     button("toolbar-search", searching)
                         .when(searching, |b| b.text_color(theme.accent))
@@ -168,11 +170,14 @@ impl Browser {
                 .child(
                     menu_button(button("filter", filtered), "filter", Self::open_filter_menu, cx)
                         .when(filtered, |b| b.text_color(theme.accent))
-                        .child(icon(icons::FILTER)),
+                        .child(icon(icons::FILTER))
+                        .child(anchors.mark("filter")),
                 )
                 .child({
                     let glyph = if saved.sort.descending { icons::SORTED_DOWN } else { icons::SORTED_UP };
-                    menu_button(button("sort", false), "sort", Self::open_sort_menu, cx).child(icon(glyph))
+                    menu_button(button("sort", false), "sort", Self::open_sort_menu, cx)
+                        .child(icon(glyph))
+                        .child(anchors.mark("sort"))
                 })
                 .child(divider())
             })
@@ -183,7 +188,8 @@ impl Browser {
                 bar.child(divider())
                     .child(
                         menu_button(button("view-options", false), "options", Self::open_options_menu, cx)
-                            .child(icon(icons::OPTIONS)),
+                            .child(icon(icons::OPTIONS))
+                            .child(self.anchors.mark("options")),
                     )
                     // Last, over the pane it opens.
                     .child(

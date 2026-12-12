@@ -5,6 +5,23 @@ use super::*;
 /// A command in the open context menu: what it does to the view it was opened on.
 pub(super) type MenuAction = Rc<dyn Fn(&mut Browser, &mut Window, &mut Context<Browser>)>;
 
+/// Where the buttons that open menus were last drawn, by the name of their menu, for a key to
+/// open a menu under its button as a click does.
+#[derive(Clone, Default)]
+pub struct MenuAnchors(Rc<RefCell<HashMap<&'static str, gpui::Bounds<Pixels>>>>);
+
+impl MenuAnchors {
+    /// Laid over the button for `trigger`'s menu, which is relative: notes where it's drawn.
+    pub fn mark(&self, trigger: &'static str) -> impl IntoElement {
+        let anchors = self.0.clone();
+        canvas(move |bounds, _, _| anchors.borrow_mut().insert(trigger, bounds), |_, _, _, _| {}).absolute().inset_0()
+    }
+
+    fn get(&self, trigger: &'static str) -> Option<gpui::Bounds<Pixels>> {
+        self.0.borrow().get(trigger).copied()
+    }
+}
+
 pub(super) struct Menu {
     pub(super) view: Entity<ContextMenu>,
     pub(super) position: Point<Pixels>,
@@ -318,6 +335,31 @@ impl Browser {
             return;
         }
         open(self, window, cx);
+        if let Some(menu) = self.menu.as_mut() {
+            menu.trigger = Some(trigger);
+        }
+    }
+
+    /// Where the buttons that open menus are, for the sidebar's to note its own.
+    pub fn menu_anchors(&self) -> MenuAnchors {
+        self.anchors.clone()
+    }
+
+    /// A key for the menu of button `trigger`: it opens as a click in the button's middle
+    /// would open it, or closes if it's open. The toolbar's buttons for folders aren't there
+    /// in the Computer view.
+    pub(super) fn open_menu_by_key(
+        &mut self,
+        trigger: &'static str,
+        open: fn(&mut Self, Point<Pixels>, &mut Window, &mut Context<Self>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.computer.is_some() && trigger != "preferences" {
+            return;
+        }
+        let Some(bounds) = self.anchors.get(trigger) else { return };
+        open(self, bounds.center(), window, cx);
         if let Some(menu) = self.menu.as_mut() {
             menu.trigger = Some(trigger);
         }
