@@ -337,6 +337,9 @@ impl Browser {
             self.navigate(entry.path, cx);
         } else if self.picking.is_some() {
             cx.emit(BrowserEvent::Chosen(entry.path));
+        } else if self.in_cloud {
+            // Opened from the account, the program would wait on the service, showing nothing.
+            self.fetch_and_open(entry, cx);
         } else if let Err(error) = launch::open(&entry.path) {
             self.flash(format!("Couldn't open {}: {error}", entry.name), cx);
         }

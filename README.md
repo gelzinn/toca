@@ -198,6 +198,9 @@ tabs; holding the gear down opens a quick menu of them instead.
   thumbnails, folder sizes or git status there), and its switch takes it out of the sidebar.
   What's deleted there goes to the service's own trash, Google Drive's for instance, to be
   restored from it; an account whose service keeps nothing deleted takes Shift+Delete instead.
+  A file opened there is brought down first, with how far that's got in the status bar and
+  Esc to stop it: all of it, or for a video or a song only its start and end, enough for the
+  player to begin.
   An account in trouble, one that stopped answering or that the service is turning away, gets
   a red dot in the sidebar and in Computer, which says what's wrong; it's asked again every
   minute, and the dot goes once it's fine.

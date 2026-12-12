@@ -58,6 +58,7 @@ mod band;
 mod bookmarks;
 mod computer;
 mod drag;
+mod fetch;
 mod files;
 mod find;
 mod folder_sizes;
@@ -220,6 +221,8 @@ pub struct Browser {
     listed: PathBuf,
     /// Takes the last folder's files out of the list when the next folder is slow to read.
     _unlist: Option<Task<()>>,
+    /// A file in a cloud account being brought down to be opened.
+    fetching: Option<fetch::Fetch>,
     /// Indices into `entries` that are shown: hidden files are filtered here, not re-read.
     visible: Vec<usize>,
     /// Index into `visible`.
@@ -317,6 +320,7 @@ impl Browser {
             entries: Arc::default(),
             listed: PathBuf::new(),
             _unlist: None,
+            fetching: None,
             visible: Vec::new(),
             selected: None,
             sorted_with: layout::saved(cx).sort,

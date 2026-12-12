@@ -252,7 +252,7 @@ impl Render for Browser {
                     // Escape in the chooser closes it, which the window around the view does.
                     cx.propagate();
                 } else {
-                    this.ops.update(cx, |ops, _| ops.stop());
+                    this.stop_job(cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &Reveal, _, cx| this.reveal_selected(cx)))

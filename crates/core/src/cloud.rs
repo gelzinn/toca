@@ -7,10 +7,15 @@
 
 use std::{
     collections::HashMap,
-    io::Read,
-    path::PathBuf,
+    fs::File,
+    io::{self, Read, Seek, SeekFrom},
+    ops::Range,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::{LazyLock, Mutex, PoisonError},
+    sync::{
+        LazyLock, Mutex, PoisonError,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -229,6 +234,48 @@ pub fn keeps_deleted_from(name: &str) -> bool {
         *asked = Some((Instant::now(), remotes().unwrap_or_default()));
     }
     asked.as_ref().is_some_and(|(_, remotes)| remotes.iter().any(|remote| remote.name == name && remote.keeps_deleted))
+}
+
+/// How much of a played file is fetched before its player opens it: the start, enough to
+/// begin, and the end, where a video often keeps the index its player reads first.
+const PLAYED_START: u64 = 16 << 20;
+const PLAYED_END: u64 = 4 << 20;
+
+/// The parts of a file of `size` bytes in a cloud account to fetch before it's opened: all of
+/// it, as the program opening it reads it whole, but for a video or a song, `played`, whose
+/// player reads it as it plays, only the start and the end. A file whose size isn't known, as a
+/// Google document's, is read to its end.
+pub fn parts_to_fetch(size: u64, played: bool) -> Vec<Range<u64>> {
+    match size {
+        0 => vec![0..u64::MAX],
+        _ if played && size > PLAYED_START + PLAYED_END => vec![0..PLAYED_START, size - PLAYED_END..size],
+        _ => vec![0..size],
+    }
+}
+
+/// Reads `parts` of the file at `path` through its account's mount, which has rclone bring
+/// them down into its cache, so the program it's then handed to doesn't wait on the service.
+/// `done` counts the bytes read as they come; setting `stop` stops it, with `false` back.
+pub fn fetch(path: &Path, parts: &[Range<u64>], done: &AtomicU64, stop: &AtomicBool) -> io::Result<bool> {
+    let mut file = File::open(path)?;
+    let mut buffer = vec![0; 1 << 20];
+    for part in parts {
+        file.seek(SeekFrom::Start(part.start))?;
+        let mut left = part.end - part.start;
+        while left > 0 {
+            if stop.load(Ordering::Relaxed) {
+                return Ok(false);
+            }
+            let want = left.min(buffer.len() as u64) as usize;
+            let read = file.read(&mut buffer[..want])?;
+            if read == 0 {
+                break;
+            }
+            left -= read as u64;
+            done.fetch_add(read as u64, Ordering::Relaxed);
+        }
+    }
+    Ok(true)
 }
 
 /// Whether rclone hears from the account's service what changed in it, which keeps the
@@ -555,6 +602,27 @@ mod tests {
             drive_type: None,
             keeps_deleted: true,
         }
+    }
+
+    #[test]
+    fn fetches_a_played_file_by_its_ends_and_anything_else_whole() {
+        let mib = 1 << 20;
+        assert_eq!(parts_to_fetch(5 * mib, false), vec![0..5 * mib]);
+        assert_eq!(parts_to_fetch(5 * mib, true), vec![0..5 * mib]);
+        assert_eq!(parts_to_fetch(100 * mib, true), vec![0..16 * mib, 96 * mib..100 * mib]);
+        assert_eq!(parts_to_fetch(0, true), vec![0..u64::MAX]);
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("vídeo.mp4");
+        std::fs::write(&file, vec![7u8; 3000]).unwrap();
+        let (done, stop) = (AtomicU64::new(0), AtomicBool::new(false));
+        assert!(fetch(&file, &[0..1000, 2500..3000], &done, &stop).unwrap());
+        assert_eq!(done.load(Ordering::Relaxed), 1500);
+        let unknown = AtomicU64::new(0);
+        assert!(fetch(&file, &parts_to_fetch(0, false), &unknown, &stop).unwrap());
+        assert_eq!(unknown.load(Ordering::Relaxed), 3000);
+        stop.store(true, Ordering::Relaxed);
+        assert!(!fetch(&file, &[0..3000], &AtomicU64::new(0), &stop).unwrap());
     }
 
     #[test]

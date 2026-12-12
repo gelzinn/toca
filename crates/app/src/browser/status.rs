@@ -72,7 +72,7 @@ impl Browser {
             }
         });
         let ops = self.ops.read(cx);
-        let job = ops.job_line();
+        let job = ops.job_line().or_else(|| self.fetch_line());
         let notice = ops.notice.clone();
         let stop = job.is_some().then(|| {
             div()
@@ -85,7 +85,7 @@ impl Browser {
                 .text_color(theme.fg)
                 .cursor_pointer()
                 .hover(|s| s.bg(theme.hover))
-                .on_click(cx.listener(|this, _, _, cx| this.ops.update(cx, |ops, _| ops.stop())))
+                .on_click(cx.listener(|this, _, _, cx| this.stop_job(cx)))
                 .child("Stop  Esc")
         });
         let right =
@@ -111,7 +111,7 @@ impl Browser {
             (None, Some(search)) => search.running,
             (None, None) => self.loading,
         };
-        let sweep = (busy && job.is_none()).then(|| {
+        let sweep = ((busy && job.is_none()) || self.fetching_unsized()).then(|| {
             let run = Animation::new(Duration::from_millis(1100)).repeat().with_easing(ease_in_out);
             div().absolute().top_0().left_0().right_0().h(px(2.)).overflow_hidden().child(
                 div().absolute().top_0().h_full().w(relative(0.25)).bg(theme.accent).with_animation(
