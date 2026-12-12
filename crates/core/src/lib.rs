@@ -22,6 +22,7 @@ pub mod preview;
 pub mod search;
 pub mod settings;
 pub mod sidebar;
+pub mod sign_in;
 pub mod sizes;
 pub mod store;
 pub mod theme;
