@@ -6,7 +6,19 @@ members = ["crates/core", "crates/app"]
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.100"
+repository = "https://github.com/gelzinn/toca"
 publish = false
+
+# Versions both crates use, kept in one place.
+[workspace.dependencies]
+image = { version = "0.25", default-features = false }
+jiff = "0.2"
+tempfile = "3"
+toca-core = { version = "0.1.0", path = "crates/core" }
+
+[workspace.lints.rust]
+# Nothing here needs it; the crates it depends on keep theirs to themselves.
+unsafe_code = "forbid"
 
 [profile.release]
 lto = "thin"
