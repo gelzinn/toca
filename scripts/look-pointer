@@ -109,24 +109,38 @@ def main():
         wl.send(pointer, 2, struct.pack("<III", now(), BUTTONS[which], 1 if pressed else 0))
         frame()
 
+    at = (0, 0)
+
+    def move(x, y):
+        wl.send(pointer, 1, struct.pack("<IIIII", now(), x, y, width, height))
+        frame()
+
     for line in sys.stdin:
         words = line.split()
         if not words:
             continue
         command, args = words[0], words[1:]
         if command == "move":
-            x, y = (int(n) for n in args)
-            wl.send(pointer, 1, struct.pack("<IIIII", now(), x, y, width, height))
-            frame()
+            at = tuple(int(n) for n in args)
+            move(*at)
         elif command in ("down", "up"):
             button(args[0], command == "down")
         elif command == "click":
+            # A third argument moves the pointer that many pixels while the button is down, as
+            # a hand does, and back before the next press.
+            shake = int(args[2]) if len(args) > 2 else 0
             for i in range(int(args[1]) if len(args) > 1 else 1):
                 if i:
                     time.sleep(0.06)
                 button(args[0], True)
+                if shake:
+                    wl.roundtrip()
+                    move(at[0] + shake, at[1] + 1)
+                    wl.roundtrip()
                 time.sleep(0.03)
                 button(args[0], False)
+                if shake:
+                    move(*at)
         elif command == "scroll":
             steps = int(args[0])
             wl.send(pointer, 5, struct.pack("<I", 0))

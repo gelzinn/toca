@@ -13,7 +13,8 @@
 # types text. The same list drives a mouse (scripts/look-pointer): `@X,Y` moves it, and
 # `click`, `rclick`, `mclick`, `dclick`, `ctrl+click` and `shift+click` press its buttons there,
 # `press` and `release` hold the left one down and let it go, to drag between moves, and
-# `ctrl+press` holds it down with Ctrl held as it goes down. `scroll:N` turns
+# `ctrl+press` holds it down with Ctrl held as it goes down. `shakyclick` and `shakydclick`
+# click and double-click moving the pointer 3 pixels with the button down. `scroll:N` turns
 # the wheel N steps, down when positive. `backclick` and `forwardclick` press the side buttons
 # a mouse has for going back and forward. `close` asks the window to close, as the compositor
 # does on Super+W. -x runs a command against the
@@ -136,6 +137,8 @@ if [[ -n $keys ]]; then
       close) swaymsg -s "$(find "$run" -maxdepth 1 -name 'sway-ipc.*.sock' -print -quit)" kill >/dev/null ;;
       mclick) echo "click middle" >&3 ;;
       dclick) echo "click left 2" >&3 ;;
+      shakyclick) echo "click left 1 3" >&3 ;;
+      shakydclick) echo "click left 2 3" >&3 ;;
       backclick) echo "click back" >&3 ;;
       forwardclick) echo "click forward" >&3 ;;
       ctrl+click|shift+click|ctrl+press)
