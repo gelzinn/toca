@@ -108,19 +108,26 @@ app_log=$root/target/look-app.log
 mkdir -p "$run/cache" "$run/bin" "$root/target/look-data"
 launched=$root/target/look-launched.log
 : >"$launched"
-for program in zed zeditor xdg-terminal-exec omarchy-launch-editor xdg-open; do
+for program in zed zeditor omarchy-launch-editor xdg-open; do
   command -v "$program" >/dev/null || continue
   printf '#!/bin/sh\necho "%s $*" >>"%s"\n' "$program" "$launched" >"$run/bin/$program"
   chmod +x "$run/bin/$program"
 done
 # Mounting and unmounting only note what they were asked, whether or not the tools are
-# installed, so a test never mounts a disk or takes one away from the user; nor does Ghostty
-# open a window, which it would on the user's screen through their session's bus. lsblk lists made-up
+# installed, so a test never mounts a disk or takes one away from the user. lsblk lists made-up
 # disks instead of the machine's.
-for program in udisksctl umount ghostty; do
+for program in udisksctl umount; do
   printf '#!/bin/sh\necho "%s $*" >>"%s"\n' "$program" "$launched" >"$run/bin/$program"
   chmod +x "$run/bin/$program"
 done
+# Nor does a terminal open: Ghostty's window would, through the session's bus, on the user's
+# screen. Asked which terminal is the desktop's, xdg-terminal-exec's stand-in names
+# $LOOK_TERMINAL_ID, and Ghostty's fails when $LOOK_GHOSTTY_FAILS is set, to follow toca's way
+# to each.
+printf '#!/bin/sh\necho "xdg-terminal-exec $*" >>"%s"\n[ "$1" = --print-id ] && echo "${LOOK_TERMINAL_ID:-}"\nexit 0\n' \
+  "$launched" >"$run/bin/xdg-terminal-exec"
+printf '#!/bin/sh\necho "ghostty $*" >>"%s"\n[ -z "${LOOK_GHOSTTY_FAILS:-}" ]\n' "$launched" >"$run/bin/ghostty"
+chmod +x "$run/bin/xdg-terminal-exec" "$run/bin/ghostty"
 cat >"$run/bin/lsblk" <<'LSBLK'
 #!/bin/sh
 cat <<'JSON'
