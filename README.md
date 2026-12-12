@@ -4,14 +4,19 @@ A fast, keyboard-first file manager for [Omarchy](https://omarchy.org) and Hyprl
 Rust with GPUI. A list of files beside a sidebar of places, in the desktop's theme, following
 it as it changes.
 
-![toca showing a project folder, with a photo selected and its preview](docs/screenshot.png)
+![toca on a made-up project: folder sizes and git's marks in the list, cloud accounts among the drives, and a photo in the preview pane](docs/screenshot.png)
 
 ## Highlights
 
 - **Folder sizes at a glance.** Counted in the background through every folder inside, and
-  remembered, so a folder shows its size the moment it's listed.
+  remembered, so a folder shows its size the moment it's listed. Cloud accounts too.
 - **Search as you type** below the open folder, skipping what git ignores.
 - **Tabs, three views and a preview pane**, with thumbnails shared with other file managers.
+- **Cloud accounts as drives.** Google Drive, OneDrive, Dropbox and the others rclone reaches,
+  browsed like any folder. Files cut in one account and pasted in another go straight from one
+  service to the other, and a folder kept in an account is sent there every 15 minutes.
+- **What's going on, at a glance.** Copies, downloads and syncs each get a bar at the foot of
+  the sidebar that fills up as they go, with the time left.
 - **Git's state for every file**, and the branch in the toolbar.
 - **The desktop's open and save dialogs.** Every program that asks xdg-desktop-portal for a
   file can get toca's folder view.
@@ -44,6 +49,9 @@ launcher. Running a newer release's `install` updates it, and `install --remove`
 The binary needs glibc 2.44 or later and libxkbcommon, as current Arch has them, a Wayland
 session, and a graphics driver for Vulkan or OpenGL.
 
+Cloud accounts, kept folders and the bars beside the gear came after 0.1.0: until the next
+release, build from source to have them.
+
 ### From source
 
 toca needs Rust 1.100 or later to build:
@@ -57,10 +65,13 @@ scripts/install
 `scripts/install` builds a release and installs it the same way; after a `git pull`, run it
 again to update.
 
-### Fonts
+### What else it uses
 
-toca draws in Omarchy's font, whose Nerd Font glyphs are its icons. Outside Omarchy it needs
-JetBrainsMono Nerd Font installed.
+- **Fonts.** toca draws in Omarchy's font, whose Nerd Font glyphs are its icons. Outside
+  Omarchy it needs JetBrainsMono Nerd Font installed.
+- **rclone**, for cloud accounts. Without it, a click in Settings installs it.
+- **LibreOffice**, if it's there, draws the first page of an Office document in the preview
+  pane.
 
 ## Make it your file manager
 
@@ -131,6 +142,52 @@ open, the request goes on to Folio's, or else GTK's.
   mounted, dimmed: a click mounts one and opens it. Mounting goes through udisks, as the
   desktop does, which asks for a password when a drive needs one.
 
+### Cloud accounts
+
+The accounts are rclone's. toca mounts each one signed in through rclone, and it's a drive in
+the sidebar and in Computer, with its service's mark.
+
+- **Adding one.** Settings adds an account, or signs one in again once its sign-in expired, on
+  a sheet over the window, with no terminal: Google Drive, OneDrive, Dropbox, Box or pCloud,
+  rclone's questions one at a time, and the sign-in on the service's own page, in your
+  browser. Closing the sheet halfway leaves nothing behind. Accounts of other services, such
+  as S3, WebDAV or SFTP, are set up with `rclone config` and show up too.
+- **Browsing.** An account is browsed like any folder, and toca reads only what you open: no
+  thumbnails or git status there. Settings shows how much of each one's space is used and
+  what it lets toca do with your files, and its switch takes it out of the sidebar. An account
+  signed in again with leave to change files, or only to see them, is mounted again to match.
+- **Opening.** A file opened there is brought down first, with how far that's got and Esc to
+  stop it: all of it, or for a video or a song only its start and end, enough for the player
+  to begin. Google's own documents, Docs, Sheets and Slides, which the mount may give as empty
+  files, come down whole as a read-only copy that opens instead.
+- **Previewing.** The preview pane shows a file there without opening it: the start of a text,
+  or the picture of an image, a PDF's or an Office document's first page, for files up to
+  64 MB, brought down into rclone's cache rather than into your folders. Download, in the pane
+  or the file's menu, keeps a copy in Downloads, and Open in Google Drive shows it on Drive's
+  site, Google's documents included.
+- **Between accounts.** Files and folders cut or copied in one account and pasted in another
+  go straight from one service to the other through rclone, counted first so the bar goes
+  from 0 to 100%. A move copies first, then takes away only what arrived the same, into the
+  first service's trash. A file that can't go, such as a .DS_Store Dropbox doesn't take, stays
+  where it was and is named; what did go is kept, and pasting it there again sends what's
+  missing. Google's documents arrive as Office files.
+- **The trash.** What's deleted there goes to the service's own trash, Google Drive's for
+  instance, to be restored from it; an account whose service keeps nothing deleted takes
+  Shift+Delete instead. The account's menu, in the sidebar or in Computer, or the menu of
+  toca's own Trash, shows Google Drive's trash on a sheet: the files in it and where each was,
+  to pick (Space, Ctrl+A) and delete for good (Delete), or the whole trash to empty, each
+  asked first. Folders in it go when the trash is emptied, or on Drive's site. The other
+  services' trash opens on their own site, as rclone can't reach it.
+- **Kept folders.** A folder's menu keeps it in an account: a copy goes there at once, then
+  what's new or changed every 15 minutes, through a timer of your own systemd, so it goes on
+  while toca is closed. What's deleted on the computer stays in the account. Settings lists
+  the kept folders with when each was last sent, or why it couldn't be, in red, and the
+  folder's status bar says so too. The menu of a kept folder, and of any folder inside it,
+  sends it now or stops keeping it.
+- **Trouble.** An account that stopped answering, or that the service is turning away, gets a
+  red dot in the sidebar and in Computer, which says what's wrong. It's asked again every
+  minute, and the dot goes once it's fine.
+
 ### Seeing what's there
 
 - **Three views.**
@@ -145,7 +202,8 @@ open, the request goes on to Folio's, or else GTK's.
   for next time.
 - **Thumbnails and preview.** Pictures, videos and PDFs show thumbnails, shared with other file
   managers through the freedesktop cache. Space opens a pane on the right that previews the
-  selection: the picture, the start of a text file, what a folder holds. Both sidebars resize
+  selection: the picture, a PDF's or an Office document's first page, the start of a text
+  file, what a folder holds. Both sidebars resize
   by dragging their inner edge, and a double-click on the edge puts one back.
 - **Properties.** Ctrl+I shows what's selected, or the open folder: its kind, where it is, its
   size (a folder's counted through every folder inside), what it holds, when it was changed,
@@ -159,12 +217,13 @@ open, the request goes on to Folio's, or else GTK's.
   whole folder. The status bar says how many are selected and how much they hold.
 - **Drag and drop.** Files drag onto a folder in the list, a step of the address bar or the
   parent-folder button. They move there, or are copied with Ctrl held as they're let go, and
-  Ctrl+Z puts them back.
+  Ctrl+Z puts them back. Dragged out of the window, they go to other programs: a browser, a
+  chat, another file manager.
 - **What's going on, beside the gear.** Copies and moves, downloads, folders kept in a cloud
   account being sent, and deletions each get a row at the foot of the sidebar that fills up
-  from 0 to 100% as it goes, with the time left, where there's a count to go by. The latest is in
-  front; the pointer over the stack spreads them out, each with a button to stop it where it
-  can be stopped.
+  from 0 to 100% as it goes, with the time left, where there's a count to go by. The latest
+  is in front; the pointer over the stack spreads them out, each with a button to stop it
+  where it can be stopped.
 - **Careful with files.**
   - Deleting goes to the trash other file managers restore from. Delete inside the trash, or
     Shift+Delete, deletes for good after asking; Shift+Delete in the trash is the answer
@@ -205,48 +264,8 @@ tabs; holding the gear down opens a quick menu of them instead.
   rclone asks the service for counts every folder below, and isn't asked again for five
   minutes.
 - **Git status**: the state of each file in a repository.
-- **Cloud** (new since 0.1.0, in the next release): the accounts rclone has, such as Google
-  Drive or OneDrive, each with whether its sign-in still works, how much of its space is used,
-  and what it lets toca do with your files. Each account signed in is a drive in the sidebar,
-  to browse like any folder: toca mounts it through rclone, reads only what you open (no
-  thumbnails or git status there), and its switch takes it out of the sidebar.
-  What's deleted there goes to the service's own trash, Google Drive's for instance, to be
-  restored from it; an account whose service keeps nothing deleted takes Shift+Delete instead.
-  A file opened there is brought down first, with how far that's got in the status bar and
-  Esc to stop it: all of it, or for a video or a song only its start and end, enough for the
-  player to begin. Google's own documents, Docs, Sheets and Slides, which the mount may give as
-  empty files, come down whole as a read-only copy that opens instead.
-  The preview pane shows a file there without opening it: the start of a text, or the picture
-  of an image, a PDF's or an Office document's first page, for files up to 64 MB, brought down
-  into rclone's cache rather than into your folders. From the pane or the file's menu, Download
-  keeps a copy in Downloads, and Open in Google Drive shows it on Drive's site, Google's
-  documents included.
-  Files and folders cut or copied in one account and pasted in another go straight from one
-  service to the other through rclone, with how far that's got in the status bar: a move copies
-  first, then takes away only what's the same there, into the first service's trash. A file
-  that can't go, such as a .DS_Store Dropbox doesn't take, stays where it was and is named, and
-  what did go is kept.
-  An account signed in again with leave to change files, or only to see them, is mounted again
-  to match.
-  An account in trouble, one that stopped answering or that the service is turning away, gets
-  a red dot in the sidebar and in Computer, which says what's wrong; it's asked again every
-  minute, and the dot goes once it's fine.
-  Adding an account, and signing one in again once its sign-in expired, happens on a sheet
-  over the window, with no terminal: Google Drive, OneDrive, Dropbox, Box or pCloud, rclone's
-  questions one at a time, and the sign-in on the service's own page, in your browser. Closing
-  the sheet halfway leaves nothing behind. Accounts of other services, such as S3, WebDAV or
-  SFTP, are set up with `rclone config` and show here too. Without rclone, a click installs it.
-- **A cloud account's trash** (new since 0.1.0): the account's menu in the sidebar or in
-  Computer, or the menu of toca's own Trash, shows Google Drive's trash on a sheet: the files
-  in it and where each was, to pick (Space, Ctrl+A) and delete for good (Delete), or the
-  whole trash to empty, each asked first. Folders in it go when the trash is emptied, or on
-  Drive's site. The other services' trash opens on their own site, as rclone can't reach it.
-- **Kept folders** (new since 0.1.0): a folder's menu keeps it in an account, Google Drive for
-  instance: a copy goes there at once, then what's new or changed every 15 minutes, through a
-  timer of your own systemd, so it goes on while toca is closed. What's deleted on the computer
-  stays in the account. Settings lists the kept folders with when each was last sent, or why it
-  couldn't be, in red, and the folder's status bar says so too. The menu of a kept folder, and
-  of any folder inside it, sends it now or stops keeping it.
+- **Cloud**: the accounts, whether each one's sign-in still works, adding them and signing
+  them in again, and the kept folders. [Cloud accounts](#cloud-accounts) has all of it.
 - **The sidebar**: switch each folder of Places, each bookmark and each drive on or off, and
   whether it lists the drives that aren't mounted.
 
@@ -305,16 +324,16 @@ In a text field (renaming, the address bar, search):
 
 ## What toca keeps
 
-Its settings in `~/.config/toca`, and the window's layout and the folder sizes it counted in
-`~/.local/state/toca`. Bookmarks, thumbnails and the trash are the ones every Linux file
-manager shares, so nothing is lost moving between them. [docs/architecture.md](docs/architecture.md)
-lists each file.
+Its settings and the list of kept folders in `~/.config/toca`, and their timers in
+`~/.config/systemd/user`; the window's layout, the folder sizes it counted and how each kept
+folder's last run went in `~/.local/state/toca`. Bookmarks, thumbnails and the trash are the
+ones every Linux file manager shares, so nothing is lost moving between them.
+[docs/architecture.md](docs/architecture.md) lists each file.
 
 ## What's next
 
-Keeping folders in a cloud account (Google Drive, OneDrive and the others rclone reaches),
-either as a copy beside the one on the computer or sent there to free the space. The Settings
-page already shows the accounts, signs them in, and puts each in the sidebar to browse.
+A folder sent to a cloud account to free the space it takes on the computer, and a command
+line for scripts and agents to drive toca with.
 
 ## Working on it
 

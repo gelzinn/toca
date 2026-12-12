@@ -83,9 +83,12 @@ arrive together are taken together, so a burst of them redraws once.
 | Folder sizes | `$XDG_STATE_HOME/toca/folder-sizes` |
 | The drives' order | `$XDG_STATE_HOME/toca/drives` |
 | Bookmarks and drives hidden from the sidebar, and whether it lists unmounted drives | `$XDG_STATE_HOME/toca/sidebar` |
+| Folders kept in a cloud account | `$XDG_CONFIG_HOME/toca/kept.json` |
+| Their timers | `$XDG_CONFIG_HOME/systemd/user/toca-keep-<id>.service` and `.timer` |
+| How each one's last run went, or how far the one going has got | `$XDG_STATE_HOME/toca/kept/<id>` |
 | Bookmarks | GTK's, in `$XDG_CONFIG_HOME/gtk-3.0/bookmarks`, shared with other file managers |
 | Thumbnails | The freedesktop cache, `$XDG_CACHE_HOME/thumbnails`, shared the same way |
 | Deleted files | The freedesktop trash, on each drive |
 
-toca's own files are `name=value` lines, written beside the old file and renamed over it, so a
-crash mid-write leaves the old one.
+toca's own files are `name=value` lines, but for the kept folders' list in JSON, written
+beside the old file and renamed over it, so a crash mid-write leaves the old one.
