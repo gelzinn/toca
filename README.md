@@ -22,7 +22,8 @@ sidebar of places, driven from the keyboard, following the desktop's theme as it
   follows a change made in any of them. A right click on a place opens it in a new tab,
   copies its path, removes a bookmark or hides a folder from Places. One on a heading lists
   what its section can show, with a check to hide each or bring it back: a bookmark hidden
-  there stays in the bookmarks other programs list. A place dragged onto another in its section takes its
+  there stays in the bookmarks other programs list, and a section with all of its places
+  switched off leaves the sidebar, heading and all. A place dragged onto another in its section takes its
   spot.
 - **Computer.** Every drive, with how full it is, as one view; mounted ones show up and go
   away as they're plugged in and out. Tiles at first, a list, or a table with the label,

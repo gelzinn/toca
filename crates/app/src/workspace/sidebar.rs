@@ -114,8 +114,8 @@ impl Workspace {
         let theme = cx.global::<Theme>().clone();
         let icon_column = self.icon_column(&theme);
         let title = section.title();
-        // Folders dragged from the list go in Bookmarks, which shows even empty to take them;
-        // Places shows with all its folders hidden, as its heading's menu brings them back.
+        // Folders dragged from the list go in Bookmarks, which shows even with none to take
+        // them. A section whose every place is switched off isn't put in the sidebar at all.
         let takes_drops = section == Section::Bookmarks;
         // A right click on a heading lists what its section can show, to hide or bring back.
         let heading =
@@ -155,9 +155,7 @@ impl Workspace {
             .flex()
             .flex_col()
             .gap_0p5()
-            .when(!items.is_empty() || first.is_some() || takes_drops || section == Section::Places, |column| {
-                column.child(heading)
-            })
+            .when(!items.is_empty() || first.is_some() || takes_drops, |column| column.child(heading))
             .when(takes_drops, |section| {
                 section
                     .drag_over::<FileDrag>(|style, _, _, cx| style.bg(cx.global::<Theme>().hover))
@@ -314,10 +312,17 @@ impl Workspace {
                     arranged.into_iter().filter_map(|(place, shown)| shown.then_some(place)).collect();
                 self.render_section(Section::Places, &shown, current, None, cx)
             })
-            .child({
-                let bookmarks = self.shown(List::Bookmarks, &self.places.bookmarks);
-                self.render_section(Section::Bookmarks, &bookmarks, current, None, cx)
-            })
+            // With bookmarks but every one switched off, Bookmarks goes; with none at all, it
+            // stays, to take folders dragged onto it.
+            .when_some(
+                {
+                    let bookmarks = self.shown(List::Bookmarks, &self.places.bookmarks);
+                    (!bookmarks.is_empty() || self.places.bookmarks.is_empty()).then_some(bookmarks)
+                },
+                |sidebar, bookmarks| {
+                    sidebar.child(self.render_section(Section::Bookmarks, &bookmarks, current, None, cx))
+                },
+            )
             .child({
                 let computer_row = self.render_computer_row(computer, cx).into_any_element();
                 let drives = self.shown(List::Drives, &self.places.drives);
