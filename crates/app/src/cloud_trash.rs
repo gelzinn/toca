@@ -14,7 +14,11 @@ use toca_core::{
     fmt, launch,
 };
 
-use crate::{icons, theme::Theme};
+use crate::{
+    activity::{self, Activity},
+    icons,
+    theme::Theme,
+};
 
 actions!(cloud_trash, [Dismiss, Confirm, Up, Down, Toggle, ChooseAll, DeleteChosen]);
 
@@ -174,6 +178,9 @@ impl CloudTrash {
         }
         let asked: usize = chosen.iter().map(|trashed| trashed.copies).sum();
         self.page = Page::Working(format!("Deleting {} for good…", files(asked)));
+        let key = format!("cloud-trash:{}", self.remote.name);
+        let label = format!("Deleting {} from {}'s trash", files(asked), self.label);
+        activity::set(&key, Activity::new(label), cx);
         let remote = self.remote.clone();
         let paths: Vec<String> = chosen.iter().map(|trashed| trashed.path.clone()).collect();
         // What's gone is told by looking in the trash again, not by what rclone said: a file it
@@ -184,6 +191,7 @@ impl CloudTrash {
         });
         self._work = Some(cx.spawn(async move |this, cx| {
             let (deleted, listed) = work.await;
+            let _ = cx.update(|cx| activity::end(&key, cx));
             this.update(cx, |this, cx| {
                 this.chosen.clear();
                 match listed {
@@ -221,10 +229,13 @@ impl CloudTrash {
 
     fn empty(&mut self, cx: &mut Context<Self>) {
         self.page = Page::Working(format!("Emptying {}'s trash…", self.label));
+        let key = format!("cloud-trash:{}", self.remote.name);
+        activity::set(&key, Activity::new(format!("Emptying {}'s trash", self.label)), cx);
         let remote = self.remote.clone();
         let work = cx.background_spawn(async move { cloud_trash::empty(&remote) });
         self._work = Some(cx.spawn(async move |this, cx| {
             let done = work.await;
+            let _ = cx.update(|cx| activity::end(&key, cx));
             this.update(cx, |this, cx| {
                 this.page = Page::Listed;
                 match done {

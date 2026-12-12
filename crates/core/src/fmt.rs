@@ -20,13 +20,13 @@ pub fn size(bytes: u64) -> String {
 }
 
 /// A date close to now reads as a day and a time, an older one as a date.
-/// About how long `seconds` is, for a time left: "4 min", "2 h 10 min".
+/// How long `seconds` is, roughly, for a time left: "4 min", "2 h 10 min".
 pub fn span(seconds: u64) -> String {
     let minutes = seconds.div_ceil(60);
     match (minutes / 60, minutes % 60) {
-        (0, minutes) => format!("about {minutes} min"),
-        (hours, 0) => format!("about {hours} h"),
-        (hours, minutes) => format!("about {hours} h {minutes} min"),
+        (0, minutes) => format!("{minutes} min"),
+        (hours, 0) => format!("{hours} h"),
+        (hours, minutes) => format!("{hours} h {minutes} min"),
     }
 }
 
@@ -78,9 +78,9 @@ mod tests {
 
     #[test]
     fn says_about_how_long() {
-        assert_eq!(span(61), "about 2 min");
-        assert_eq!(span(3600), "about 1 h");
-        assert_eq!(span(2 * 3600 + 9 * 60 + 30), "about 2 h 10 min");
+        assert_eq!(span(61), "2 min");
+        assert_eq!(span(3600), "1 h");
+        assert_eq!(span(2 * 3600 + 9 * 60 + 30), "2 h 10 min");
     }
 
     #[test]

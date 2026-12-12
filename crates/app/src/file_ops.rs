@@ -10,7 +10,10 @@ use std::{
     time::Duration,
 };
 
-use crate::clipboard;
+use crate::{
+    activity::{self, Activity, Unit},
+    clipboard,
+};
 use futures::StreamExt;
 use gpui::{App, AppContext, ClipboardItem, Context, Entity, EventEmitter, Global, SharedString, Task};
 use toca_core::{
@@ -62,6 +65,7 @@ pub fn init(cx: &mut App) {
         busy: false,
         quit_when_done: false,
         home_trash: Trash::home(),
+        _removing: None,
     });
     cx.set_global(Ops(ops));
 }
@@ -116,7 +120,15 @@ pub struct FileOps {
     /// under its final name.
     quit_when_done: bool,
     home_trash: Trash,
+    /// Says how far a trash or a deletion of several items has got, while it runs.
+    _removing: Option<Task<()>>,
 }
+
+/// The sidebar's entry for the copy or move going on.
+const JOB: &str = "file-ops";
+
+/// The sidebar's entry for the trash or deletion going on.
+const REMOVING: &str = "file-ops-removing";
 
 fn name(path: &Path) -> String {
     path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned())
@@ -266,6 +278,7 @@ impl FileOps {
                 let alive = this.update(cx, |this, cx| {
                     if let Some(job) = &mut this.job {
                         job.progress = latest;
+                        this.publish_job(cx);
                         cx.notify();
                     }
                 });
@@ -280,7 +293,48 @@ impl FileOps {
             this.update(cx, |this, cx| this.finish(mode, done, error, cx)).ok();
         });
         self.job = Some(Job { mode, label, progress: Progress::default(), cancel, _progress: progress, _work: finish });
+        self.publish_job(cx);
         cx.notify();
+    }
+
+    /// Tells the sidebar how far the copy or move going on has got.
+    fn publish_job(&self, cx: &mut App) {
+        let Some(job) = &self.job else { return activity::end(JOB, cx) };
+        let p = &job.progress;
+        let stop: std::rc::Rc<dyn Fn(&mut App)> = std::rc::Rc::new(|cx: &mut App| {
+            let ops = cx.global::<Ops>().0.clone();
+            ops.update(cx, |ops, _| ops.stop());
+        });
+        let activity = Activity {
+            done: p.done,
+            total: p.total,
+            stage: p.stage.clone(),
+            eta: p.eta,
+            stop: Some(stop),
+            ..Activity::new(job.label.clone())
+        };
+        activity::set(JOB, activity, cx);
+    }
+
+    /// Tells the sidebar how far a trash or a deletion of several items has got, as `done`
+    /// counts them, until the work ends and the task this gives is dropped.
+    fn follow_removing(&mut self, label: String, total: usize, done: Arc<AtomicU64>, cx: &mut Context<Self>) {
+        // One folder has no count to go by without walking it.
+        let total = if total > 1 { total as u64 } else { 0 };
+        let says = move |done| Activity { done, total, unit: Unit::Items, ..Activity::new(label.clone()) };
+        activity::set(REMOVING, says(0), cx);
+        self._removing = Some(cx.spawn(async move |_, cx| {
+            loop {
+                cx.background_executor().timer(PROGRESS_EVERY * 2).await;
+                let done = done.load(Ordering::Relaxed);
+                let _ = cx.update(|cx| activity::set(REMOVING, says(done), cx));
+            }
+        }));
+    }
+
+    fn removed(&mut self, cx: &mut App) {
+        self._removing = None;
+        activity::end(REMOVING, cx);
     }
 
     pub fn stop(&mut self) {
@@ -291,6 +345,7 @@ impl FileOps {
 
     fn finish(&mut self, mode: Mode, done: Done, error: Option<std::io::Error>, cx: &mut Context<Self>) {
         self.job = None;
+        activity::end(JOB, cx);
         let placed: Vec<PathBuf> = done.placed.iter().map(|(_, to)| to.clone()).collect();
         let sources: Vec<PathBuf> = done.placed.iter().map(|(from, _)| from.clone()).collect();
         let moved = done.placed.clone();
@@ -349,6 +404,8 @@ impl FileOps {
         }
         self.busy = true;
         let home = self.home_trash.clone();
+        let count = Arc::new(AtomicU64::new(0));
+        self.follow_removing(format!("Moving {} to the trash", items(&paths)), paths.len(), count.clone(), cx);
         let work = cx.background_spawn(async move {
             let now = fmt::now();
             let mut trashed = Vec::new();
@@ -357,6 +414,7 @@ impl FileOps {
                     Ok(item) => trashed.push(item),
                     Err(e) => return (trashed, Some((name(path), e))),
                 }
+                count.fetch_add(1, Ordering::Relaxed);
             }
             (trashed, None)
         });
@@ -364,6 +422,7 @@ impl FileOps {
             let (trashed, error) = work.await;
             this.update(cx, |this, cx| {
                 this.busy = false;
+                this.removed(cx);
                 let originals: Vec<PathBuf> = trashed.iter().map(|t| t.original.clone()).collect();
                 // A cloud account's own trash has them, which toca can't take them back out of.
                 let service = trashed.iter().find_map(|t| t.service.clone());
@@ -392,11 +451,14 @@ impl FileOps {
             return;
         }
         self.busy = true;
+        let count = Arc::new(AtomicU64::new(0));
+        self.follow_removing(format!("Deleting {} for good", items(&paths)), paths.len(), count.clone(), cx);
         let work = cx.background_spawn(async move {
             for (n, path) in paths.iter().enumerate() {
                 if let Err(e) = trash::delete_forever(path) {
                     return (n, Some((name(path), e)), paths);
                 }
+                count.fetch_add(1, Ordering::Relaxed);
             }
             (paths.len(), None, paths)
         });
@@ -404,6 +466,7 @@ impl FileOps {
             let (deleted, error, paths) = work.await;
             this.update(cx, |this, cx| {
                 this.busy = false;
+                this.removed(cx);
                 let message = match error {
                     Some((name, e)) => format!("Couldn't delete {name}: {e}"),
                     None => format!("Deleted {} for good", items(&paths)),
@@ -499,7 +562,7 @@ impl FileOps {
             total => {
                 let mut line = format!("{}: {} of {}", job.label, fmt::size(p.done), fmt::size(total));
                 if let Some(eta) = p.eta.filter(|eta| *eta >= 60) {
-                    line.push_str(&format!(", {} left", fmt::span(eta)));
+                    line.push_str(&format!(", about {} left", fmt::span(eta)));
                 }
                 (line, part)
             }

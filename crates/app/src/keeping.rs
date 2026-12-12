@@ -10,6 +10,8 @@ use std::{
 
 use futures::StreamExt;
 use gpui::{App, AppContext, Global, Task};
+
+use crate::activity::{self, Activity};
 use toca_core::{
     cloud::Remote,
     keep::{self, Kept, Report},
@@ -29,6 +31,7 @@ impl Global for Keeping {}
 
 pub fn start(cx: &mut App) {
     cx.set_global(read());
+    publish(cx);
     follow(store::config_dir().join("kept.json"), false, cx);
     follow(store::state_dir().join("kept"), true, cx);
 }
@@ -53,10 +56,27 @@ fn follow(path: PathBuf, dir: bool, cx: &mut App) {
             cx.background_executor().timer(SETTLE).await;
             while changed.try_recv().is_ok() {}
             let keeping = cx.background_spawn(async { read() }).await;
-            cx.update(|cx| cx.set_global(keeping));
+            cx.update(|cx| {
+                cx.set_global(keeping);
+                publish(cx);
+            });
         }
     })
     .detach();
+}
+
+/// Tells the sidebar which kept folders are being sent, and how far each has got.
+fn publish(cx: &mut App) {
+    let keeping = cx.global::<Keeping>();
+    let sending = (keeping.kept.iter())
+        .filter_map(|kept| {
+            let report = keeping.reports.get(&kept.id).filter(|report| report.sending.is_some())?;
+            let (done, total, eta) = report.progress.unwrap_or((0, 0, None));
+            let label = format!("Sending {} to {}", name(kept), kept.service);
+            Some((format!("keep:{}", kept.id), Activity { done, total, eta, ..Activity::new(label) }))
+        })
+        .collect();
+    activity::set_all("keep:", sending, cx);
 }
 
 /// The kept folder `folder` is, or is in.

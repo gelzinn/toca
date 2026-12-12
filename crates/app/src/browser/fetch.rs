@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use toca_core::cloud;
 
 use super::*;
+use crate::activity::{self, Activity};
 
 /// How often the status bar shows how far a download has got.
 const TICK: Duration = Duration::from_millis(120);
@@ -53,6 +54,7 @@ impl Browser {
             loop {
                 cx.background_executor().timer(TICK).await;
                 let going = this.update(cx, |this, cx| {
+                    this.publish_fetch(cx);
                     cx.notify();
                     this.fetching.is_some()
                 });
@@ -62,13 +64,34 @@ impl Browser {
             }
         });
         self.fetching = Some(Fetch { path: entry.path, name: entry.name, service, total, done, stop, _tick: tick });
+        self.publish_fetch(cx);
         cx.notify();
+    }
+
+    /// The sidebar's entry for this tab's download.
+    pub(super) fn fetch_key(&self, cx: &Context<Self>) -> String {
+        format!("fetch:{}", cx.entity_id())
+    }
+
+    /// Tells the sidebar how far this tab's download has got, or that it's over.
+    fn publish_fetch(&self, cx: &mut Context<Self>) {
+        let key = self.fetch_key(cx);
+        let Some(fetch) = &self.fetching else { return activity::end(&key, cx) };
+        let stop = fetch.stop.clone();
+        let activity = Activity {
+            done: fetch.done.load(Ordering::Relaxed),
+            total: fetch.total,
+            stop: Some(std::rc::Rc::new(move |_: &mut App| stop.store(true, Ordering::Relaxed))),
+            ..Activity::new(format!("Downloading {} from {}", fetch.name, fetch.service))
+        };
+        activity::set(&key, activity, cx);
     }
 
     /// Opens the file at `path` once it's down, or says why it isn't.
     fn fetched(&mut self, path: &Path, fetched: std::io::Result<bool>, cx: &mut Context<Self>) {
         // A download stopped for another one leaves that one going.
         let Some(fetch) = self.fetching.take_if(|fetch| fetch.path == path) else { return };
+        self.publish_fetch(cx);
         let (name, service) = (fetch.name, fetch.service);
         match fetched {
             Ok(true) => {
@@ -103,8 +126,11 @@ impl Browser {
             Some(cloud::copy_document_to(&entry.path, &to).map(|copied| copied.then_some(to)))
         });
         self.flash(format!("Downloading {name}…"), cx);
+        let key = format!("document:{}", path.display());
+        activity::set(&key, Activity::new(format!("Downloading {name}")), cx);
         cx.spawn(async move |this, cx| {
             let copied = work.await;
+            let _ = cx.update(|cx| activity::end(&key, cx));
             this.update(cx, |this, cx| match copied {
                 // An empty file in another account is copied as any file is.
                 None => this.transfer(Mode::Copy, vec![path], places::downloads(), cx),
@@ -149,8 +175,11 @@ impl Browser {
         self.flash(format!("Bringing down {name} from {service}…"), cx);
         let copying = path.clone();
         let work = cx.background_spawn(async move { cloud::copy_document(&copying) });
+        let key = format!("document:{}", path.display());
+        activity::set(&key, Activity::new(format!("Bringing down {name} from {service}")), cx);
         cx.spawn(async move |this, cx| {
             let copied = work.await;
+            let _ = cx.update(|cx| activity::end(&key, cx));
             this.update(cx, |this, cx| {
                 let said = match copied {
                     Ok(Some(copy)) => match this.open_file(&copy) {

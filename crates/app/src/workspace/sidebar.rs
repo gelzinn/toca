@@ -398,6 +398,7 @@ impl Workspace {
         let preferences = div()
             .id("preferences")
             .relative()
+            .flex_shrink_0()
             .size(px(28.))
             .flex()
             .items_center()
@@ -420,6 +421,16 @@ impl Workspace {
             .border_r_1()
             .border_color(theme.border)
             .child(places)
-            .child(div().flex_shrink_0().px_1p5().pb_1p5().child(preferences))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .px_1p5()
+                    .pb_1p5()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(preferences)
+                    .child(self.render_activities(cx)),
+            )
     }
 }

@@ -321,6 +321,9 @@ pub struct Browser {
 
 impl Browser {
     pub fn new(dir: PathBuf, select: Option<String>, cx: &mut Context<Self>) -> Self {
+        // A tab closed while downloading takes its entry off the sidebar with it.
+        let fetch_key = format!("fetch:{}", cx.entity_id());
+        cx.on_release(move |_, cx| crate::activity::end(&fetch_key, cx)).detach();
         let thumbs = cx.global::<ThumbStore>().0.clone();
         let mimes = thumbs.read(cx).shared();
         let ops = cx.global::<Ops>().0.clone();

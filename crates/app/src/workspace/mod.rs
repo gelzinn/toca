@@ -1,5 +1,6 @@
 //! The window: the sidebar of places, the open tabs, and the preview as a sidebar on the right.
 
+mod activities;
 mod chooser;
 mod drives;
 mod render;
@@ -62,7 +63,9 @@ pub struct Workspace {
     /// Where folders dragged from the list would go among the bookmarks: beside the one at
     /// this index, after it when the bool says so.
     bookmark_spot: Option<(usize, bool)>,
-    _mounts: [Subscription; 3],
+    /// The pointer is over the stack of what's going on, which spreads it out to show them all.
+    activities_open: bool,
+    _mounts: [Subscription; 4],
 }
 
 /// The gear at the foot of the sidebar: a click opens the settings page, and holding it down
@@ -109,6 +112,8 @@ impl Workspace {
         let bookmarks = cx.observe_global::<Bookmarks>(|this, cx| this.reload_places(cx));
         // A cloud account in trouble is marked, and the mark goes once it's fine.
         let accounts = cx.observe_global::<cloud_mounts::Known>(|_, cx| cx.notify());
+        // What's going on in the background shows at the foot of the sidebar as it goes.
+        let activities = cx.observe_global::<crate::activity::Activities>(|_, cx| cx.notify());
         let mut this = Self {
             tabs: Vec::new(),
             active: 0,
@@ -124,7 +129,8 @@ impl Workspace {
             chooser: None,
             drives: drives::DriveWork::default(),
             bookmark_spot: None,
-            _mounts: [mounts, bookmarks, accounts],
+            activities_open: false,
+            _mounts: [mounts, bookmarks, accounts, activities],
         };
         share_place_folders(&this.places, cx);
         this.load_unmounted(cx);

@@ -1,6 +1,7 @@
 //! toca: a file manager window, the file chooser a program asks the desktop for, or the
 //! service that opens those choosers for xdg-desktop-portal, depending on how it's started.
 
+mod activity;
 mod add_account;
 mod bookmark_watch;
 mod browser;
@@ -105,6 +106,7 @@ fn main() -> ExitCode {
         bind_keys(cx);
         text_input::bind_keys(cx);
         cx.on_action(|_: &Quit, cx| file_ops::quit(cx));
+        activity::init(cx);
 
         match start {
             Start::Choose(exchange) => workspace::open_chooser(exchange, cx),
