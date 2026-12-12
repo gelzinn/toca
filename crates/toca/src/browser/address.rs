@@ -113,7 +113,9 @@ impl Browser {
                         },
                     ))
                 })
-                .child(icons::PARENT),
+                // The arrow is drawn smaller in its box than the letters are: it's drawn larger
+                // to stand level with the arrows beside the bar.
+                .child(icons::glyph(icons::PARENT, theme.text_size * 1.3, &theme)),
         );
         let (measured, this) = (self.crumbs_width.clone(), cx.entity().downgrade());
         row = row.relative().child(

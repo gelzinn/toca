@@ -10,8 +10,9 @@ use crate::theme::Theme;
 
 pub const BACK: &str = "\u{f053}";
 pub const FORWARD: &str = "\u{f054}";
-/// "Level up": an arrow climbing out of a corner, for the parent folder.
-pub const PARENT: &str = "\u{f148}";
+/// An arrow coming from the right and turning up, for the parent folder: it reads from the
+/// path towards the folder above, as the path reads leftwards to it.
+pub const PARENT: &str = "\u{f17bd}";
 pub const CHEVRON: &str = "\u{f105}";
 /// A window with its right side filled: the preview pane.
 pub const PREVIEW_PANE: &str = "\u{ebf4}";
