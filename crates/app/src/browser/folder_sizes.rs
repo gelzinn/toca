@@ -6,7 +6,7 @@ use super::*;
 /// them midway and lets their results go; the folders below them counted by then are saved.
 pub(super) struct SizeJob {
     stop: Arc<AtomicBool>,
-    counts: smol::channel::Sender<(PathBuf, u64)>,
+    counts: smol::channel::Sender<(PathBuf, Option<u64>)>,
     _task: Task<()>,
 }
 
@@ -85,14 +85,14 @@ impl Browser {
         if self.in_cloud {
             sizes::spawn_cloud(self.dir.clone(), wanted, job.stop.clone(), hand);
         } else {
-            sizes::spawn(wanted, job.stop.clone(), hand);
+            sizes::spawn(wanted, job.stop.clone(), move |folder, size| hand(folder, Some(size)));
         }
     }
 
     /// Takes the counts in as they come, all those that came in together at once, so a hundred
     /// small folders counted in the same moment redraw the list once.
     fn size_job(cx: &mut Context<Self>) -> SizeJob {
-        let (counts, arriving) = smol::channel::unbounded::<(PathBuf, u64)>();
+        let (counts, arriving) = smol::channel::unbounded::<(PathBuf, Option<u64>)>();
         let task = cx.spawn(async move |this, cx| {
             while let Ok(first) = arriving.recv().await {
                 let mut batch = vec![first];
@@ -107,10 +107,14 @@ impl Browser {
         SizeJob { stop: Arc::new(AtomicBool::new(false)), counts, _task: task }
     }
 
-    fn take_counts(&mut self, batch: Vec<(PathBuf, u64)>, cx: &mut Context<Self>) {
+    /// Takes the counts in; a folder whose count failed, as a cloud account's listing can, keeps
+    /// what it held last time, or shows nothing.
+    fn take_counts(&mut self, batch: Vec<(PathBuf, Option<u64>)>, cx: &mut Context<Self>) {
         for (folder, size) in batch {
             self.counting.remove(&folder);
-            self.folder_sizes.insert(folder.clone(), size);
+            if let Some(size) = size {
+                self.folder_sizes.insert(folder.clone(), size);
+            }
             self.counted.insert(folder);
         }
         if self.counting.is_empty() {
@@ -131,12 +135,16 @@ impl Browser {
         self.folder_sizes.clear();
     }
 
-    /// What a folder holds, for the list: nothing with the preference off, and an ellipsis
-    /// until it's known.
+    /// What a folder holds, for the list: nothing with the preference off or when it couldn't be
+    /// counted, and an ellipsis until it's known.
     pub(super) fn folder_size_text(&self, entry: &Entry, cx: &App) -> Option<String> {
         if !prefs::get(cx).folder_sizes || entry.symlink {
             return None;
         }
-        Some(self.folder_sizes.get(&entry.path).map_or_else(|| "…".to_string(), |size| fmt::size(*size)))
+        match self.folder_sizes.get(&entry.path) {
+            Some(size) => Some(fmt::size(*size)),
+            None if self.counted.contains(&entry.path) => None,
+            None => Some("…".to_string()),
+        }
     }
 }

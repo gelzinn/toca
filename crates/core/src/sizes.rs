@@ -174,58 +174,80 @@ pub fn spawn(folders: Vec<PathBuf>, stop: Arc<AtomicBool>, done: impl Fn(PathBuf
 
 /// Counts what the folders inside `folder`, in a cloud account, hold, with one listing of every
 /// file below it that rclone asks the service for: a walk through the mount would ask it once
-/// for each folder. Hands each of `wanted` its total once the listing is whole, and remembers
-/// those of every folder down to [`DEPTH`] levels below, and of `folder` itself. Setting `stop`
-/// ends the listing, and nothing is handed over.
+/// for each folder. A few folders, as when one has just arrived, are listed each on its own
+/// rather than all of `folder`. Hands each of `wanted` its total once its listing is whole, or
+/// nothing when the listing failed, and remembers those of every folder down to [`DEPTH`]
+/// levels below. Setting `stop` ends the listing, and nothing more is handed over.
 pub fn spawn_cloud(
     folder: PathBuf,
     wanted: Vec<PathBuf>,
     stop: Arc<AtomicBool>,
-    done: impl Fn(PathBuf, u64) + Send + 'static,
+    done: impl Fn(PathBuf, Option<u64>) + Send + 'static,
 ) {
     let counting = move || {
-        let Some(remote) = cloud::remote_of(&folder) else { return };
-        let mut totals = Totals::default();
-        let listing = ["lsjson", remote.as_str(), "-R", "--fast-list", "--no-mimetype", "--no-modtime"];
-        let mut command = cloud::rclone(listing);
-        let ran = cloud::watched(&mut command, &stop, |said| {
-            if let Said::Out(line) = said {
-                totals.add(line);
+        if wanted.len() <= FEW_IN_CLOUD {
+            for path in wanted {
+                let totals = list_cloud(&path, DEPTH, &stop);
+                if stop.load(Ordering::Relaxed) {
+                    return;
+                }
+                done(path.clone(), totals.map(|totals| keep_cloud(&path, &totals)));
             }
-        });
-        if !ran.is_ok_and(|ran| ran.status.success()) {
             return;
         }
-        let counted = now();
-        let wanted: Vec<(PathBuf, u64)> = wanted
-            .into_iter()
-            .map(|path| {
-                let inside = path.strip_prefix(&folder).ok();
-                let size = inside.and_then(|inside| totals.folders.get(inside)).copied().unwrap_or(0);
-                (path, size)
-            })
-            .collect();
-        {
-            let mut cache = remembered();
-            cache.put(folder.clone(), totals.all, counted);
-            for (inside, size) in &totals.folders {
-                cache.put(folder.join(inside), *size, counted);
-            }
-            for (path, size) in &wanted {
-                cache.put(path.clone(), *size, counted);
-            }
+        let totals = list_cloud(&folder, DEPTH + 1, &stop);
+        if stop.load(Ordering::Relaxed) {
+            return;
         }
-        for (path, size) in wanted {
-            done(path, size);
+        let Some(totals) = totals else {
+            return wanted.into_iter().for_each(|path| done(path, None));
+        };
+        keep_cloud(&folder, &totals);
+        let counted = now();
+        for path in wanted {
+            let inside = path.strip_prefix(&folder).ok();
+            let size = inside.and_then(|inside| totals.folders.get(inside)).copied().unwrap_or(0);
+            // One made meanwhile isn't in the listing, and holds nothing yet.
+            remembered().put(path.clone(), size, counted);
+            done(path, Some(size));
         }
     };
     let _ = std::thread::Builder::new().name("toca-cloud-sizes".into()).spawn(counting);
 }
 
-/// What a listing of a cloud folder adds up to: all of it, and each folder down to [`DEPTH`]
+/// Up to how many folders in a cloud account are listed each on its own.
+const FEW_IN_CLOUD: usize = 3;
+
+/// Lists everything below `folder` in its cloud account and adds it up, keeping the folders down
+/// to `depth` levels below. Nothing when the listing fails or is stopped.
+fn list_cloud(folder: &Path, depth: usize, stop: &AtomicBool) -> Option<Totals> {
+    let remote = cloud::remote_of(folder)?;
+    let mut totals = Totals { depth, ..Totals::default() };
+    let mut command = cloud::rclone(["lsjson", remote.as_str(), "-R", "--fast-list", "--no-mimetype", "--no-modtime"]);
+    let ran = cloud::watched(&mut command, stop, |said| {
+        if let Said::Out(line) = said {
+            totals.add(line);
+        }
+    });
+    ran.is_ok_and(|ran| ran.status.success()).then_some(totals)
+}
+
+/// Remembers what a listing of `folder` added up to, it and the folders below it: its total.
+fn keep_cloud(folder: &Path, totals: &Totals) -> u64 {
+    let counted = now();
+    let mut cache = remembered();
+    cache.put(folder.to_path_buf(), totals.all, counted);
+    for (inside, size) in &totals.folders {
+        cache.put(folder.join(inside), *size, counted);
+    }
+    totals.all
+}
+
+/// What a listing of a cloud folder adds up to: all of it, and each folder down to `depth`
 /// levels below, by its path from the top of the listing.
 #[derive(Debug, Default)]
 struct Totals {
+    depth: usize,
     all: u64,
     folders: HashMap<PathBuf, u64>,
 }
@@ -249,7 +271,7 @@ impl Totals {
         self.all += size;
         let mut inside = PathBuf::new();
         let folders = listed.path.split('/').count() - usize::from(!listed.is_dir);
-        for part in listed.path.split('/').take(folders.min(DEPTH + 1)) {
+        for part in listed.path.split('/').take(folders.min(self.depth)) {
             inside.push(part);
             *self.folders.entry(inside.clone()).or_default() += size;
         }
@@ -500,7 +522,7 @@ mod tests {
 
     #[test]
     fn adds_up_a_cloud_listing() {
-        let mut totals = Totals::default();
+        let mut totals = Totals { depth: DEPTH + 1, ..Totals::default() };
         for line in [
             "[",
             r#"{"Path":"top.txt","Name":"top.txt","Size":10,"ModTime":"","IsDir":false},"#,

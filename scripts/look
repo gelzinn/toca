@@ -168,6 +168,7 @@ for kind in ${LOOK_ACCOUNTS:-}; do echo "$kind $kind signed" >>"$added"; done
 # real one would list the files in use. LOOK_TRASH=fails has it out of reach.
 # A folder copied or moved from one account to another goes between the stand-ins' folders;
 # LOOK_CARRY=fails has the destination full, and LOOK_CARRY=slow has each step take seconds.
+# A folder's files are listed to count what it holds; LOOK_SIZES=fails has that listing fail.
 trash=$run/trash
 {
   printf '%s\t%s\n' 2048 'Fotos/praia.jpg' 4096 'Fotos/praia (cópia).jpg' -1 'Notas de reunião' \
@@ -280,6 +281,7 @@ lsjson)
   case " $* " in *" -R "*)
     there=$(local_of "$2")
     [ -d "$there" ] || { echo "ERROR : directory not found" >&2; exit 3; }
+    [ "${LOOK_SIZES:-}" = fails ] && { echo 'Failed to lsjson: dial tcp: lookup www.googleapis.com: no such host' >&2; exit 1; }
     [ "${LOOK_CARRY:-}" = slow ] && sleep 4
     echo "rclone listed $2" >>"@LAUNCHED@"
     (cd "$there" && find . -mindepth 1 \( -type f -printf '%P\t%s\tfalse\n' \) -o \( -type d -printf '%P\t-1\ttrue\n' \)) |
