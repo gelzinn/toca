@@ -609,6 +609,92 @@ fn drive_scope(remote: &Remote) -> &str {
         .unwrap_or("drive")
 }
 
+/// What a run of rclone said.
+pub(crate) struct Ran {
+    pub status: std::process::ExitStatus,
+    /// The errors it logged, one a line.
+    pub errors: String,
+}
+
+/// A line rclone printed: what it was asked for, or what it logged of how it went.
+pub(crate) enum Said<'a> {
+    Out(&'a str),
+    Log(&'a str),
+}
+
+impl Said<'_> {
+    /// Adds what it printed to `out`, for an answer read whole once it's done.
+    pub(crate) fn keep(&self, out: &mut String) {
+        if let Said::Out(line) = self {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+}
+
+/// Runs `command`, handing `line` each line it prints as it comes, and kills it once `cancel`
+/// is set: a copy between accounts can take hours, and Esc or quitting stops it, as leaving a
+/// folder stops the listing that counts what its folders hold.
+pub(crate) fn watched(command: &mut Command, cancel: &AtomicBool, mut line: impl FnMut(Said<'_>)) -> io::Result<Ran> {
+    use std::io::{BufRead, BufReader};
+    let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    let (lines, said) = std::sync::mpsc::channel::<(bool, String)>();
+    let stdout = child.stdout.take().expect("piped");
+    let out = lines.clone();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if out.send((true, line)).is_err() {
+                break;
+            }
+        }
+    });
+    let stderr = child.stderr.take().expect("piped");
+    std::thread::spawn(move || {
+        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+            if lines.send((false, line)).is_err() {
+                break;
+            }
+        }
+    });
+    let mut errors = String::new();
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "Stopped"));
+        }
+        match said.recv_timeout(Duration::from_millis(200)) {
+            Ok((true, text)) => line(Said::Out(&text)),
+            Ok((false, text)) => {
+                if is_error(&text) {
+                    errors.push_str(&text);
+                    errors.push('\n');
+                }
+                line(Said::Log(&text));
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    let status = child.wait()?;
+    Ok(Ran { status, errors })
+}
+
+/// Whether a line rclone logged is an error: a JSON one says its level, a plain one is kept.
+fn is_error(line: &str) -> bool {
+    match serde_json::from_str::<serde_json::Value>(line) {
+        Ok(value) => matches!(value.get("level").and_then(|level| level.as_str()), Some("error" | "critical")),
+        Err(_) => !line.trim().is_empty(),
+    }
+}
+
+/// rclone's name for `path`, through the mount of a cloud account: `gdrive:Fotos/2024`.
+pub(crate) fn remote_of(path: &Path) -> Option<String> {
+    let (name, point) = holding(path)?;
+    let inside = path.strip_prefix(&point).ok()?.to_str()?;
+    Some(format!("{name}:{inside}"))
+}
+
 /// rclone without a password prompt: with an encrypted config, it fails instead of waiting at
 /// one nobody sees.
 pub(crate) fn rclone<'a>(args: impl IntoIterator<Item = &'a str>) -> Command {

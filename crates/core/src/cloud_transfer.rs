@@ -8,19 +8,15 @@
 //! last, if nothing is left in it.
 
 use std::{
-    io::{self, BufRead, BufReader, Read},
+    io,
     path::{Path, PathBuf},
-    process::{Command, ExitStatus, Stdio},
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        mpsc,
-    },
+    sync::atomic::AtomicBool,
     thread,
     time::Duration,
 };
 
 use crate::{
-    cloud::{self, rclone, said_back},
+    cloud::{self, Said, rclone, said_back, watched},
     ops::{Mode, split_extension},
 };
 
@@ -68,7 +64,8 @@ struct End {
 impl End {
     fn of(path: &Path) -> Option<Self> {
         let (name, point) = cloud::holding(path)?;
-        let inside = path.strip_prefix(&point).ok()?.to_str()?.to_string();
+        let remote = cloud::remote_of(path)?;
+        let inside = remote.strip_prefix(&format!("{name}:"))?.to_string();
         Some(Self { name, point, inside })
     }
 
@@ -150,8 +147,10 @@ fn carry_between(
         copy.arg("--create-empty-src-dirs");
     }
     let mut sent = 0;
-    let copied = watched(&mut copy, cancel, |line| {
-        if let Some(stats) = Stats::of(line) {
+    let copied = watched(&mut copy, cancel, |said| {
+        if let Said::Log(line) = said
+            && let Some(stats) = Stats::of(line)
+        {
             sent = sent.max(stats.transfers);
             match stats.bytes {
                 0 => progress(0, 0, ready.clone(), None),
@@ -191,8 +190,9 @@ fn carry_between(
         if folder {
             moving.args(["--delete-empty-src-dirs", "--create-empty-src-dirs"]);
         }
-        let moved = watched(&mut moving, cancel, |line| {
-            if let Some(stats) = Stats::of(line)
+        let moved = watched(&mut moving, cancel, |said| {
+            if let Said::Log(line) = said
+                && let Some(stats) = Stats::of(line)
                 && stats.total_checks > 0
             {
                 let (done, total) = (stats.checks.min(stats.total_checks), stats.total_checks);
@@ -338,11 +338,12 @@ fn size(remote: &str, cancel: &AtomicBool) -> io::Result<u64> {
         bytes: i64,
     }
     let mut command = rclone(["size", remote, "--json", "--fast-list"]);
-    let ran = watched(&mut command, cancel, |_| {})?;
+    let mut out = String::new();
+    let ran = watched(&mut command, cancel, |said| said.keep(&mut out))?;
     if !ran.status.success() {
         return Err(io::Error::other(said_back(&ran.errors, "rclone couldn't find it")));
     }
-    let size: Size = serde_json::from_str(&ran.stdout).map_err(|_| io::Error::other("rclone couldn't count it"))?;
+    let size: Size = serde_json::from_str(&out).map_err(|_| io::Error::other("rclone couldn't count it"))?;
     Ok(u64::try_from(size.bytes).unwrap_or(0))
 }
 
@@ -354,8 +355,9 @@ fn free_space(name: &str) -> Option<u64> {
     }
     let target = format!("{name}:");
     let mut command = rclone(["about", target.as_str(), "--json"]);
-    let ran = watched(&mut command, &AtomicBool::new(false), |_| {}).ok()?;
-    ran.status.success().then(|| serde_json::from_str::<About>(&ran.stdout).ok()?.free).flatten()
+    let mut out = String::new();
+    let ran = watched(&mut command, &AtomicBool::new(false), |said| said.keep(&mut out)).ok()?;
+    ran.status.success().then(|| serde_json::from_str::<About>(&out).ok()?.free).flatten()
 }
 
 /// A name for `name` free in the folder `to` in its account, asked of the service itself: the
@@ -434,65 +436,6 @@ fn refresh(point: &Path) {
     }
 }
 
-/// What a run of rclone said.
-struct Ran {
-    status: ExitStatus,
-    stdout: String,
-    /// The errors it logged, one a line.
-    errors: String,
-}
-
-/// Runs `command`, handing `line` each line it logs as it comes, and kills it once `cancel` is
-/// set: a copy between accounts can take hours, and Esc or quitting stops it.
-fn watched(command: &mut Command, cancel: &AtomicBool, mut line: impl FnMut(&str)) -> io::Result<Ran> {
-    let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
-    let mut stdout = child.stdout.take().expect("piped");
-    let reading = thread::spawn(move || {
-        let mut text = String::new();
-        let _ = stdout.read_to_string(&mut text);
-        text
-    });
-    let stderr = child.stderr.take().expect("piped");
-    let (lines, said) = mpsc::channel();
-    thread::spawn(move || {
-        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-            if lines.send(line).is_err() {
-                break;
-            }
-        }
-    });
-    let mut errors = String::new();
-    loop {
-        if cancel.load(Ordering::Relaxed) {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(io::Error::new(io::ErrorKind::Interrupted, "Stopped"));
-        }
-        match said.recv_timeout(Duration::from_millis(200)) {
-            Ok(text) => {
-                if is_error(&text) {
-                    errors.push_str(&text);
-                    errors.push('\n');
-                }
-                line(&text);
-            }
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
-            Err(mpsc::RecvTimeoutError::Disconnected) => break,
-        }
-    }
-    let status = child.wait()?;
-    let stdout = reading.join().unwrap_or_default();
-    Ok(Ran { status, stdout, errors })
-}
-
-/// Whether a line rclone logged is an error: a JSON one says its level, a plain one is kept.
-fn is_error(line: &str) -> bool {
-    match serde_json::from_str::<serde_json::Value>(line) {
-        Ok(value) => matches!(value.get("level").and_then(|level| level.as_str()), Some("error" | "critical")),
-        Err(_) => !line.trim().is_empty(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -532,13 +475,6 @@ mod tests {
         assert!(!full("dial tcp: lookup www.googleapis.com: no such host"));
     }
 
-    #[test]
-    fn keeps_only_errors() {
-        assert!(is_error(r#"{"level":"error","msg":"Failed to copy: quota exceeded"}"#));
-        assert!(!is_error(r#"{"level":"info","msg":"Copied (new)"}"#));
-        assert!(is_error("Failed to create file system: didn't find section in config file"));
-    }
-
     /// Moves a folder between two accounts mounted from a throwaway config: run by hand, with
     /// TOCA_TEST_FROM and TOCA_TEST_TO set to a folder in one mount and a folder in another.
     #[test]
@@ -563,6 +499,8 @@ mod tests {
 mod by_hand {
     //! Run by hand against two accounts mounted from a throwaway config, never real ones:
     //! TOCA_TEST_FROM is a folder or file in one mount, TOCA_TEST_TO a folder in another.
+
+    use std::sync::atomic::Ordering;
 
     use super::*;
 
