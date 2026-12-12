@@ -148,7 +148,7 @@ chmod +x "$run/bin/xdg-terminal-exec" "$run/bin/ghostty"
 # lists it in the copied mount table, or fails as FUSE would without its device when
 # LOOK_MOUNT=fails; LOOK_MOUNT=gone lists gdrive's but takes its folder away, a mount that no
 # longer answers. A mount told to read only is listed as one. fusermount3 takes a mount out
-# again. systemctl only
+# again, or refuses as for a file open in it when LOOK_UNMOUNT=busy. systemctl only
 # notes what it was asked, so no test starts or enables a unit of the user's.
 rclone_conf=$root/target/look-rclone.conf
 : >"$rclone_conf"
@@ -222,6 +222,10 @@ sed -i "s|@LAUNCHED@|$launched|; s|@CONF@|$rclone_conf|g; s|@MOUNTINFO@|$mountin
 cat >"$run/bin/fusermount3" <<'FUSERMOUNT'
 #!/bin/sh
 echo "fusermount3 $*" >>"@LAUNCHED@"
+if [ "${LOOK_UNMOUNT:-}" = busy ]; then
+  echo "fusermount3: failed to unmount $2: Device or resource busy" >&2
+  exit 1
+fi
 point=$(printf '%s' "$2" | sed 's/ /\\040/g')
 grep -vF " $point " "@MOUNTINFO@" >"@MOUNTINFO@.new"
 cat "@MOUNTINFO@.new" >"@MOUNTINFO@"
