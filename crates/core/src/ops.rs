@@ -236,6 +236,24 @@ pub fn transfer(
         sources.iter().filter(|source| !renamed(source) && !carried(source)).map(|source| tree_size(source)).sum();
     let mut state = Progress { done: 0, total, ..Progress::default() };
     progress(&state);
+    // What goes between accounts is counted first, all of it, so the bar doesn't fall back as
+    // each item starts.
+    let mut carried_bytes = std::collections::HashMap::new();
+    if sources.iter().any(|source| !renamed(source) && carried(source)) {
+        state.stage = Some("counting what's to go".to_string());
+        progress(&state);
+        for source in sources.iter().filter(|source| !renamed(source) && carried(source)) {
+            match crate::cloud_transfer::size_of(source, cancel) {
+                Ok(bytes) => {
+                    carried_bytes.insert(source.clone(), bytes);
+                    state.total += bytes;
+                }
+                Err(error) => return (done, Some(error)),
+            }
+        }
+        state.stage = None;
+        progress(&state);
+    }
     for source in sources {
         if cancel.load(Ordering::Relaxed) {
             return (done, Some(stopped()));
@@ -250,15 +268,22 @@ pub fn transfer(
             continue;
         }
         if carried(source) {
-            let (done_before, total_before) = (state.done, state.total);
+            let done_before = state.done;
+            let bytes = carried_bytes.get(source).copied().unwrap_or(0);
+            // Only the bytes sent move the bar: what a stage counts, as originals taken out,
+            // is said in its words.
             let mut heard = |copied: u64, of: u64, stage: Option<String>, eta: Option<u64>| {
-                state.done = done_before + copied;
-                state.total = total_before + of;
+                if stage.is_none() {
+                    state.done = done_before + copied;
+                    // Google documents are counted as nothing until they're made into files.
+                    state.total = state.total.max(done_before + of);
+                }
                 state.stage = stage;
                 state.eta = eta;
                 progress(&state);
             };
-            let carried = crate::cloud_transfer::carry(mode, source, dest, cancel, &mut heard);
+            let carried = crate::cloud_transfer::carry(mode, source, dest, bytes, cancel, &mut heard);
+            state.done = state.done.max(done_before + bytes);
             state.stage = None;
             state.eta = None;
             match carried {

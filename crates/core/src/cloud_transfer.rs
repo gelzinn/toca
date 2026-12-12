@@ -93,12 +93,24 @@ pub fn between(source: &Path, dest: &Path) -> bool {
     }
 }
 
-/// Copies or moves `source` into the folder `dest`, in another account, under a name free
-/// there. `progress` hears how far it's got. Setting `cancel` stops it.
+/// How many bytes `source`, in a cloud account, holds: a folder is counted by the service, in
+/// one listing, rather than walked through the mount.
+pub fn size_of(source: &Path, cancel: &AtomicBool) -> io::Result<u64> {
+    let metadata = std::fs::symlink_metadata(source)?;
+    if !metadata.is_dir() {
+        return Ok(metadata.len());
+    }
+    let remote = cloud::remote_of(source).ok_or_else(|| io::Error::other("it isn't in a cloud account"))?;
+    size(&remote, cancel)
+}
+
+/// Copies or moves `source`, `bytes` big, into the folder `dest`, in another account, under a
+/// name free there. `progress` hears how far it's got. Setting `cancel` stops it.
 pub fn carry(
     mode: Mode,
     source: &Path,
     dest: &Path,
+    bytes: u64,
     cancel: &AtomicBool,
     progress: Heard,
 ) -> Result<Carried, Unfinished> {
@@ -109,13 +121,14 @@ pub fn carry(
         let why = format!("{} doesn't keep what's deleted: copy it instead", from.service());
         return Err(io::Error::new(io::ErrorKind::Unsupported, why).into());
     }
-    carry_between(mode, source, dest, cancel, progress)
+    carry_between(mode, source, dest, bytes, cancel, progress)
 }
 
 fn carry_between(
     mode: Mode,
     source: &Path,
     dest: &Path,
+    bytes: u64,
     cancel: &AtomicBool,
     progress: Heard,
 ) -> Result<Carried, Unfinished> {
@@ -125,8 +138,6 @@ fn carry_between(
     let (from_service, to_service) = (from.service(), to.service());
     let folder = std::fs::symlink_metadata(source)?.is_dir();
     let name = source.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-    progress(0, 0, Some(format!("counting what's in {from_service}")), None);
-    let bytes = if folder { size(&from.remote(None), cancel)? } else { std::fs::metadata(source)?.len() };
     progress(0, 0, Some(format!("looking in {to_service}")), None);
     if let Some(free) = free_space(&to.name)
         && bytes > free
@@ -515,11 +526,15 @@ mod tests {
         let source = PathBuf::from(std::env::var("TOCA_TEST_FROM").unwrap());
         let dest = PathBuf::from(std::env::var("TOCA_TEST_TO").unwrap());
         let mut seen = Vec::new();
-        let carried =
-            carry_between(Mode::Move, &source, &dest, &AtomicBool::new(false), &mut |done, total, stage, _| {
-                seen.push((done, total, stage))
-            })
-            .unwrap();
+        let carried = carry_between(
+            Mode::Move,
+            &source,
+            &dest,
+            size_of(&source, &AtomicBool::new(false)).unwrap(),
+            &AtomicBool::new(false),
+            &mut |done, total, stage, _| seen.push((done, total, stage)),
+        )
+        .unwrap();
         println!("{carried:?}\n{seen:?}");
         assert!(carried.target.exists(), "the destination's mount shows it at once");
         assert!(!source.exists(), "the source's mount no longer shows it");
@@ -561,7 +576,14 @@ mod by_hand {
     fn a_failed_copy_leaves_the_originals() {
         let (source, dest) = ends();
         let before = count(&source);
-        let failed = carry_between(Mode::Move, &source, &dest, &AtomicBool::new(false), &mut |_, _, _, _| {});
+        let failed = carry_between(
+            Mode::Move,
+            &source,
+            &dest,
+            size_of(&source, &AtomicBool::new(false)).unwrap(),
+            &AtomicBool::new(false),
+            &mut |_, _, _, _| {},
+        );
         println!("{failed:?}");
         assert!(failed.is_err());
         assert_eq!(count(&source), before);
@@ -573,8 +595,15 @@ mod by_hand {
     fn one_file_failing_keeps_the_rest() {
         let (source, dest) = ends();
         let before = count(&source);
-        let failed = carry_between(Mode::Move, &source, &dest, &AtomicBool::new(false), &mut |_, _, _, _| {})
-            .expect_err("a file couldn't be read");
+        let failed = carry_between(
+            Mode::Move,
+            &source,
+            &dest,
+            size_of(&source, &AtomicBool::new(false)).unwrap(),
+            &AtomicBool::new(false),
+            &mut |_, _, _, _| {},
+        )
+        .expect_err("a file couldn't be read");
         println!("{failed:?}");
         let left = failed.left.expect("what arrived is kept");
         assert!(count(&left) > 1, "the files that could go are there");
@@ -588,28 +617,57 @@ mod by_hand {
     fn pasting_again_sends_whats_missing() {
         let (source, dest) = ends();
         let locked = PathBuf::from(std::env::var("TOCA_TEST_LOCKED").unwrap());
-        let first = carry_between(Mode::Move, &source, &dest, &AtomicBool::new(false), &mut |_, _, _, _| {})
-            .expect_err("a file couldn't be read");
+        let first = carry_between(
+            Mode::Move,
+            &source,
+            &dest,
+            size_of(&source, &AtomicBool::new(false)).unwrap(),
+            &AtomicBool::new(false),
+            &mut |_, _, _, _| {},
+        )
+        .expect_err("a file couldn't be read");
         println!("{first:?}");
         let left = first.left.expect("what arrived is kept");
         let kept = count(&left);
-        let again = carry_between(Mode::Move, &source, &dest, &AtomicBool::new(false), &mut |_, _, _, _| {})
-            .expect_err("the file still can't be read");
+        let again = carry_between(
+            Mode::Move,
+            &source,
+            &dest,
+            size_of(&source, &AtomicBool::new(false)).unwrap(),
+            &AtomicBool::new(false),
+            &mut |_, _, _, _| {},
+        )
+        .expect_err("the file still can't be read");
         println!("{again:?}");
         assert_eq!(again.left.as_ref(), Some(&left), "it went on in what the first left");
         assert_eq!(count(&left), kept, "what the first sent is still there");
         let cancel = AtomicBool::new(false);
-        let stopped = carry_between(Mode::Move, &source, &dest, &cancel, &mut |_, _, stage, _| {
-            // Once it's sending, after it found what the first left.
-            if stage.is_some_and(|stage| stage.starts_with("getting ready")) {
-                cancel.store(true, Ordering::Relaxed);
-            }
-        })
+        let stopped = carry_between(
+            Mode::Move,
+            &source,
+            &dest,
+            size_of(&source, &AtomicBool::new(false)).unwrap(),
+            &cancel,
+            &mut |_, _, stage, _| {
+                // Once it's sending, after it found what the first left.
+                if stage.is_some_and(|stage| stage.starts_with("getting ready")) {
+                    cancel.store(true, Ordering::Relaxed);
+                }
+            },
+        )
         .expect_err("it was stopped");
         assert_eq!(stopped.left.as_ref(), Some(&left), "a stop keeps what an earlier paste sent");
         assert_eq!(count(&left), kept);
         std::process::Command::new("chmod").arg("644").arg(&locked).status().unwrap();
-        let carried = carry_between(Mode::Move, &source, &dest, &AtomicBool::new(false), &mut |_, _, _, _| {}).unwrap();
+        let carried = carry_between(
+            Mode::Move,
+            &source,
+            &dest,
+            size_of(&source, &AtomicBool::new(false)).unwrap(),
+            &AtomicBool::new(false),
+            &mut |_, _, _, _| {},
+        )
+        .unwrap();
         println!("{carried:?}");
         assert_eq!(carried.target, left, "it went on in what the first left");
         assert!(!source.exists());
@@ -620,7 +678,15 @@ mod by_hand {
     #[ignore]
     fn moves_one_file() {
         let (source, dest) = ends();
-        let carried = carry_between(Mode::Move, &source, &dest, &AtomicBool::new(false), &mut |_, _, _, _| {}).unwrap();
+        let carried = carry_between(
+            Mode::Move,
+            &source,
+            &dest,
+            size_of(&source, &AtomicBool::new(false)).unwrap(),
+            &AtomicBool::new(false),
+            &mut |_, _, _, _| {},
+        )
+        .unwrap();
         println!("{carried:?}");
         assert!(carried.target.is_file());
         assert!(!source.exists());
@@ -635,12 +701,19 @@ mod by_hand {
         let before = count(&source);
         let cancel = AtomicBool::new(false);
         let mut seen = Vec::new();
-        let stopped = carry_between(Mode::Move, &source, &dest, &cancel, &mut |done, total, stage, eta| {
-            seen.push((done, total, stage.is_some(), eta));
-            if done > 0 && done < total {
-                cancel.store(true, Ordering::Relaxed);
-            }
-        })
+        let stopped = carry_between(
+            Mode::Move,
+            &source,
+            &dest,
+            size_of(&source, &AtomicBool::new(false)).unwrap(),
+            &cancel,
+            &mut |done, total, stage, eta| {
+                seen.push((done, total, stage.is_some(), eta));
+                if done > 0 && done < total {
+                    cancel.store(true, Ordering::Relaxed);
+                }
+            },
+        )
         .expect_err("it was stopped");
         println!("{stopped:?}\n{seen:?}");
         assert_eq!(stopped.error.kind(), io::ErrorKind::Interrupted);
