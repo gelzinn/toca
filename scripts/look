@@ -11,7 +11,7 @@
 # -k presses keys in the window before the screenshot, through wtype on the private sway only:
 # a word is an XKB key name (Down, Return, BackSpace), `ctrl+h` holds a modifier, and `:text`
 # types text. The same list drives a mouse (scripts/look-pointer): `@X,Y` moves it, and
-# `click`, `rclick`, `mclick`, `dclick` and `ctrl+click` press its buttons there, and `press`
+# `click`, `rclick`, `mclick`, `dclick`, `ctrl+click` and `shift+click` press its buttons there, and `press`
 # and `release` hold the left one down and let it go, to drag between moves. `scroll:N` turns
 # the wheel N steps, down when positive. `backclick` and `forwardclick` press the side buttons
 # a mouse has for going back and forward. `close` asks the window to close, as the compositor
@@ -137,8 +137,8 @@ if [[ -n $keys ]]; then
       dclick) echo "click left 2" >&3 ;;
       backclick) echo "click back" >&3 ;;
       forwardclick) echo "click forward" >&3 ;;
-      ctrl+click)
-        WAYLAND_DISPLAY=$sock wtype -M ctrl -s 700 -m ctrl &
+      ctrl+click|shift+click)
+        WAYLAND_DISPLAY=$sock wtype -M "${key%+click}" -s 700 -m "${key%+click}" &
         sleep 0.2
         echo "click left" >&3
         wait $! ;;
