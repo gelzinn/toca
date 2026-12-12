@@ -117,11 +117,13 @@ impl Browser {
             menu.check(place.label, shown, None, move |this, _, cx| this.hide_in_sidebar(List::Drives, &key, cx));
             menu.icon_last(icons::place(place.kind));
         }
+        if !unmounted.is_empty() {
+            menu.separator();
+            menu.heading("Not Mounted");
+        }
         for (drive, shown) in unmounted {
             let key = drive.key;
-            menu.check(drive.label, shown, Some("Not mounted"), move |this, _, cx| {
-                this.hide_in_sidebar(List::Drives, &key, cx)
-            });
+            menu.check(drive.label, shown, None, move |this, _, cx| this.hide_in_sidebar(List::Drives, &key, cx));
             menu.icon_last(icons::place(PlaceKind::Drive));
         }
         menu.separator();

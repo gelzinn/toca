@@ -70,11 +70,12 @@ struct Line {
     on: bool,
 }
 
-/// A heading, a line under it, and its cards of rows.
+/// A heading, a line under it, and its cards of rows, each with a label of its own above it
+/// when it needs one.
 struct Group {
     title: &'static str,
     note: Option<&'static str>,
-    cards: Vec<Vec<Line>>,
+    cards: Vec<(Option<&'static str>, Vec<Line>)>,
 }
 
 pub struct SettingsPage {
@@ -131,15 +132,19 @@ impl SettingsPage {
             on: !shown.hides(list, place.path.as_os_str()),
         };
         let bookmarks = self.lists.places.bookmarks.iter().map(|place| hideable(List::Bookmarks, place)).collect();
-        let mut drives: Vec<Line> =
-            self.lists.places.drives.iter().map(|place| hideable(List::Drives, place)).collect();
-        drives.extend(self.lists.unmounted.iter().map(|drive| Line {
-            row: Row::Hidden(List::Drives, drive.key.clone()),
-            icon: Some(icons::place(PlaceKind::Drive)),
-            title: drive.label.clone().into(),
-            about: format!("Not mounted · {} · {}", drives::describe_fs(&drive.fs_type), fmt::size(drive.size)).into(),
-            on: !shown.hides(List::Drives, &drive.key),
-        }));
+        let drives = self.lists.places.drives.iter().map(|place| hideable(List::Drives, place)).collect();
+        let not_mounted = self
+            .lists
+            .unmounted
+            .iter()
+            .map(|drive| Line {
+                row: Row::Hidden(List::Drives, drive.key.clone()),
+                icon: Some(icons::place(PlaceKind::Drive)),
+                title: drive.label.clone().into(),
+                about: format!("{} · {}", drives::describe_fs(&drive.fs_type), fmt::size(drive.size)).into(),
+                on: !shown.hides(List::Drives, &drive.key),
+            })
+            .collect();
         let unmounted = vec![Line {
             row: Row::Unmounted,
             icon: None,
@@ -150,28 +155,35 @@ impl SettingsPage {
             on: shown.unmounted,
         }];
         let groups = [
-            Group { title: "GENERAL", note: None, cards: vec![general] },
-            Group { title: "PLACES", note: Some("The folders at the top of the sidebar."), cards: vec![places] },
+            Group { title: "GENERAL", note: None, cards: vec![(None, general)] },
+            Group {
+                title: "PLACES",
+                note: Some("The folders at the top of the sidebar."),
+                cards: vec![(None, places)],
+            },
             Group {
                 title: "BOOKMARKS",
                 note: Some("A bookmark hidden here stays in the bookmarks other programs list."),
-                cards: vec![bookmarks],
+                cards: vec![(None, bookmarks)],
             },
             Group {
                 title: "DRIVES",
                 note: Some("A drive hidden here still shows in the Computer view."),
-                cards: vec![unmounted, drives],
+                cards: vec![(None, unmounted), (None, drives), (Some("Not mounted"), not_mounted)],
             },
         ];
         groups
             .into_iter()
-            .map(|group| Group { cards: group.cards.into_iter().filter(|card| !card.is_empty()).collect(), ..group })
+            .map(|group| Group {
+                cards: group.cards.into_iter().filter(|(_, card)| !card.is_empty()).collect(),
+                ..group
+            })
             .filter(|group| !group.cards.is_empty())
             .collect()
     }
 
     fn lines(&self, cx: &App) -> Vec<Line> {
-        self.groups(cx).into_iter().flat_map(|group| group.cards).flatten().collect()
+        self.groups(cx).into_iter().flat_map(|group| group.cards).flat_map(|(_, card)| card).collect()
     }
 
     fn flip(&mut self, ix: usize, cx: &mut Context<Self>) {
@@ -255,7 +267,7 @@ impl Render for SettingsPage {
         let card_radius = theme.radius.max(px(4.));
         let inner = (card_radius - px(1.)).max(px(0.));
         let groups = self.groups(cx);
-        let count = groups.iter().flat_map(|group| &group.cards).map(Vec::len).sum();
+        let count = groups.iter().flat_map(|group| &group.cards).map(|(_, card)| card.len()).sum();
         self.rows.borrow_mut().resize(count, Bounds::default());
         let mut ix = 0;
         let mut row = |line: Line, first: bool, last: bool, cx: &mut Context<Self>| {
@@ -322,7 +334,10 @@ impl Render for SettingsPage {
                     )
                     .children(group.note.map(|note| div().text_size(px(12.)).text_color(theme.muted).child(note))),
             );
-            for card in group.cards {
+            for (label, card) in group.cards {
+                if let Some(label) = label {
+                    section = section.child(div().pl(px(17.)).text_size(px(12.)).text_color(theme.muted).child(label));
+                }
                 let last = card.len() - 1;
                 let rows: Vec<_> =
                     card.into_iter().enumerate().map(|(i, line)| row(line, i == 0, i == last, cx)).collect();
