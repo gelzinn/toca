@@ -521,7 +521,7 @@ impl SettingsPage {
             icon: None,
             logo: None,
             title: "Show unmounted drives".into(),
-            about: "List the drives that aren't mounted under Drives, dimmed: a click mounts one and opens it. \
+            about: "List the drives that aren't mounted in the sidebar, dimmed: a click mounts one and opens it. \
                     Drives inside the computer may ask for your password first."
                 .into(),
             control: Control::Switch(shown.unmounted),
@@ -543,7 +543,7 @@ impl SettingsPage {
             Group {
                 title: "DRIVES",
                 note: Some("A drive hidden here still shows in the Computer view.".into()),
-                cards: vec![(None, unmounted), (None, drives), (Some("Not mounted"), not_mounted)],
+                cards: vec![(None, unmounted), (Some("Mounted"), drives), (Some("Not mounted"), not_mounted)],
             },
         ];
         groups

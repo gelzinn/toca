@@ -375,11 +375,10 @@ impl Workspace {
             .child({
                 let computer_row = self.render_computer_row(computer, cx).into_any_element();
                 let drives = self.shown(List::Drives, &self.places.drives);
-                let unmounted: Vec<Unmounted> = self
-                    .drives
-                    .unmounted
-                    .iter()
-                    .filter(|drive| !self.places.sidebar.hides(List::Drives, &drive.key))
+                // Settings always lists them; the sidebar, when asked to.
+                let listing = self.places.sidebar.unmounted;
+                let unmounted: Vec<Unmounted> = (self.drives.unmounted.iter())
+                    .filter(|drive| listing && !self.places.sidebar.hides(List::Drives, &drive.key))
                     .cloned()
                     .collect();
                 self.render_section(Section::Drives, &drives, current, Some(computer_row), cx).children(

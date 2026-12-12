@@ -24,13 +24,9 @@ pub(super) struct DriveWork {
 }
 
 impl Workspace {
-    /// Lists the drives that aren't mounted again, off the window's thread, when the sidebar
-    /// shows them.
+    /// Lists the drives that aren't mounted again, off the window's thread: for Settings, which
+    /// always shows them, and the sidebar, when asked to.
     pub(super) fn load_unmounted(&mut self, cx: &mut Context<Self>) {
-        if !self.places.sidebar.unmounted {
-            self.drives = DriveWork { mounting: self.drives.mounting.take(), ..DriveWork::default() };
-            return;
-        }
         let found = cx.background_spawn(async { drives::unmounted() });
         self.drives._list = Some(cx.spawn(async move |this, cx| {
             let found = found.await;
