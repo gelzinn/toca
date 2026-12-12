@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Installs toca for this user: a release build in ~/.local/bin, and the launcher entry and icon
-# in ~/.local/share, so it shows in the app launcher. It leaves the default file manager alone;
-# `xdg-mime default toca.desktop inode/directory` makes toca the one folders open in.
+# in ~/.local/share, so it shows in the app launcher. Run from the source, it builds toca first;
+# run from a release's archive, as ./install, it puts in the binary that came with it. It leaves
+# the default file manager alone; `xdg-mime default toca.desktop inode/directory` makes toca the
+# one folders open in.
 #
 # It also registers toca as a file chooser xdg-desktop-portal can use, which changes nothing
 # until the portal is told to prefer it (see the README); D-Bus starts `toca --portal` when the
@@ -11,7 +13,14 @@
 #   scripts/install --remove   take it all out again
 set -euo pipefail
 
-root=$(cd "$(dirname "$0")/.." && pwd)
+here=$(cd "$(dirname "$0")" && pwd)
+if [[ -x $here/toca ]]; then
+  root=$here
+  built=$root/toca
+else
+  root=$(cd "$here/.." && pwd)
+  built=$root/target/release/toca
+fi
 bin=$HOME/.local/bin
 data=${XDG_DATA_HOME:-$HOME/.local/share}
 
@@ -24,8 +33,10 @@ if [[ ${1:-} == --remove ]]; then
   exit
 fi
 
-cargo build --release --locked --manifest-path "$root/Cargo.toml" -p toca
-install -Dm755 "$root/target/release/toca" "$bin/toca"
+if [[ $built == "$root/target/release/toca" ]]; then
+  cargo build --release --locked --manifest-path "$root/Cargo.toml" -p toca
+fi
+install -Dm755 "$built" "$bin/toca"
 # The launcher's PATH may not have ~/.local/bin in it, so the entry names the binary in full.
 mkdir -p "$data/applications"
 sed "s|^Exec=toca |Exec=$bin/toca |" "$root/share/toca.desktop" >"$data/applications/toca.desktop"
