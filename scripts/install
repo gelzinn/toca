@@ -34,7 +34,9 @@ if [[ ${1:-} == --remove ]]; then
 fi
 
 if [[ $built == "$root/target/release/toca" ]]; then
-  cargo build --release --locked --manifest-path "$root/Cargo.toml" -p toca
+  # A release build takes every core and gigabytes of memory for a minute: at the lowest
+  # priority for the processor and the disk, the apps in use keep theirs.
+  nice -n 19 ionice -c 3 cargo build --release --locked --manifest-path "$root/Cargo.toml" -p toca
 fi
 install -Dm755 "$built" "$bin/toca"
 # The launcher's PATH may not have ~/.local/bin in it, so the entry names the binary in full.
