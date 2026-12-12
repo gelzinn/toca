@@ -42,6 +42,9 @@ pub struct Known {
     asking: HashSet<String>,
     /// Whether the accounts in trouble are to be asked again.
     retrying: bool,
+    /// The accounts that couldn't be mounted again as their sign-in changed, and why: asked
+    /// again with those in trouble.
+    remounting: HashMap<String, &'static str>,
 }
 
 impl Global for Known {}
@@ -73,6 +76,12 @@ pub fn start(cx: &mut App) {
         }
     })
     .detach();
+}
+
+/// Why the account `name` couldn't be mounted again after its sign-in changed, while it
+/// couldn't.
+pub fn remount_trouble(name: &str, cx: &App) -> Option<&'static str> {
+    cx.global::<Known>().remounting.get(name).copied()
 }
 
 /// Keeps what an account's check said, for the next time Settings opens and for its mark in
@@ -175,6 +184,10 @@ fn retry_soon(cx: &mut App) {
 fn retry(cx: &mut App) {
     let known = cx.global::<Known>().clone();
     let Some(Some(rclone)) = known.rclone else { return };
+    if !known.remounting.is_empty() {
+        let remotes = rclone.remotes.clone();
+        cx.spawn(async move |cx| remount_changed(remotes, cx).await).detach();
+    }
     let in_trouble: Vec<Remote> = (rclone.remotes.iter())
         .filter(|remote| {
             let point = cloud::mount_point(remote, &rclone.remotes);
@@ -220,6 +233,11 @@ fn follow_config(file: PathBuf, cx: &mut App) {
             while changed.try_recv().is_ok() {}
             cloud::forget_accounts();
             if let Some(remotes) = cx.background_spawn(async { cloud::remotes() }).await {
+                cx.update(|cx| {
+                    if let Some(Some(rclone)) = &mut cx.global_mut::<Known>().rclone {
+                        rclone.remotes = remotes.clone();
+                    }
+                });
                 remount_changed(remotes, cx).await;
             }
         }
@@ -232,9 +250,39 @@ fn follow_config(file: PathBuf, cx: &mut App) {
 async fn remount_changed(remotes: Vec<Remote>, cx: &mut AsyncApp) {
     let all = remotes.clone();
     let changed = cx.background_spawn(async move { cloud::mounted_wrongly(&all) }).await;
-    for (remote, point) in changed {
+    // An account taken out but not mounted again isn't mounted wrongly any more: it's still
+    // to be mounted.
+    let pending: Vec<(Remote, Option<PathBuf>)> = cx.update(|cx| {
+        let remounting = &cx.global::<Known>().remounting;
+        (remotes.iter())
+            .filter(|remote| remounting.contains_key(&remote.name))
+            .filter(|remote| changed.iter().all(|(wrong, _)| wrong.name != remote.name))
+            .map(|remote| (remote.clone(), None))
+            .collect()
+    });
+    let asked = changed.into_iter().map(|(remote, point)| (remote, Some(point))).chain(pending);
+    for (remote, point) in asked {
         let all = remotes.clone();
-        cx.background_spawn(async move { report(&remote, cloud::remount(&remote, &all, &point).map(drop)) }).await;
+        let account = remote.clone();
+        let result = cx
+            .background_spawn(async move {
+                match point {
+                    Some(point) => cloud::remount(&account, &all, &point).map(drop),
+                    None => cloud::mount(&account, &all).map(drop),
+                }
+            })
+            .await;
+        report(&remote, result);
+        cx.update(|cx| {
+            let known = cx.global_mut::<Known>();
+            match result {
+                Ok(()) => known.remounting.remove(&remote.name),
+                Err(why) => known.remounting.insert(remote.name.clone(), why),
+            };
+            if result.is_err() {
+                retry_soon(cx);
+            }
+        });
     }
 }
 

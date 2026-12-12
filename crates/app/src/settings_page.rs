@@ -152,7 +152,7 @@ pub struct SettingsPage {
     /// Where each row was drawn, to scroll the one the keyboard moves to into view.
     rows: Rc<RefCell<Vec<Bounds<Pixels>>>>,
     /// Follows the mount table, so an account's row says whether it's mounted.
-    _mounts: gpui::Subscription,
+    _mounts: [gpui::Subscription; 2],
 }
 
 impl SettingsPage {
@@ -166,7 +166,10 @@ impl SettingsPage {
             lists,
             cloud,
             rows: Rc::default(),
-            _mounts: cx.observe_global::<Mounts>(|page, cx| page.read_mounts(cx)),
+            _mounts: [
+                cx.observe_global::<Mounts>(|page, cx| page.read_mounts(cx)),
+                cx.observe_global::<Known>(|_, cx| cx.notify()),
+            ],
         };
         page.look_for_rclone(cx);
         page
@@ -329,7 +332,7 @@ impl SettingsPage {
     }
 
     /// The cloud's note and cards: installing rclone, or its accounts and adding one.
-    fn cloud_cards(&self) -> (SharedString, Vec<(Option<&'static str>, Vec<Line>)>) {
+    fn cloud_cards(&self, cx: &App) -> (SharedString, Vec<(Option<&'static str>, Vec<Line>)>) {
         let note = |title: &str, about: &str| Line {
             row: Row::Note,
             icon: Some(icons::CLOUD),
@@ -359,7 +362,7 @@ impl SettingsPage {
             Some(Some(rclone)) => rclone,
         };
         let mut accounts: Vec<Line> =
-            rclone.remotes.iter().map(|remote| self.account_line(remote, &rclone.remotes)).collect();
+            (rclone.remotes.iter()).map(|remote| self.account_line(remote, &rclone.remotes, cx)).collect();
         if !rclone.listed {
             accounts.push(note(
                 "Couldn't list the accounts",
@@ -378,7 +381,7 @@ impl SettingsPage {
         (note.into(), vec![(None, accounts), (None, vec![add])])
     }
 
-    fn account_line(&self, remote: &Remote, all: &[Remote]) -> Line {
+    fn account_line(&self, remote: &Remote, all: &[Remote], cx: &App) -> Line {
         let status = self.cloud.statuses.get(&remote.name).copied().unwrap_or(Status::Checking);
         let shown = self.in_sidebar(&remote.name);
         let mounting = self.cloud.mounting.contains(&remote.name);
@@ -409,6 +412,9 @@ impl SettingsPage {
         };
         let place = match (signed_in, shown, mounted, unmountable) {
             (false, ..) => String::new(),
+            _ if let Some(why) = cloud_mounts::remount_trouble(&remote.name, cx) => {
+                format!(" · couldn't mount it again as its sign-in changed: {why}; trying again every minute")
+            }
             (true, true, false, Some(why)) => format!(" · couldn't put it in the sidebar: {why}"),
             (true, true, true, _) => " · in the sidebar".into(),
             (true, false, true, _) => " · still in the sidebar, in use".into(),
@@ -507,7 +513,7 @@ impl SettingsPage {
                 .into(),
             control: Control::Switch(shown.unmounted),
         }];
-        let (cloud_note, cloud) = self.cloud_cards();
+        let (cloud_note, cloud) = self.cloud_cards(cx);
         let groups = [
             Group { title: "GENERAL", note: None, cards: vec![(None, general)] },
             Group { title: "CLOUD", note: Some(cloud_note), cards: cloud },
