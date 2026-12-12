@@ -20,3 +20,4 @@ tempfile = "3"
 toca-core = { version = "0.1.0", path = "../toca-core" }
 ttf-parser = "0.25"
 unicode-segmentation = "1"
+wl-clipboard-rs = "0.9.5"

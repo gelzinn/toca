@@ -5,13 +5,14 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
 
 use futures::StreamExt;
 use gpui::{App, AppContext, ClipboardItem, Context, Entity, EventEmitter, Global, SharedString, Task};
+use crate::clipboard;
 use toca_core::{
     fmt,
     ops::{self, Done, Mode, Partial, Progress, Undo},
@@ -52,6 +53,7 @@ pub fn may_close(cx: &mut App) -> bool {
 pub fn init(cx: &mut App) {
     let ops = cx.new(|_| FileOps {
         clipboard: None,
+        copies: Arc::default(),
         undo: Vec::new(),
         job: None,
         notice: None,
@@ -93,6 +95,9 @@ impl EventEmitter<OpsEvent> for FileOps {}
 
 pub struct FileOps {
     clipboard: Option<Clip>,
+    /// Counts the cuts and copies, so one still being put on the clipboard gives way to a
+    /// later one.
+    copies: Arc<AtomicU64>,
     undo: Vec<Undo>,
     pub job: Option<Job>,
     /// The latest outcome, for the status bar of whichever tab is showing.
@@ -154,13 +159,33 @@ impl FileOps {
         }
     }
 
-    /// Cut or copy: the paths go on toca's clipboard and, as text, on the system's.
+    /// Cut or copy: the paths go on toca's clipboard, and the files on the desktop's, for
+    /// other programs to paste. Where the compositor doesn't allow that, the paths go on it as
+    /// text.
     pub fn put_on_clipboard(&mut self, mode: Mode, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
         if paths.is_empty() {
             return;
         }
         let text = paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join("\n");
-        cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+        let copy = self.copies.fetch_add(1, Ordering::SeqCst) + 1;
+        let copies = self.copies.clone();
+        let (files, as_text) = (paths.clone(), text.clone());
+        let offered = cx.background_spawn(async move {
+            let mut forms = clipboard::forms(mode, &files, &as_text);
+            forms.extend(clipboard::picture(&files));
+            if copies.load(Ordering::SeqCst) != copy {
+                return Ok(());
+            }
+            clipboard::offer(forms)
+        });
+        cx.spawn(async move |_, cx| {
+            if let Err(error) = offered.await {
+                log::warn!("couldn't put the files on the clipboard, only their paths: {error}");
+                cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(text)));
+            }
+        })
+        .detach();
+        let text = paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join("\n");
         let verb = if mode == Mode::Move { "Cut" } else { "Copied" };
         self.tell(format!("{verb} {}: Ctrl+V pastes", items(&paths)), cx);
         let cut = paths.iter().cloned().collect();

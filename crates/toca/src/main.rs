@@ -1,4 +1,5 @@
 mod browser;
+mod clipboard;
 mod context_menu;
 mod desktop_watch;
 mod dev_tools;

@@ -41,9 +41,12 @@ sidebar of places, driven from the keyboard, following the desktop's theme as it
   (off until asked for), and git's state for files.
 - **Careful with files.** Deleting goes to the trash other file managers restore from; only
   Delete inside the trash, or Shift+Delete, deletes for good, and both ask first, except
-  Shift+Delete in the trash, which is the answer already. A
-  copy never replaces a file, a stopped copy leaves nothing half-written behind, and Ctrl+Z
-  takes back a trash, rename, new folder, copy or move.
+  Shift+Delete in the trash, which is the answer already. A copy never replaces a file, a
+  stopped copy leaves nothing half-written behind, and Ctrl+Z takes back a trash, rename, new
+  folder, copy or move.
+- **Copies other programs paste.** Ctrl+C and Ctrl+X put the files themselves on the
+  clipboard: another file manager pastes them, a browser or a chat attaches them, and a picture
+  on its own pastes as the picture. Ctrl+Shift+C copies the paths as text.
 - **The desktop's open and save dialogs.** Through xdg-desktop-portal, toca can be the dialog
   every program opens to pick a file or choose where to save one: the same folder view and
   sidebar, showing only what the program can take, with its file types to choose between. In
@@ -76,7 +79,7 @@ sidebar of places, driven from the keyboard, following the desktop's theme as it
 | F2, Ctrl+R | Rename |
 | Delete | Move to the trash; in the trash, delete for good, after asking |
 | Shift+Delete | Delete for good: asks first, except in the trash |
-| Ctrl+X, Ctrl+C, Ctrl+V | Cut, copy, paste |
+| Ctrl+X, Ctrl+C, Ctrl+V | Cut, copy, paste: the files themselves, for other programs too |
 | Ctrl+Z | Undo |
 | Ctrl+Shift+N | New folder |
 | Esc | Let go of the selection, or stop a copy |
