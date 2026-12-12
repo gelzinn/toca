@@ -97,6 +97,14 @@ impl Thumbs {
         !entry.is_dir() && entry.size > 0 && self.shared.thumbnailers.handles(self.mime_for(&entry.name))
     }
 
+    /// Whether making the thumbnail of `entry` at `size` failed.
+    pub fn has_failed(&self, entry: &Entry, size: Size) -> bool {
+        let Some(mtime) = entry.modified.and_then(|modified| modified.duration_since(UNIX_EPOCH).ok()) else {
+            return false;
+        };
+        self.failed.contains(&Key { path: entry.path.clone(), mtime: mtime.as_secs(), size })
+    }
+
     /// The thumbnail if it's ready; otherwise it's asked for, and observers are notified once
     /// it is. Cheap enough to call from render: no disk is touched here.
     pub fn get(&mut self, entry: &Entry, size: Size, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
