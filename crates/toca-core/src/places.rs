@@ -19,6 +19,106 @@ pub enum PlaceKind {
     Trash,
 }
 
+impl PlaceKind {
+    /// The folders Places can list, in the order they come at first.
+    pub const FOLDERS: [PlaceKind; 7] = [
+        PlaceKind::Home,
+        PlaceKind::Documents,
+        PlaceKind::Downloads,
+        PlaceKind::Pictures,
+        PlaceKind::Videos,
+        PlaceKind::Music,
+        PlaceKind::Trash,
+    ];
+
+    fn word(self) -> &'static str {
+        match self {
+            PlaceKind::Home => "home",
+            PlaceKind::Documents => "documents",
+            PlaceKind::Downloads => "downloads",
+            PlaceKind::Pictures => "pictures",
+            PlaceKind::Videos => "videos",
+            PlaceKind::Music => "music",
+            PlaceKind::Trash => "trash",
+            PlaceKind::Bookmark => "bookmark",
+            PlaceKind::Drive => "drive",
+            PlaceKind::Root => "root",
+        }
+    }
+}
+
+/// How Places is arranged: the order its folders come in, and whether each is shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Arrangement([(PlaceKind, bool); 7]);
+
+impl Default for Arrangement {
+    fn default() -> Self {
+        Self(PlaceKind::FOLDERS.map(|kind| (kind, true)))
+    }
+}
+
+impl Arrangement {
+    /// Reads the folders' names in order, a hidden one with a dash before it. A name it doesn't
+    /// know is skipped, and a folder it doesn't name comes after the others, shown.
+    pub fn parse(text: &str) -> Self {
+        let mut named: Vec<(PlaceKind, bool)> = Vec::new();
+        for word in text.split(',').map(str::trim) {
+            let (word, shown) = match word.strip_prefix('-') {
+                Some(word) => (word, false),
+                None => (word, true),
+            };
+            if let Some(kind) = PlaceKind::FOLDERS.into_iter().find(|kind| kind.word() == word)
+                && !named.iter().any(|(seen, _)| *seen == kind)
+            {
+                named.push((kind, shown));
+            }
+        }
+        for kind in PlaceKind::FOLDERS {
+            if !named.iter().any(|(seen, _)| *seen == kind) {
+                named.push((kind, true));
+            }
+        }
+        let mut arrangement = Self::default();
+        arrangement.0.copy_from_slice(&named);
+        arrangement
+    }
+
+    pub fn words(self) -> String {
+        let words: Vec<String> =
+            self.0.iter().map(|(kind, shown)| format!("{}{}", if *shown { "" } else { "-" }, kind.word())).collect();
+        words.join(",")
+    }
+
+    pub fn shows(self, kind: PlaceKind) -> bool {
+        self.0.iter().any(|&(other, shown)| other == kind && shown)
+    }
+
+    /// Hides the folder if it's shown, and shows it if it's hidden.
+    pub fn toggle(&mut self, kind: PlaceKind) {
+        if let Some((_, shown)) = self.0.iter_mut().find(|(other, _)| *other == kind) {
+            *shown = !*shown;
+        }
+    }
+
+    /// Moves `kind` to just before `before`, or to the end.
+    pub fn move_before(&mut self, kind: PlaceKind, before: Option<PlaceKind>) {
+        let Some(from) = self.0.iter().position(|(other, _)| *other == kind) else { return };
+        let mut order = self.0.to_vec();
+        let moved = order.remove(from);
+        let to = before.and_then(|before| order.iter().position(|(other, _)| *other == before)).unwrap_or(order.len());
+        order.insert(to, moved);
+        self.0.copy_from_slice(&order);
+    }
+
+    /// `folders` in this order, each with whether it's shown.
+    pub fn order(self, folders: &[Place]) -> Vec<(Place, bool)> {
+        self.0
+            .iter()
+            .filter_map(|&(kind, shown)| folders.iter().find(|place| place.kind == kind).map(|place| (place.clone(), shown)))
+            .collect()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Place {
     pub label: String,
@@ -285,4 +385,31 @@ mod tests {
         let got: Vec<_> = drives.iter().map(|p| p.label.as_str()).collect();
         assert_eq!(got, ["My HD", "backup"]);
     }
+
+    #[test]
+    fn arranges_places() {
+        use PlaceKind::*;
+        let place = |kind, label: &str| Place { label: label.into(), path: PathBuf::from(format!("/{label}")), kind };
+        let folders = [place(Home, "Home"), place(Downloads, "Downloads"), place(Trash, "Trash")];
+        let labels = |arrangement: Arrangement| -> Vec<String> {
+            arrangement
+                .order(&folders)
+                .into_iter()
+                .map(|(place, shown)| format!("{}{}", if shown { "" } else { "-" }, place.label))
+                .collect()
+        };
+
+        let mut arrangement = Arrangement::parse("trash, -downloads, nothing, trash");
+        assert_eq!(labels(arrangement), ["Trash", "-Downloads", "Home"], "the rest after, shown");
+        assert!(!arrangement.shows(Downloads) && arrangement.shows(Home) && arrangement.shows(Music));
+        assert_eq!(Arrangement::parse(&arrangement.words()), arrangement);
+
+        arrangement.toggle(Downloads);
+        arrangement.move_before(Home, Some(Trash));
+        assert_eq!(labels(arrangement), ["Home", "Trash", "Downloads"]);
+        arrangement.move_before(Home, None);
+        assert_eq!(labels(arrangement), ["Trash", "Downloads", "Home"]);
+        assert_eq!(Arrangement::parse(""), Arrangement::default());
+    }
+
 }

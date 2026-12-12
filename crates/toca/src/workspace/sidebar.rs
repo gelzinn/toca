@@ -2,11 +2,28 @@
 
 use std::path::Path;
 
-use gpui::{AnyElement, ClickEvent, Context, Div, Focusable, MouseButton, Pixels, div, prelude::*, px};
+use gpui::{AnyElement, ClickEvent, Context, Div, Focusable, MouseButton, MouseDownEvent, Pixels, div, prelude::*, px};
 use toca_core::places::Place;
 
 use super::Workspace;
-use crate::{browser::FileDrag, icons, theme::Theme};
+use crate::{browser::FileDrag, icons, layout, theme::Theme};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Section {
+    Places,
+    Bookmarks,
+    Drives,
+}
+
+impl Section {
+    fn title(self) -> &'static str {
+        match self {
+            Section::Places => "Places",
+            Section::Bookmarks => "Bookmarks",
+            Section::Drives => "Drives",
+        }
+    }
+}
 
 impl Workspace {
     /// The sidebar's icons share a column as wide as the widest of them, so each is centred in
@@ -53,7 +70,7 @@ impl Workspace {
 
     fn render_section(
         &self,
-        title: &'static str,
+        section: Section,
         items: &[Place],
         current: Option<&Path>,
         first: Option<AnyElement>,
@@ -61,14 +78,36 @@ impl Workspace {
     ) -> Div {
         let theme = cx.global::<Theme>().clone();
         let icon_column = self.icon_column(&theme);
-        // Folders dragged from the list go in Bookmarks, which shows even empty to take them.
-        let takes_drops = title == "Bookmarks";
+        let title = section.title();
+        // Folders dragged from the list go in Bookmarks, which shows even empty to take them;
+        // Places shows with all its folders hidden, as its heading's menu brings them back.
+        let takes_drops = section == Section::Bookmarks;
+        let heading = div()
+            .id(title)
+            .px_3()
+            .pt_3()
+            .pb_1()
+            .text_size(px(11.))
+            .text_color(theme.muted)
+            .child(title)
+            .when(section == Section::Places, |heading| {
+                heading.on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                        let folders = layout::saved(cx).places.order(&this.places.folders);
+                        let at = event.position;
+                        cx.stop_propagation();
+                        this.active_browser()
+                            .update(cx, |browser, cx| browser.open_places_menu(folders, at, window, cx));
+                    }),
+                )
+            });
         div()
             .flex()
             .flex_col()
             .gap_0p5()
-            .when(!items.is_empty() || first.is_some() || takes_drops, |section| {
-                section.child(div().px_3().pt_3().pb_1().text_size(px(11.)).text_color(theme.muted).child(title))
+            .when(!items.is_empty() || first.is_some() || takes_drops || section == Section::Places, |column| {
+                column.child(heading)
             })
             .when(takes_drops, |section| {
                 section
@@ -90,6 +129,7 @@ impl Workspace {
                 let active = current == Some(place.path.as_path());
                 let path = place.path.clone();
                 let middle_path = place.path.clone();
+                let menu_place = place.clone();
                 div()
                     .id((title, i))
                     .h(px(28.))
@@ -112,6 +152,14 @@ impl Workspace {
                     .on_mouse_down(
                         MouseButton::Middle,
                         cx.listener(move |this, _, _, cx| this.open_tab(middle_path.clone(), false, cx)),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                            let (place, at) = (menu_place.clone(), event.position);
+                            cx.stop_propagation();
+                            this.active_browser().update(cx, |browser, cx| browser.open_place_menu(place, at, window, cx));
+                        }),
                     )
                     .child(
                         div()
@@ -137,11 +185,15 @@ impl Workspace {
             .flex_col()
             .py_1()
             .overflow_y_scroll()
-            .child(self.render_section("Places", &self.places.folders.clone(), current, None, cx))
-            .child(self.render_section("Bookmarks", &self.places.bookmarks.clone(), current, None, cx))
+            .child({
+                let arranged = layout::saved(cx).places.order(&self.places.folders);
+                let shown: Vec<Place> = arranged.into_iter().filter_map(|(place, shown)| shown.then_some(place)).collect();
+                self.render_section(Section::Places, &shown, current, None, cx)
+            })
+            .child(self.render_section(Section::Bookmarks, &self.places.bookmarks.clone(), current, None, cx))
             .child({
                 let computer_row = self.render_computer_row(computer, cx).into_any_element();
-                self.render_section("Drives", &self.places.drives.clone(), current, Some(computer_row), cx)
+                self.render_section(Section::Drives, &self.places.drives.clone(), current, Some(computer_row), cx)
             });
         // The preferences sit at the foot of the sidebar, level with the status bar beside it.
         let preferences = div()

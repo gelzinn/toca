@@ -31,7 +31,7 @@ use toca_core::{
     layout::{Column, View, ZOOM_MAX},
     listing::{self, Entry, Filter, Sort, SortKey},
     ops::{self, Mode},
-    places,
+    places::{self, Place, PlaceKind},
     search::{self, Hit, Query},
     sizes,
     theme::Hue,
@@ -66,6 +66,7 @@ mod list;
 mod menus;
 mod navigation;
 mod picker;
+mod place_menus;
 mod preview;
 mod question;
 mod render;

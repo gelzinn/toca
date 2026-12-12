@@ -6,6 +6,7 @@ use std::{fs, io};
 
 use crate::{
     listing::{Sort, SortKey},
+    places::Arrangement,
     store,
 };
 
@@ -127,6 +128,8 @@ pub struct Layout {
     pub columns: Columns,
     /// Whether the files whose names start with a dot are listed, which they aren't at first.
     pub hidden: bool,
+    /// The folders the sidebar lists under Places, and in which order.
+    pub places: Arrangement,
 }
 
 impl Default for Layout {
@@ -140,6 +143,7 @@ impl Default for Layout {
             thumbnails: true,
             columns: Columns::default(),
             hidden: false,
+            places: Arrangement::default(),
         }
     }
 }
@@ -162,6 +166,7 @@ impl Layout {
                 "thumbnails" => layout.thumbnails = flag(value).unwrap_or(layout.thumbnails),
                 "columns" => layout.columns = Columns::parse(value),
                 "hidden" => layout.hidden = flag(value).unwrap_or(layout.hidden),
+                "places" => layout.places = Arrangement::parse(value),
                 _ => {}
             }
         }
@@ -170,7 +175,8 @@ impl Layout {
 
     pub fn to_text(self) -> String {
         format!(
-            "sidebar={}\npreview={}\nview={}\nzoom={}\nsort={}\ndescending={}\nthumbnails={}\ncolumns={}\nhidden={}\n",
+            "sidebar={}\npreview={}\nview={}\nzoom={}\nsort={}\ndescending={}\nthumbnails={}\ncolumns={}\nhidden={}\n\
+             places={}\n",
             self.sidebar.round(),
             self.preview.round(),
             self.view.word(),
@@ -180,6 +186,7 @@ impl Layout {
             self.thumbnails,
             self.columns.words(),
             self.hidden,
+            self.places.words(),
         )
     }
 }
@@ -215,6 +222,7 @@ mod tests {
             thumbnails: false,
             columns: Columns::parse("created,type"),
             hidden: true,
+            places: Arrangement::parse("trash,-music,home"),
         };
         assert_eq!(Layout::parse(&layout.to_text()), layout);
         assert!(layout.columns.shows(Column::Type) && !layout.columns.shows(Column::Size));

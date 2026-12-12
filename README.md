@@ -39,7 +39,9 @@ sidebar of places, driven from the keyboard, following the desktop's theme as it
 - **Bookmarks.** Ctrl+D, the right-click menu, or a folder dragged by its icon or name onto
   the sidebar puts it in Bookmarks, and the menu takes it out again. They're GTK's bookmarks,
   so other file managers and the desktop's file choosers list them too, and the sidebar
-  follows a change made in any of them.
+  follows a change made in any of them. A right click on a place opens it in a new tab,
+  copies its path, removes a bookmark or hides a folder from Places, and one on the Places
+  heading brings a hidden folder back.
 - **Preferences.** The gear at the foot of the sidebar turns on what costs more work: folder
   sizes, counted through every folder inside in the background, all folders at once, and
   remembered, so a folder shows its last size the moment it's listed while it's counted again
