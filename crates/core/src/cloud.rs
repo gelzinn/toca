@@ -336,29 +336,76 @@ pub fn parts_to_fetch(size: u64, played: bool) -> Vec<Range<u64>> {
 /// an empty file, where a copy gets all of it. None when `path` isn't in a Drive account, or
 /// the copy is empty too.
 pub fn copy_document(path: &Path) -> io::Result<Option<PathBuf>> {
-    let Some((name, point)) = holding(path) else { return Ok(None) };
-    if account(&name).is_none_or(|remote| remote.kind != "drive") {
-        return Ok(None);
-    }
-    let Some(inside) = path.strip_prefix(&point).ok().filter(|inside| !inside.as_os_str().is_empty()) else {
-        return Ok(None);
-    };
-    let Some(source) = inside.to_str().map(|inside| format!("{name}:{inside}")) else { return Ok(None) };
-    let copy = crate::store::cache_dir().join("documents").join(&name).join(inside);
-    if let Some(dir) = copy.parent() {
+    let Some((name, inside)) = in_drive(path) else { return Ok(None) };
+    let copy = crate::store::cache_dir().join("documents").join(&name).join(&inside);
+    Ok(copy_document_to(path, &copy)?.then_some(copy))
+}
+
+/// Brings the file at `path`, in a Google Drive account's mount, down whole to `to` by rclone,
+/// a Google document made into a file on the way: whether there's anything in it. False outside
+/// a Drive account.
+pub fn copy_document_to(path: &Path, to: &Path) -> io::Result<bool> {
+    let Some((name, inside)) = in_drive(path) else { return Ok(false) };
+    if let Some(dir) = to.parent() {
         std::fs::create_dir_all(dir)?;
     }
+    let source = format!("{name}:{inside}");
     let mut command = rclone(["copyto", source.as_str()]);
-    command.arg(&copy);
+    command.arg(to);
     match run_for(&mut command, Duration::from_secs(300)) {
-        Some((true, _, _)) => Ok(std::fs::metadata(&copy).is_ok_and(|meta| meta.len() > 0).then_some(copy)),
-        Some((false, _, stderr)) => Err(io::Error::other(match classify_failure(&stderr) {
-            Status::SignedOut => "the sign-in expired: sign in again in Settings",
-            Status::Unreachable => "couldn't reach the service",
-            Status::Limited => "the service turned toca away for now",
-            _ => "rclone couldn't bring it down",
-        })),
+        Some((true, _, _)) => Ok(std::fs::metadata(to).is_ok_and(|meta| meta.len() > 0)),
+        Some((false, _, stderr)) => Err(io::Error::other(said_back(&stderr, "rclone couldn't bring it down"))),
         None => Err(io::Error::other("rclone took too long to bring it down")),
+    }
+}
+
+/// The page of the file at `path`, in a Google Drive account's mount, on Drive's site, where any
+/// file shows without being brought down, Google's documents as themselves. Found by its id,
+/// which rclone asks Drive for: a page only the account can open, where rclone's links would
+/// share the file with anyone who has the address. None outside a Drive account.
+pub fn site_page(path: &Path) -> io::Result<Option<String>> {
+    let Some((name, inside)) = in_drive(path) else { return Ok(None) };
+    let source = format!("{name}:{inside}");
+    let mut command = rclone(["lsjson", source.as_str()]);
+    command.args(["--stat", "--no-mimetype", "--no-modtime"]);
+    match run_for(&mut command, Duration::from_secs(60)) {
+        Some((true, stdout, _)) => match drive_id(&stdout) {
+            Some(id) => Ok(Some(format!("https://drive.google.com/open?id={id}"))),
+            None => Err(io::Error::other("Google Drive didn't say where it is")),
+        },
+        Some((false, _, stderr)) => Err(io::Error::other(said_back(&stderr, "rclone couldn't find it"))),
+        None => Err(io::Error::other("Google Drive took too long to answer")),
+    }
+}
+
+/// The id in `rclone lsjson --stat`'s answer, if it's one Drive gives: letters, digits, - and _.
+fn drive_id(json: &str) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    struct Stat {
+        #[serde(rename = "ID")]
+        id: String,
+    }
+    let id = serde_json::from_str::<Stat>(json).ok()?.id;
+    let fits = !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    fits.then_some(id)
+}
+
+/// The account's name and where `path` is in it, when it's a file in a Google Drive account's
+/// mount.
+fn in_drive(path: &Path) -> Option<(String, String)> {
+    let (name, point) = holding(path)?;
+    account(&name).filter(|remote| remote.kind == "drive")?;
+    let inside = path.strip_prefix(&point).ok().filter(|inside| !inside.as_os_str().is_empty())?;
+    Some((name, inside.to_str()?.to_string()))
+}
+
+/// What rclone's complaint comes to, in words of toca's own.
+fn said_back(stderr: &str, otherwise: &'static str) -> &'static str {
+    match classify_failure(stderr) {
+        Status::SignedOut => "the sign-in expired: sign in again in Settings",
+        Status::Unreachable => "couldn't reach the service",
+        Status::Limited => "the service turned toca away for now",
+        _ => otherwise,
     }
 }
 
@@ -798,6 +845,17 @@ mod tests {
         );
         assert_eq!(parse_remotes(b"[]").unwrap(), []);
         assert!(parse_remotes(b"Failed to load config").is_none());
+    }
+
+    #[test]
+    fn takes_only_an_id_drive_would_give() {
+        assert_eq!(
+            drive_id(r#"{"Path":"a.pdf","Name":"a.pdf","Size":3,"ID":"1AbC-d_9"}"#).as_deref(),
+            Some("1AbC-d_9")
+        );
+        assert_eq!(drive_id(r#"{"Path":"a.pdf","ID":"x&next=evil"}"#), None);
+        assert_eq!(drive_id(r#"{"Path":"a.pdf"}"#), None);
+        assert_eq!(drive_id(r#"{"ID":""}"#), None);
     }
 
     #[test]

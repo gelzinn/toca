@@ -245,6 +245,8 @@ pub struct Browser {
     /// The folder is in a cloud account: what's in it is fetched to be read, so nothing is read
     /// that wasn't asked for, such as thumbnails, folder sizes or git status.
     in_cloud: bool,
+    /// The folder is in a Google Drive account, whose site shows any of its files.
+    in_drive: bool,
     now: Zoned,
     scroll: UniformListScrollHandle,
     scrollbar: Scrollbar,
@@ -336,6 +338,7 @@ impl Browser {
             error: None,
             loading: true,
             in_cloud: false,
+            in_drive: false,
             now: fmt::now(),
             scroll: UniformListScrollHandle::new(),
             scrollbar: Scrollbar::default(),

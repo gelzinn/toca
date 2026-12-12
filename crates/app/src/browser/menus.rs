@@ -244,6 +244,16 @@ impl Browser {
         match entry {
             Some(entry) => {
                 menu.entry("Open", Some("Enter"), |this, _, cx| this.open_selected(cx));
+                if self.in_cloud && !entry.is_dir() {
+                    if self.in_drive {
+                        let path = entry.path.clone();
+                        menu.entry("Open in Google Drive", None, move |this, _, cx| {
+                            this.open_on_site(path.clone(), cx)
+                        });
+                    }
+                    let downloaded = entry.clone();
+                    menu.entry("Download", None, move |this, _, cx| this.download(downloaded.clone(), cx));
+                }
                 if entry.is_dir() {
                     menu.entry("Open in New Tab", Some("Ctrl+Enter"), |this, _, cx| this.open_selected_in_new_tab(cx));
                     if !trash::is_in_trash(&entry.path) {

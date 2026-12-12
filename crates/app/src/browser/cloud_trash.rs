@@ -49,7 +49,7 @@ impl Browser {
 }
 
 /// The account rclone calls `name`, with all the others.
-fn account(name: &str, cx: &App) -> Option<(Remote, Vec<Remote>)> {
+pub(super) fn account(name: &str, cx: &App) -> Option<(Remote, Vec<Remote>)> {
     let known = cx.try_global::<cloud_mounts::Known>()?;
     let rclone = known.rclone.as_ref()?.as_ref()?;
     let remote = rclone.remotes.iter().find(|remote| remote.name == name)?;

@@ -185,6 +185,16 @@ pub fn load() -> Places {
     Places { folders, bookmarks, drives, sidebar: crate::sidebar::Sidebar::load() }
 }
 
+/// The user's Downloads folder, where user-dirs.dirs puts it.
+pub fn downloads() -> PathBuf {
+    let home = home();
+    let user_dirs = fs::read_to_string(config_home().join("user-dirs.dirs")).unwrap_or_default();
+    user_folders(&user_dirs, &home)
+        .into_iter()
+        .find(|place| place.kind == PlaceKind::Downloads)
+        .map_or_else(|| home.join("Downloads"), |place| place.path)
+}
+
 /// The standard folders from `user-dirs.dirs`, in a fixed order. Entries that point at the home
 /// folder itself (a common way to switch one off) are skipped.
 fn user_folders(text: &str, home: &Path) -> Vec<Place> {

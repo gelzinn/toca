@@ -85,6 +85,56 @@ impl Browser {
         cx.notify();
     }
 
+    /// Keeps a copy of `entry`, a file in a cloud account, in the Downloads folder, under a
+    /// name of its own there. A Google document, which the mount gives as an empty file, is
+    /// brought down by rclone, made into a file on the way.
+    pub(super) fn download(&mut self, entry: Entry, cx: &mut Context<Self>) {
+        let downloads = places::downloads();
+        if entry.size > 0 || !self.in_drive {
+            return self.transfer(Mode::Copy, vec![entry.path], downloads, cx);
+        }
+        let name = entry.name.clone();
+        self.flash(format!("Downloading {name} from Google Drive…"), cx);
+        let work = cx.background_spawn(async move {
+            let to = ops::free_name(&downloads, &entry.name);
+            cloud::copy_document_to(&entry.path, &to).map(|copied| copied.then_some(to))
+        });
+        cx.spawn(async move |this, cx| {
+            let copied = work.await;
+            this.update(cx, |this, cx| match copied {
+                Ok(Some(to)) => {
+                    let kept = to.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or(name);
+                    this.flash(format!("Downloaded {kept} to Downloads"), cx);
+                }
+                Ok(None) => this.flash(format!("{name} is empty in Google Drive too"), cx),
+                Err(error) => this.flash(format!("Couldn't download {name}: {error}"), cx),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Opens the page of the file at `path`, in a Google Drive account, on Drive's site, where
+    /// it shows without being brought down.
+    pub(super) fn open_on_site(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+        self.flash(format!("Finding {name} in Google Drive…"), cx);
+        let work = cx.background_spawn(async move { cloud::site_page(&path) });
+        cx.spawn(async move |this, cx| {
+            let page = work.await;
+            this.update(cx, |this, cx| match page {
+                Ok(Some(page)) => match launch::open_link(&page) {
+                    Ok(()) => this.flash(format!("Opened {name} in Google Drive"), cx),
+                    Err(error) => this.flash(format!("Couldn't open the browser: {error}"), cx),
+                },
+                Ok(None) => this.flash(format!("{name} isn't in a Google Drive account"), cx),
+                Err(error) => this.flash(format!("Couldn't find {name} in Google Drive: {error}"), cx),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// A file that came down empty: Google's own documents, Docs, Sheets and Slides, have no
     /// size until Drive makes them into files, and rclone's mount may give them as empty ones.
     /// One is brought down whole by rclone and opened from the copy; a file that's empty in the
