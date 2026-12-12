@@ -141,10 +141,12 @@ printf '#!/bin/sh\necho "ghostty $*" >>"%s"\n[ -z "${LOOK_GHOSTTY_FAILS:-}" ]\n'
 chmod +x "$run/bin/xdg-terminal-exec" "$run/bin/ghostty"
 # rclone never reaches a real account: its stand-in has three made-up ones, gdrive signed out
 # until "signed-in" is written into its config, target/look-rclone.conf, fotos signed in and
-# arquivo offline. LOOK_RCLONE=signed-in signs gdrive in from the start, =missing makes it as
-# if rclone weren't installed, and =none leaves it with no accounts. Mounting one fills its
-# folder with made-up files and lists it in the copied mount table, or fails as FUSE would
-# without its device when LOOK_MOUNT=fails; fusermount3 takes it out again. systemctl only
+# arquivo offline. LOOK_RCLONE=signed-in signs gdrive in from the start, =limited too but has
+# the service turn every later check away, =missing makes it as if rclone weren't installed,
+# and =none leaves it with no accounts. Mounting one fills its folder with made-up files and
+# lists it in the copied mount table, or fails as FUSE would without its device when
+# LOOK_MOUNT=fails; LOOK_MOUNT=gone lists gdrive's but takes its folder away, a mount that no
+# longer answers. fusermount3 takes a mount out again. systemctl only
 # notes what it was asked, so no test starts or enables a unit of the user's.
 rclone_conf=$root/target/look-rclone.conf
 : >"$rclone_conf"
@@ -165,7 +167,14 @@ config)
 about)
   case "$2" in
   gdrive:)
-    if grep -q signed-in "@CONF@" || [ "${LOOK_RCLONE:-}" = signed-in ]; then echo '{"total":16106127360,"used":7992958976}'; exit 0; fi
+    if [ "${LOOK_RCLONE:-}" = limited ] && [ "$(grep -c '^rclone about gdrive:' "@LAUNCHED@")" -gt 1 ]; then
+      echo 'Failed to about: googleapi: Error 403: Rate Limit Exceeded, rateLimitExceeded' >&2
+      exit 1
+    fi
+    if grep -q signed-in "@CONF@" || [ "${LOOK_RCLONE:-}" = signed-in ] || [ "${LOOK_RCLONE:-}" = limited ]; then
+      echo '{"total":16106127360,"used":7992958976}'
+      exit 0
+    fi
     echo "Failed to about: couldn't fetch token: invalid_grant: maybe token expired?" >&2
     exit 1 ;;
   fotos:) echo '{"total":5368709120,"used":1288490188}' ;;
@@ -193,8 +202,12 @@ mount)
   printf 'Lista de compras\n' >"$point/Documentos/lista.txt"
   printf 'Orçamento\n' >"$point/Documentos/Orçamento 2025.csv"
   : >"$point/Apresentação.pdf"
-  printf '999 1 0:99 / %s rw,nosuid,nodev - fuse.rclone %s rw,user_id=1000\n' \
-    "$(printf '%s' "$point" | sed 's/ /\\040/g')" "$remote" >>"@MOUNTINFO@" ;;
+  # Each mount is a device of its own, as each of rclone's is.
+  printf '999 1 0:%s / %s rw,nosuid,nodev - fuse.rclone %s rw,user_id=1000\n' \
+    "$((90 + $(grep -c ' fuse\.rclone ' "@MOUNTINFO@")))" \
+    "$(printf '%s' "$point" | sed 's/ /\\040/g')" "$remote" >>"@MOUNTINFO@"
+  # A mount that stopped answering: listed, but asking it anything fails.
+  [ "${LOOK_MOUNT:-}" = gone ] && [ "$remote" = gdrive: ] && rm -rf "$point" ;;
 esac
 RCLONE
 sed -i "s|@LAUNCHED@|$launched|; s|@CONF@|$rclone_conf|g; s|@MOUNTINFO@|$mountinfo|g" "$run/bin/rclone"
