@@ -352,13 +352,19 @@ impl FileOps {
             this.update(cx, |this, cx| {
                 this.busy = false;
                 let originals: Vec<PathBuf> = trashed.iter().map(|t| t.original.clone()).collect();
-                let message = match error {
-                    Some((name, e)) => format!("Couldn't move {name} to the trash: {e}"),
-                    None => format!("Moved {} to the trash: Ctrl+Z undoes it", items(&originals)),
+                // A cloud account's own trash has them, which toca can't take them back out of.
+                let service = trashed.iter().find_map(|t| t.service.clone());
+                let message = match (error, service) {
+                    (Some((name, e)), _) => format!("Couldn't move {name} to the trash: {e}"),
+                    (None, Some(service)) => format!("Moved {} to {service}'s trash", items(&originals)),
+                    (None, None) => format!("Moved {} to the trash: Ctrl+Z undoes it", items(&originals)),
                 };
-                if !trashed.is_empty() {
-                    this.remember(Undo::Trashed(trashed));
+                if !originals.is_empty() {
                     cx.emit(OpsEvent::Changed);
+                }
+                let undoable: Vec<_> = trashed.into_iter().filter(|t| t.service.is_none()).collect();
+                if !undoable.is_empty() {
+                    this.remember(Undo::Trashed(undoable));
                 }
                 this.tell(message, cx);
             })

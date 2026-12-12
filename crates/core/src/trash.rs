@@ -1,5 +1,7 @@
 //! The freedesktop trash, the one file managers share: what toca deletes can be restored from
 //! any of them. Only [`delete_forever`], which the window asks about first, deletes for good.
+//! In a cloud account the service's own trash takes what's deleted instead, as a trash folder
+//! there would be one more folder in the account.
 
 use std::{
     fs,
@@ -18,6 +20,9 @@ pub struct Trash {
     /// The top of the drive, for a trash kept there: its notes give paths from it, so the
     /// drive's trash still makes sense when the drive is mounted somewhere else.
     pub top: Option<PathBuf>,
+    /// For a cloud account, its name in the sidebar ("Google Drive"): what's deleted through
+    /// its mount goes to the service's trash, and is restored from there.
+    pub service: Option<String>,
 }
 
 /// Something put in the trash, with what's needed to take it back out.
@@ -26,12 +31,19 @@ pub struct Trashed {
     pub original: PathBuf,
     pub in_trash: PathBuf,
     pub info: PathBuf,
+    /// The cloud account whose own trash it went to, which toca can't take it back out of.
+    pub service: Option<String>,
 }
 
 impl Trash {
     /// The trash in `dir`, as `$XDG_DATA_HOME/Trash` and the per-drive trashes are laid out.
     pub fn at(dir: &Path) -> Self {
-        Self { files: dir.join("files"), info: dir.join("info"), top: None }
+        Self { files: dir.join("files"), info: dir.join("info"), top: None, service: None }
+    }
+
+    /// A cloud account's own trash, the service's: `service` is the account's name.
+    pub fn of_service(service: String) -> Self {
+        Self { files: PathBuf::new(), info: PathBuf::new(), top: None, service: Some(service) }
     }
 
     /// The user's own trash, in their data folder.
@@ -46,7 +58,18 @@ impl Trash {
     /// The trash `path` goes to: the user's own when it's on the same drive, so trashing is a
     /// rename; otherwise one at the top of the file's own drive, as the spec has it, so a file
     /// on a USB stick isn't copied onto the system drive to be deleted.
+    ///
+    /// In a cloud account, it's the service's own trash, when the account keeps what's deleted;
+    /// one that doesn't is refused, as the file would be gone for good.
     pub fn for_path(path: &Path, home: &Trash) -> io::Result<Self> {
+        if let Some((name, point)) = crate::cloud::holding(path) {
+            let service = point.file_name().map_or(name.clone(), |n| n.to_string_lossy().into_owned());
+            if !crate::cloud::keeps_deleted_from(&name) {
+                let why = format!("{service} doesn't keep what's deleted; Shift+Delete deletes it for good");
+                return Err(io::Error::new(io::ErrorKind::Unsupported, why));
+            }
+            return Ok(Self::of_service(service));
+        }
         let device = fs::symlink_metadata(path)?.dev();
         home.create()?;
         if fs::metadata(&home.files)?.dev() == device {
@@ -82,6 +105,12 @@ impl Trash {
     /// again if the move fails, so the trash never lists something it doesn't hold.
     pub fn put(&self, path: &Path, now: &Zoned) -> io::Result<Trashed> {
         let original = std::path::absolute(path)?;
+        if let Some(service) = &self.service {
+            // Deleted through the mount, rclone has the service put it in its trash.
+            delete_forever(&original)?;
+            let service = Some(service.clone());
+            return Ok(Trashed { original, in_trash: PathBuf::new(), info: PathBuf::new(), service });
+        }
         let name = original
             .file_name()
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "nothing to trash at the root"))?
@@ -111,7 +140,7 @@ impl Trash {
             });
             match moved {
                 Ok(()) => {
-                    return Ok(Trashed { original, in_trash, info });
+                    return Ok(Trashed { original, in_trash, info, service: None });
                 }
                 Err(e) => {
                     let _ = fs::remove_file(&info);
@@ -128,6 +157,11 @@ impl Trash {
 
 /// Puts `trashed` back where it was, unless something has taken its place meanwhile.
 pub fn restore(trashed: &Trashed) -> io::Result<()> {
+    if let Some(service) = &trashed.service {
+        let name = trashed.original.file_name().unwrap_or_default().to_string_lossy();
+        let why = format!("{name} is in {service}'s trash: restore it from there");
+        return Err(io::Error::new(io::ErrorKind::Unsupported, why));
+    }
     if trashed.original.symlink_metadata().is_ok() {
         return Err(io::Error::new(
             io::ErrorKind::AlreadyExists,
@@ -225,6 +259,23 @@ mod tests {
         restore(&trashed).unwrap();
         assert_eq!(fs::read_to_string(&file).unwrap(), "conteúdo");
         assert!(!trashed.info.exists() && !trashed.in_trash.exists());
+    }
+
+    #[test]
+    fn leaves_a_cloud_accounts_deleted_files_to_its_own_trash() {
+        let work = tempfile::tempdir().unwrap();
+        let folder = work.path().join("Contratos");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("lista.txt"), "itens").unwrap();
+        let trash = Trash::of_service("Google Drive".into());
+
+        let trashed = trash.put(&folder, &now()).unwrap();
+        // Gone from the mount, which has the service keep it, and no trash folder made there.
+        assert!(!folder.exists());
+        assert_eq!(fs::read_dir(work.path()).unwrap().count(), 0);
+        assert_eq!(trashed.service.as_deref(), Some("Google Drive"));
+        let refused = restore(&trashed).unwrap_err();
+        assert!(refused.to_string().contains("Google Drive's trash"));
     }
 
     #[test]

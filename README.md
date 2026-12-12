@@ -196,6 +196,8 @@ tabs; holding the gear down opens a quick menu of them instead.
   and what it lets toca do with your files. Each account signed in is a drive in the sidebar,
   to browse like any folder: toca mounts it through rclone, reads only what you open (no
   thumbnails, folder sizes or git status there), and its switch takes it out of the sidebar.
+  What's deleted there goes to the service's own trash, Google Drive's for instance, to be
+  restored from it; an account whose service keeps nothing deleted takes Shift+Delete instead.
   An account in trouble, one that stopped answering or that the service is turning away, gets
   a red dot in the sidebar and in Computer, which says what's wrong; it's asked again every
   minute, and the dot goes once it's fine.

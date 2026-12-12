@@ -10,7 +10,7 @@ use std::{
     io::Read,
     path::PathBuf,
     process::{Command, Stdio},
-    sync::{Mutex, PoisonError},
+    sync::{LazyLock, Mutex, PoisonError},
     thread,
     time::{Duration, Instant},
 };
@@ -18,7 +18,7 @@ use std::{
 use serde::Deserialize;
 
 /// The settings of an account toca reads; anything else in rclone's config stays unread.
-const KEPT: [&str; 3] = ["type", "scope", "drive_type"];
+const KEPT: [&str; 5] = ["type", "scope", "drive_type", "use_trash", "hard_delete"];
 
 /// How long a check of an account may take before it counts as unreachable.
 const CHECK_LIMIT: Duration = Duration::from_secs(40);
@@ -46,6 +46,8 @@ pub struct Remote {
     pub scope: Option<String>,
     /// Which OneDrive: `personal`, `business` or `documentLibrary`.
     pub drive_type: Option<String>,
+    /// Whether what's deleted from it goes to the service's own trash, to be restored there.
+    pub keeps_deleted: bool,
 }
 
 /// Whether an account's sign-in works, as far as asking the service tells.
@@ -119,7 +121,12 @@ pub fn remotes() -> Option<Vec<Remote>> {
             .into_iter()
             .map(|(name, kind)| {
                 let mut kept = settings.remove(&name).unwrap_or_default();
-                Remote { scope: kept.remove("scope"), drive_type: kept.remove("drive_type"), name, kind }
+                let keeps_deleted = keeps_deleted(
+                    &kind,
+                    kept.get("use_trash").map(String::as_str),
+                    kept.get("hard_delete").map(String::as_str),
+                );
+                Remote { scope: kept.remove("scope"), drive_type: kept.remove("drive_type"), name, kind, keeps_deleted }
             })
             .collect(),
     )
@@ -192,6 +199,36 @@ pub fn mounted() -> HashMap<String, PathBuf> {
 /// there fetches it over the network.
 pub fn holds(path: &std::path::Path) -> bool {
     crate::mounts::Table::read().at(path).is_some_and(|mount| crate::mounts::is_cloud(&mount.fs_type))
+}
+
+/// Whether what rclone deletes from an account of `kind` goes to the service's trash: Google
+/// Drive's unless `use_trash` is off, OneDrive's recycle bin unless `hard_delete` is on, and
+/// Dropbox's and Box's, which keep what's deleted for a while. Anything else deletes for good.
+fn keeps_deleted(kind: &str, use_trash: Option<&str>, hard_delete: Option<&str>) -> bool {
+    match kind {
+        "drive" => use_trash != Some("false"),
+        "onedrive" => hard_delete != Some("true"),
+        "dropbox" | "box" => true,
+        _ => false,
+    }
+}
+
+/// The cloud account whose mount `path` is in: its name in rclone, and where it's mounted.
+pub fn holding(path: &std::path::Path) -> Option<(String, PathBuf)> {
+    let table = crate::mounts::Table::read();
+    let mount = table.at(path).filter(|mount| crate::mounts::is_cloud(&mount.fs_type))?;
+    Some((mount.source.trim_end_matches(':').to_string(), mount.point.clone()))
+}
+
+/// Whether the account `name` keeps what's deleted from it, as its settings say. rclone is
+/// asked once a minute at most, however many files are deleted.
+pub fn keeps_deleted_from(name: &str) -> bool {
+    static ASKED: LazyLock<Mutex<Option<(Instant, Vec<Remote>)>>> = LazyLock::new(Default::default);
+    let mut asked = ASKED.lock().unwrap_or_else(PoisonError::into_inner);
+    if asked.as_ref().is_none_or(|(at, _)| at.elapsed() > Duration::from_secs(60)) {
+        *asked = Some((Instant::now(), remotes().unwrap_or_default()));
+    }
+    asked.as_ref().is_some_and(|(_, remotes)| remotes.iter().any(|remote| remote.name == name && remote.keeps_deleted))
 }
 
 /// Whether rclone hears from the account's service what changed in it, which keeps the
@@ -511,7 +548,26 @@ mod tests {
     use super::*;
 
     fn drive(scope: Option<&str>) -> Remote {
-        Remote { name: "gdrive".into(), kind: "drive".into(), scope: scope.map(String::from), drive_type: None }
+        Remote {
+            name: "gdrive".into(),
+            kind: "drive".into(),
+            scope: scope.map(String::from),
+            drive_type: None,
+            keeps_deleted: true,
+        }
+    }
+
+    #[test]
+    fn knows_which_services_keep_what_is_deleted() {
+        assert!(keeps_deleted("drive", None, None));
+        assert!(!keeps_deleted("drive", Some("false"), None));
+        assert!(keeps_deleted("onedrive", None, Some("false")));
+        assert!(!keeps_deleted("onedrive", None, Some("true")));
+        assert!(keeps_deleted("dropbox", None, None));
+        assert!(!keeps_deleted("s3", None, None));
+        let read = parse_redacted("[gdrive]\ntype = drive\nuse_trash = false\ntoken = XXX\n");
+        assert_eq!(read["gdrive"].get("use_trash").map(String::as_str), Some("false"));
+        assert!(!read["gdrive"].contains_key("token"));
     }
 
     #[test]
