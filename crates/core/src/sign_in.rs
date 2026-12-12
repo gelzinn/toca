@@ -1,14 +1,15 @@
-//! Adding a cloud account through rclone's own questions, asked one at a time without a
-//! terminal: rclone is started with `--non-interactive`, says what it would ask next as JSON,
-//! and is started again with the answer, until it's done. Signing in to the service happens in
-//! the browser rclone opens, which the answer to `config_is_local` starts.
+//! Adding a cloud account, or signing one in again, through rclone's own questions, asked one at
+//! a time without a terminal: rclone is started with `--non-interactive`, says what it would ask
+//! next as JSON, and is started again with the answer, until it's done. Each answer goes in its
+//! environment, never its command line, which any program can read. Signing in to the service
+//! happens in the browser rclone opens, which the answer to `config_is_local` starts.
 
 use std::{
     io::{BufRead, BufReader, Read},
     process::{Command, Stdio},
     sync::{
         Mutex, PoisonError,
-        atomic::{AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
     },
 };
 
@@ -157,44 +158,99 @@ pub fn free_name(service: &Service, taken: &[String]) -> String {
     (2..).map(|n| format!("{}{n}", service.name)).find(|name| free(name)).expect("some number is free")
 }
 
+/// The accounts being added, which rclone lists from their first question on: the rest of
+/// toca leaves them out until they're done.
+static ADDING: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Whether the account `name` is still being added.
+pub fn being_added(name: &str) -> bool {
+    ADDING.lock().unwrap_or_else(PoisonError::into_inner).iter().any(|adding| adding == name)
+}
+
 /// One run of rclone's setup, which can be stopped from another thread while it waits on the
 /// browser.
 #[derive(Default)]
 pub struct Asking {
     pid: AtomicU32,
+    stopped: AtomicBool,
+    /// Held while rclone runs, so the run can be waited for once it's stopped.
+    running: Mutex<()>,
+    /// The account this run made, to take out again if it's left halfway.
+    made: Mutex<Option<String>>,
     /// The sign-in page's address, once rclone says it, for when the browser didn't open.
     pub page: Mutex<Option<String>>,
 }
 
 impl Asking {
-    /// Starts setting up the account `name` of `kind`.
-    pub fn start(&self, name: &str, kind: &str) -> Step {
-        self.run(&["config", "create", name, kind, "--non-interactive"])
+    /// Starts adding an account of `service`, named as no account is, from rclone's list asked
+    /// just now: making one under a name that's taken would empty that account. Gives the name
+    /// and what rclone asks first.
+    pub fn add(&self, service: &Service) -> (String, Step) {
+        let listed = Command::new("rclone")
+            .args(["listremotes", "--json", "--ask-password=false"])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output();
+        let taken = listed.ok().filter(|output| output.status.success()).and_then(|output| names(&output.stdout));
+        let Some(taken) = taken else {
+            return (String::new(), Step::Failed("rclone couldn't list its accounts".into()));
+        };
+        let name = free_name(service, &taken);
+        ADDING.lock().unwrap_or_else(PoisonError::into_inner).push(name.clone());
+        *self.made.lock().unwrap_or_else(PoisonError::into_inner) = Some(name.clone());
+        let step = self.run(&["config", "create", &name, service.kind, "--non-interactive"], None);
+        (name, step)
+    }
+
+    /// Starts signing the account `name` in again, keeping everything else it has.
+    pub fn renew(&self, name: &str) -> Step {
+        self.run(&["config", "update", name, "config_refresh_token=true", "--non-interactive"], None)
     }
 
     /// Answers the question asked at `state` of the account `name`.
     pub fn answer(&self, name: &str, state: &str, result: &str) -> Step {
-        self.run(&["config", "update", name, "--continue", "--state", state, "--result", result, "--non-interactive"])
+        self.run(&["config", "update", name, "--continue", "--state", state, "--non-interactive"], Some(result))
     }
 
-    /// Stops what's being asked, as the browser's sign-in, which then ends as `Failed`.
+    /// Stops what's being asked, as the browser's sign-in, which then ends as `Failed`; nothing
+    /// is asked after.
     pub fn stop(&self) {
-        let pid = self.pid.swap(0, Ordering::SeqCst);
+        self.stopped.store(true, Ordering::SeqCst);
+        let pid = self.pid.load(Ordering::SeqCst);
         if let Some(pid) = rustix::process::Pid::from_raw(pid as i32) {
             let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
         }
     }
 
-    fn run(&self, args: &[&str]) -> Step {
-        let child = Command::new("rclone")
-            .args(args)
-            .arg("--ask-password=false")
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn();
+    /// Ends the run, waiting for rclone to stop: the account it made is kept when `done`, and
+    /// taken out of rclone's config otherwise. Blocks, so off the window's thread.
+    pub fn end(&self, done: bool) {
+        self.stop();
+        drop(self.running.lock().unwrap_or_else(PoisonError::into_inner));
+        let Some(name) = self.made.lock().unwrap_or_else(PoisonError::into_inner).take() else { return };
+        if !done {
+            forget(&name);
+        }
+        ADDING.lock().unwrap_or_else(PoisonError::into_inner).retain(|adding| *adding != name);
+    }
+
+    fn run(&self, args: &[&str], result: Option<&str>) -> Step {
+        let _running = self.running.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.stopped.load(Ordering::SeqCst) {
+            return Step::Failed("stopped".into());
+        }
+        let mut command = Command::new("rclone");
+        command.args(args).arg("--ask-password=false").env_remove("RCLONE_RESULT");
+        if let Some(result) = result {
+            command.env("RCLONE_RESULT", result);
+        }
+        let child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
         let Ok(mut child) = child else { return Step::Failed("rclone isn't installed".into()) };
         self.pid.store(child.id(), Ordering::SeqCst);
+        // Stopped as it started: the stop found no rclone to stop.
+        if self.stopped.load(Ordering::SeqCst) {
+            let _ = child.kill();
+        }
         let stderr = child.stderr.take().map(BufReader::new);
         let mut stdout = child.stdout.take();
         let said = std::thread::scope(|scope| {
@@ -216,9 +272,9 @@ impl Asking {
             (out, errors.join().unwrap_or_default())
         });
         let status = child.wait();
-        let stopped = self.pid.swap(0, Ordering::SeqCst) == 0;
+        self.pid.store(0, Ordering::SeqCst);
         let (out, errors) = said;
-        if stopped {
+        if self.stopped.load(Ordering::SeqCst) {
             return Step::Failed("stopped".into());
         }
         match parse(&out) {
@@ -236,8 +292,18 @@ fn sign_in_page(line: &str) -> Option<String> {
     page.contains("/auth").then_some(page)
 }
 
+/// The accounts' names in what `rclone listremotes --json` printed.
+fn names(listed: &[u8]) -> Option<Vec<String>> {
+    #[derive(Deserialize)]
+    struct Listed {
+        name: String,
+    }
+    let listed: Vec<Listed> = serde_json::from_slice(listed).ok()?;
+    Some(listed.into_iter().map(|account| account.name).collect())
+}
+
 /// Takes the account `name` out of rclone's config, as after a setup left halfway.
-pub fn forget(name: &str) {
+fn forget(name: &str) {
     let _ = Command::new("rclone")
         .args(["config", "delete", name, "--ask-password=false"])
         .stdin(Stdio::null())
@@ -286,19 +352,39 @@ mod tests {
     fn walks_rclones_questions_up_to_the_browser() {
         let config = std::env::var("RCLONE_CONFIG").expect("a throwaway RCLONE_CONFIG");
         assert!(config.contains("scratchpad") || config.starts_with("/tmp/"), "not a throwaway config: {config}");
-        let asking = Asking::default();
-        let Step::Ask(warning) = asking.start("teste", "drive") else { panic!("no first question") };
-        assert_eq!(warning.state, "client_id_warning");
-        let Step::Ask(id) = asking.answer("teste", &warning.state, "false") else { panic!() };
-        assert_eq!(id.name, "client_id");
-        let Step::Ask(secret) = asking.answer("teste", &id.state, "made-up.apps.googleusercontent.com") else {
-            panic!()
+        let listed = |name: &str| {
+            let listed = Command::new("rclone").args(["listremotes", "--json"]).output().unwrap();
+            names(&listed.stdout).unwrap().iter().any(|listed| listed == name)
         };
+        let asking = Asking::default();
+        let (name, Step::Ask(warning)) = asking.add(&SERVICES[0]) else { panic!("no first question") };
+        assert_eq!((name.as_str(), warning.state.as_str()), ("gdrive", "client_id_warning"));
+        assert!(being_added("gdrive") && listed("gdrive"));
+        let Step::Ask(id) = asking.answer(&name, &warning.state, "false") else { panic!() };
+        assert_eq!(id.name, "client_id");
+        let made_up = "made-up.apps.googleusercontent.com";
+        let Step::Ask(secret) = asking.answer(&name, &id.state, made_up) else { panic!() };
         assert_eq!(secret.name, "client_secret");
-        let Step::Ask(browser) = asking.answer("teste", &secret.state, "made-up") else { panic!() };
+        let Step::Ask(browser) = asking.answer(&name, &secret.state, "made-up") else { panic!() };
         // Answering this would open the browser: the test stops here.
         assert_eq!(browser.name, IN_BROWSER);
-        forget("teste");
+        let config = std::fs::read_to_string(&config).unwrap();
+        assert!(config.contains(made_up), "the answer went through the environment");
+
+        // A second one takes the next name; signing the first in again keeps what it has.
+        let second = Asking::default();
+        let (next, _) = second.add(&SERVICES[0]);
+        assert_eq!(next, "gdrive2");
+        second.end(false);
+        assert!(!listed("gdrive2") && !being_added("gdrive2"));
+        let again = Asking::default();
+        let Step::Ask(browser) = again.renew(&name) else { panic!() };
+        assert_eq!(browser.name, IN_BROWSER);
+        again.end(false);
+        assert!(listed("gdrive"), "signing in again never takes the account out");
+
+        asking.end(false);
+        assert!(!listed("gdrive") && !being_added("gdrive"));
     }
 
     #[test]

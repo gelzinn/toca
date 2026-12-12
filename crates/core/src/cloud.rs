@@ -124,6 +124,7 @@ pub fn remotes() -> Option<Vec<Remote>> {
     Some(
         names
             .into_iter()
+            .filter(|(name, _)| !crate::sign_in::being_added(name))
             .map(|(name, kind)| {
                 let mut kept = settings.remove(&name).unwrap_or_default();
                 let keeps_deleted = keeps_deleted(
