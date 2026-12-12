@@ -3,10 +3,11 @@
 
 use super::*;
 
-/// What a drag from the list carries: the selection when it started on a selected entry, or
-/// the entry alone.
+/// What a drag from the list carries: the entry it started on, and with it the rest of the
+/// selection when the entry is part of it, which is read where it's dropped.
 pub struct FileDrag {
-    pub paths: Vec<PathBuf>,
+    path: PathBuf,
+    with_selection: bool,
 }
 
 /// What follows the pointer: the entry's name, or how many there are.
@@ -40,16 +41,18 @@ impl Render for DragChip {
 impl Browser {
     /// Makes `handle`, an entry's icon or name on row `ix`, start a drag of what it stands for.
     pub(super) fn drag_handle(&self, handle: Stateful<Div>, ix: usize, entry: &Entry, theme: &Theme) -> Stateful<Div> {
-        let paths = if self.is_selected(ix) && !self.chosen.is_empty() {
-            self.selected_paths()
+        let with_selection = self.chosen.len() > 1 && self.is_selected(ix);
+        let (glyph, label): (_, SharedString) = if with_selection {
+            (icons::FILE, format!("{} items", self.chosen.len()).into())
         } else {
-            vec![entry.path.clone()]
+            (icons::entry(entry, theme).0, entry.name.clone().into())
         };
-        let label: SharedString = match paths.as_slice() {
-            [_] => entry.name.clone().into(),
-            several => format!("{} items", several.len()).into(),
-        };
-        let glyph = if paths.len() == 1 { icons::entry(entry, theme).0 } else { icons::FILE };
-        handle.on_drag(FileDrag { paths }, move |_, _, _, cx| cx.new(|_| DragChip { glyph, label: label.clone() }))
+        let drag = FileDrag { path: entry.path.clone(), with_selection };
+        handle.on_drag(drag, move |_, _, _, cx| cx.new(|_| DragChip { glyph, label: label.clone() }))
+    }
+
+    /// What `drag`, from this tab's list, carries.
+    pub fn dragged(&self, drag: &FileDrag) -> Vec<PathBuf> {
+        if drag.with_selection { self.chosen.clone() } else { vec![drag.path.clone()] }
     }
 }

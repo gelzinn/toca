@@ -74,8 +74,10 @@ impl Workspace {
                 section
                     .drag_over::<FileDrag>(|style, _, _, cx| style.bg(cx.global::<Theme>().hover))
                     .on_drop(cx.listener(|this, drag: &FileDrag, _, cx| {
-                        let paths = drag.paths.clone();
-                        this.active_browser().update(cx, |browser, cx| browser.bookmark(paths, cx));
+                        this.active_browser().update(cx, |browser, cx| {
+                            let paths = browser.dragged(drag);
+                            browser.bookmark(paths, cx)
+                        });
                     }))
                     .when(items.is_empty(), |section| {
                         section.child(
