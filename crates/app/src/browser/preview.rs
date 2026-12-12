@@ -20,9 +20,17 @@ impl Browser {
         }
         self.preview_loading = Some(entry.path.clone());
         let mime = self.thumbs.read(cx).mime_for(&entry.name).map(str::to_string);
+        let in_cloud = self.in_cloud;
         self._preview_load = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(PREVIEW_DELAY).await;
-            let info = cx.background_spawn(async move { toca_core::preview::read(&entry, mime.as_deref()) }).await;
+            let info = cx
+                .background_spawn(async move {
+                    match in_cloud {
+                        true => toca_core::preview::listed(&entry),
+                        false => toca_core::preview::read(&entry, mime.as_deref()),
+                    }
+                })
+                .await;
             this.update(cx, |this, cx| {
                 this.preview_loading = None;
                 this.preview = Some(info);

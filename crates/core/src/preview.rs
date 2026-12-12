@@ -30,6 +30,13 @@ pub fn read(entry: &Entry, mime: Option<&str>) -> PreviewInfo {
     }
 }
 
+/// What the preview shows of `entry` from its listing alone, for a cloud account, where
+/// reading a file's start or counting a folder fetches it from the service, which the service
+/// counts against what it lets the account ask.
+pub fn listed(entry: &Entry) -> PreviewInfo {
+    PreviewInfo { path: entry.path.clone(), modified: entry.modified, dimensions: None, text: None, items: None }
+}
+
 /// The entry's kind in words: the type's description, or the type itself when it has none.
 pub fn describe_kind(entry: &Entry, mime: Option<&str>) -> Option<String> {
     if entry.is_dir() {

@@ -138,10 +138,11 @@ pub fn read_dir(dir: &Path) -> io::Result<Vec<Entry>> {
 
 /// Whether what's in `dir` is on an NTFS drive, where files carry Windows' attributes. Only
 /// the mount table is read, and the folder's real path asked for only when an NTFS drive is
-/// mounted at all.
+/// mounted at all and the folder isn't in a cloud account, where asking it goes to the service.
 fn on_ntfs(dir: &Path) -> bool {
     let table = mounts::Table::read();
-    table.has_ntfs() && fs::canonicalize(dir).is_ok_and(|dir| table.on_ntfs(&dir))
+    let in_cloud = || table.at(dir).is_some_and(|mount| mounts::is_cloud(&mount.fs_type));
+    table.has_ntfs() && !in_cloud() && fs::canonicalize(dir).is_ok_and(|dir| table.on_ntfs(&dir))
 }
 
 /// Windows' attribute for files it doesn't show.
