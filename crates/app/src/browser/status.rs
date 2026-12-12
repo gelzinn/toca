@@ -1,5 +1,7 @@
 //! The status bar: what's in the folder or selected, and what a copy is doing.
 
+use gpui::{Animation, AnimationExt, ease_in_out};
+
 use super::*;
 
 impl Browser {
@@ -102,6 +104,23 @@ impl Browser {
                         .into()
                 },
             );
+        // While the folder, the drives or a search are still coming, a short bar runs along the
+        // edge of the list: a copy's own bar, which says how far it is, takes its place.
+        let busy = match (&self.computer, self.results()) {
+            (Some(computer), _) => computer.loading,
+            (None, Some(search)) => search.running,
+            (None, None) => self.loading,
+        };
+        let sweep = (busy && job.is_none()).then(|| {
+            let run = Animation::new(Duration::from_millis(1100)).repeat().with_easing(ease_in_out);
+            div().absolute().top_0().left_0().right_0().h(px(2.)).overflow_hidden().child(
+                div().absolute().top_0().h_full().w(relative(0.25)).bg(theme.accent).with_animation(
+                    "loading",
+                    run,
+                    |bar, done| bar.left(relative(-0.25 + 1.25 * done)),
+                ),
+            )
+        });
         let bar =
             job.map(|(_, fraction)| div().absolute().top_0().left_0().h(px(2.)).w(relative(fraction)).bg(theme.accent));
         div()
@@ -116,6 +135,7 @@ impl Browser {
             .text_size(px(12.))
             .text_color(theme.muted)
             .children(bar)
+            .children(sweep)
             .child(div().flex_shrink_0().child(left))
             .child(
                 div()
