@@ -262,16 +262,16 @@ impl Browser {
 
     /// Why a file in a cloud account shows only its icon, when that's worth saying.
     fn no_cloud_preview(&self, entry: &Entry, cloud: Option<&CloudPreview>, cx: &App) -> Option<String> {
-        let service = if self.in_drive { "Google Drive" } else { "its account" };
+        let elsewhere = if self.in_drive { "see it in Google Drive, or open it" } else { "open it to see it" };
         let down = matches!(cloud, Some(CloudPreview::Down(_)));
         if entry.is_dir() {
             None
         } else if down && self.thumbs.read(cx).has_failed(entry, Size::XLarge) {
-            Some(format!("No preview of this file here: see it in {service}, or open it"))
+            Some(format!("No preview of this file here: {elsewhere}"))
         } else if entry.size == 0 && self.in_drive {
             Some("Google Docs, Sheets and Slides are shown in Google Drive".into())
         } else if entry.size > CLOUD_PREVIEW_MAX && self.thumbs.read(cx).can_thumbnail(entry) {
-            Some(format!("Too big to preview without bringing it all down: see it in {service}, or open it"))
+            Some(format!("Too big to preview without bringing it all down: {elsewhere}"))
         } else {
             None
         }

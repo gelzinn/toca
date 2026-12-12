@@ -12,7 +12,7 @@ workspace = true
 
 [dependencies]
 ignore = "0.4"
-image = { workspace = true, features = ["png", "jpeg", "gif", "webp", "bmp"] }
+image = { workspace = true, features = ["png", "jpeg", "gif", "webp", "bmp", "ico", "tiff", "tga", "pnm", "qoi"] }
 jiff.workspace = true
 md-5 = "0.10"
 png = "0.18"

@@ -147,7 +147,24 @@ pub fn text_chunks(png: &[u8]) -> HashMap<String, String> {
 /// Formats decoded here, with the same decoders the window draws images with. The rest go to
 /// the thumbnailers the system has installed.
 fn decoded_here(mime: Option<&str>) -> bool {
-    matches!(mime, Some("image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/bmp"))
+    matches!(
+        mime,
+        Some(
+            "image/png"
+                | "image/jpeg"
+                | "image/gif"
+                | "image/webp"
+                | "image/bmp"
+                | "image/vnd.microsoft.icon"
+                | "image/tiff"
+                | "image/x-tga"
+                | "image/x-portable-anymap"
+                | "image/x-portable-bitmap"
+                | "image/x-portable-graymap"
+                | "image/x-portable-pixmap"
+                | "image/qoi"
+        )
+    )
 }
 
 /// Files larger than this aren't decoded here: a thumbnail isn't worth that much memory.
@@ -169,7 +186,8 @@ pub fn generate(root: &Path, source: Source, size: Size, thumbnailers: &Thumbnai
     // An Office document the list's thumbnailer had no picture of may still have its page
     // drawn for the preview pane: the failure isn't kept for it.
     let drawable = size != Size::XLarge && office_drawn(source.mime);
-    if made.is_err() && !drawable {
+    // Nor for a file in a cloud account, where it may be the service that failed, for now.
+    if made.is_err() && !drawable && !crate::cloud::holds(source.path) {
         let _ = store(&path_in(root, FAIL_DIR, &uri), &RgbaImage::new(1, 1), &uri, source);
     }
     made
