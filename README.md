@@ -180,5 +180,6 @@ for screenshots to share.
 private D-Bus and sway, asks it for open and save dialogs as the portal would, types into the
 windows that open, and checks each answer.
 
-The code is two crates: `toca-core` does the work and is tested without a window, and `toca`
-is the window, built on [GPUI](https://www.gpui.rs).
+The code is two crates: `crates/core` (the `toca-core` package) does the work and is tested
+without a window, and `crates/app` (the `toca` package and program) is the window, built on
+[GPUI](https://www.gpui.rs).

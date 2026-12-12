@@ -17,7 +17,7 @@ log = "0.4"
 notify = "8"
 smol = "2"
 tempfile = "3"
-toca-core = { version = "0.1.0", path = "../toca-core" }
+toca-core = { version = "0.1.0", path = "../core" }
 ttf-parser = "0.25"
 unicode-segmentation = "1"
 wl-clipboard-rs = "0.9.5"
