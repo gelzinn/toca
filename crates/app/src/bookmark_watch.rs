@@ -1,14 +1,14 @@
 //! The bookmarks changing, from toca or from another file manager or file chooser: the sidebar
-//! follows GTK's bookmarks file.
+//! follows GTK's bookmarks file, and toca's list of what it hides, from any of its windows.
 
 use std::time::Duration;
 
 use futures::StreamExt;
 use gpui::{App, BorrowAppContext, Global};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
-use toca_core::places;
+use toca_core::{places, sidebar};
 
-/// Bumped whenever the bookmarks file changes; the sidebar observes it.
+/// Bumped whenever either file changes; the sidebar observes it.
 #[derive(Default)]
 pub struct Bookmarks {
     pub generation: u64,
@@ -21,17 +21,14 @@ const SETTLE: Duration = Duration::from_millis(100);
 
 pub fn start(cx: &mut App) {
     cx.set_global(Bookmarks::default());
-    let file = places::bookmarks_file();
-    // The folder is watched rather than the file, which a save replaces; without the folder
-    // yet, the one it would be made in.
-    let Some(watched) = file.ancestors().skip(1).find(|dir| dir.is_dir()).map(|dir| dir.to_path_buf()) else {
-        return;
-    };
+    let files = [places::bookmarks_file(), sidebar::file()];
     let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
+    let followed = files.clone();
     let watcher = RecommendedWatcher::new(
         move |event: notify::Result<notify::Event>| {
-            let touches =
-                event.is_ok_and(|event| event.paths.iter().any(|path| file.starts_with(path) || path == &file));
+            let touches = event.is_ok_and(|event| {
+                event.paths.iter().any(|path| followed.iter().any(|file| file.starts_with(path) || path == file))
+            });
             if touches {
                 let _ = tx.unbounded_send(());
             }
@@ -42,8 +39,13 @@ pub fn start(cx: &mut App) {
         Ok(watcher) => watcher,
         Err(error) => return log::warn!("not following the bookmarks: {error}"),
     };
-    if let Err(error) = watcher.watch(&watched, RecursiveMode::NonRecursive) {
-        return log::warn!("not following the bookmarks: {error}");
+    // The folders are watched rather than the files, which a save replaces; without a folder
+    // yet, the one it would be made in.
+    for file in &files {
+        let Some(watched) = file.ancestors().skip(1).find(|dir| dir.is_dir()) else { continue };
+        if let Err(error) = watcher.watch(watched, RecursiveMode::NonRecursive) {
+            log::warn!("not following {}: {error}", file.display());
+        }
     }
     cx.spawn(async move |cx| {
         let _watcher = watcher;

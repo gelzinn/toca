@@ -135,6 +135,8 @@ pub struct Places {
     pub folders: Vec<Place>,
     pub bookmarks: Vec<Place>,
     pub drives: Vec<Place>,
+    /// The bookmarks and drives the sidebar leaves out.
+    pub hidden: crate::sidebar::Hidden,
 }
 
 pub fn home() -> PathBuf {
@@ -177,7 +179,7 @@ pub fn load() -> Places {
     drives.insert(0, Place { label: "File System".into(), path: "/".into(), kind: PlaceKind::Root });
     arrange_drives(&mut drives, &fs::read(drives_file()).unwrap_or_default());
 
-    Places { folders, bookmarks, drives }
+    Places { folders, bookmarks, drives, hidden: crate::sidebar::Hidden::load() }
 }
 
 /// The standard folders from `user-dirs.dirs`, in a fixed order. Entries that point at the home

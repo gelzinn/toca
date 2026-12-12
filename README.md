@@ -20,8 +20,9 @@ sidebar of places, driven from the keyboard, following the desktop's theme as it
   in Bookmarks, and the menu takes it out again. They're GTK's bookmarks,
   so other file managers and the desktop's file choosers list them too, and the sidebar
   follows a change made in any of them. A right click on a place opens it in a new tab,
-  copies its path, removes a bookmark or hides a folder from Places, and one on the Places
-  heading brings a hidden folder back. A place dragged onto another in its section takes its
+  copies its path, removes a bookmark or hides a folder from Places. One on a heading lists
+  what its section can show, with a check to hide each or bring it back: a bookmark hidden
+  there stays in the bookmarks other programs list. A place dragged onto another in its section takes its
   spot.
 - **Computer.** Every drive, with how full it is, as one view; mounted ones show up and go
   away as they're plugged in and out. Tiles at first, a list, or a table with the label,

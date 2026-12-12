@@ -60,7 +60,7 @@ window, it moves to the core.
 | `thumbnails`, `preview`, `facts` | Thumbnails in the shared cache, what the preview and the properties show |
 | `git`, `launch`, `chooser` | Git's state, handing files to other programs, and the portal's requests |
 | `address`, `fmt` | Paths as the address bar shows them, and sizes and dates in words |
-| `settings`, `layout`, `theme`, `store` | What's remembered, the Omarchy theme, and where it's all kept |
+| `settings`, `layout`, `sidebar`, `theme`, `store` | What's remembered, the Omarchy theme, and where it's all kept |
 
 ## Off the window's thread
 
@@ -78,6 +78,7 @@ arrive together are taken together, so a burst of them redraws once.
 | Views, columns, pane widths, hidden files, the order of Places | `$XDG_STATE_HOME/toca/layout` |
 | Folder sizes | `$XDG_STATE_HOME/toca/folder-sizes` |
 | The drives' order | `$XDG_STATE_HOME/toca/drives` |
+| Bookmarks and drives hidden from the sidebar | `$XDG_STATE_HOME/toca/hidden` |
 | Bookmarks | GTK's, in `$XDG_CONFIG_HOME/gtk-3.0/bookmarks`, shared with other file managers |
 | Thumbnails | The freedesktop cache, `$XDG_CACHE_HOME/thumbnails`, shared the same way |
 | Deleted files | The freedesktop trash, on each drive |

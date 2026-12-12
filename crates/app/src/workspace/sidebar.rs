@@ -3,7 +3,10 @@
 use std::path::Path;
 
 use gpui::{AnyElement, Context, Div, Focusable, MouseButton, MouseDownEvent, Pixels, div, prelude::*, px};
-use toca_core::places::{self, Place};
+use toca_core::{
+    places::{self, Place},
+    sidebar::List,
+};
 
 use super::Workspace;
 use crate::{
@@ -113,21 +116,27 @@ impl Workspace {
         // Folders dragged from the list go in Bookmarks, which shows even empty to take them;
         // Places shows with all its folders hidden, as its heading's menu brings them back.
         let takes_drops = section == Section::Bookmarks;
+        // A right click on a heading lists what its section can show, to hide or bring back.
         let heading =
-            div().id(title).px_3().pt_3().pb_1().text_size(px(11.)).text_color(theme.muted).child(title).when(
-                section == Section::Places,
-                |heading| {
-                    heading.on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(|this, event: &MouseDownEvent, window, cx| {
+            div().id(title).px_3().pt_3().pb_1().text_size(px(11.)).text_color(theme.muted).child(title).on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    let at = event.position;
+                    cx.stop_propagation();
+                    match section {
+                        Section::Places => {
                             let folders = layout::saved(cx).places.order(&this.places.folders);
-                            let at = event.position;
-                            cx.stop_propagation();
                             this.active_browser()
                                 .update(cx, |browser, cx| browser.open_places_menu(folders, at, window, cx));
-                        }),
-                    )
-                },
+                        }
+                        Section::Bookmarks => {
+                            let bookmarks = this.with_shown(List::Bookmarks, &this.places.bookmarks);
+                            this.active_browser()
+                                .update(cx, |browser, cx| browser.open_bookmarks_menu(bookmarks, at, window, cx));
+                        }
+                        Section::Drives => {}
+                    }
+                }),
             );
         div()
             .flex()
@@ -230,6 +239,16 @@ impl Workspace {
             }))
     }
 
+    /// Each place in `list`, with whether the sidebar shows it.
+    fn with_shown(&self, list: List, places: &[Place]) -> Vec<(Place, bool)> {
+        places.iter().map(|place| (place.clone(), !self.places.hidden.hides(list, place.path.as_os_str()))).collect()
+    }
+
+    /// The places in `list` the sidebar shows.
+    fn shown(&self, list: List, places: &[Place]) -> Vec<Place> {
+        self.with_shown(list, places).into_iter().filter_map(|(place, shown)| shown.then_some(place)).collect()
+    }
+
     /// The whole sidebar, with `current` the open folder, if any place is it.
     pub(super) fn render_sidebar(&self, current: Option<&Path>, computer: bool, cx: &mut Context<Self>) -> Div {
         let theme = cx.global::<Theme>().clone();
@@ -247,7 +266,10 @@ impl Workspace {
                     arranged.into_iter().filter_map(|(place, shown)| shown.then_some(place)).collect();
                 self.render_section(Section::Places, &shown, current, None, cx)
             })
-            .child(self.render_section(Section::Bookmarks, &self.places.bookmarks.clone(), current, None, cx))
+            .child({
+                let bookmarks = self.shown(List::Bookmarks, &self.places.bookmarks);
+                self.render_section(Section::Bookmarks, &bookmarks, current, None, cx)
+            })
             .child({
                 let computer_row = self.render_computer_row(computer, cx).into_any_element();
                 self.render_section(Section::Drives, &self.places.drives.clone(), current, Some(computer_row), cx)

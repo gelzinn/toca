@@ -41,6 +41,10 @@ pub(super) struct MenuBuilder {
 }
 
 impl MenuBuilder {
+    pub(super) fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
     pub(super) fn entry(
         &mut self,
         label: impl Into<SharedString>,
