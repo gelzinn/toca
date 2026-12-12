@@ -6,9 +6,9 @@ mod resize;
 mod sidebar;
 mod tabs;
 
-use std::path::PathBuf;
+use std::{path::PathBuf, time::Duration};
 
-use gpui::{App, Context, Entity, Focusable, Subscription, Window, actions, prelude::*};
+use gpui::{App, Context, Entity, Focusable, Subscription, Task, Window, actions, prelude::*};
 use toca_core::places::{self, Places};
 
 use crate::{
@@ -16,6 +16,7 @@ use crate::{
     browser::Browser,
     icons,
     mount_watch::Mounts,
+    settings_page::{self, SettingsPage},
     shortcuts::{Dismissed, Shortcuts},
 };
 
@@ -36,10 +37,28 @@ pub struct Workspace {
     focus_active: bool,
     places: Places,
     shortcuts: Option<(Entity<Shortcuts>, Subscription)>,
+    /// The settings page, in place of the tabs while it's open.
+    settings: Option<(Entity<SettingsPage>, Subscription)>,
+    gear: Gear,
     /// Set in the window `toca --choose` opens: the file chooser.
     chooser: Option<chooser::Chooser>,
     _mounts: [Subscription; 2],
 }
+
+/// The gear at the foot of the sidebar: a click opens the settings page, and holding it down
+/// opens the menu of the settings most often changed.
+#[derive(Default)]
+struct Gear {
+    /// Counts presses, so a hold timer knows whether its press is the one still down.
+    press: u64,
+    down: bool,
+    /// The press opened the menu, or closed it: its release isn't a click.
+    spent: bool,
+    _hold: Option<Task<()>>,
+}
+
+/// How long the gear is held down before its menu opens instead of the page.
+const HOLD: Duration = Duration::from_millis(450);
 
 /// Tells the lists which folders the sidebar has under Places, for their icons.
 fn share_place_folders(places: &Places, cx: &mut App) {
@@ -64,6 +83,8 @@ impl Workspace {
             focus_active: false,
             places: places::load(),
             shortcuts: None,
+            settings: None,
+            gear: Gear::default(),
             chooser: None,
             _mounts: [mounts, bookmarks],
         };
@@ -87,11 +108,71 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Opens the settings page in place of the tabs, or leaves it. A file chooser has none: its
+    /// gear opens the menu, as there's no room to leave the files for.
+    fn toggle_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings.is_some() {
+            return self.close_settings(cx);
+        }
+        if self.choosing() {
+            let browser = self.active_browser().clone();
+            return browser.update(cx, |browser, cx| browser.open_preferences_by_key(window, cx));
+        }
+        let page = cx.new(SettingsPage::new);
+        let closed = cx.subscribe(&page, |this, _, _: &settings_page::Closed, cx| this.close_settings(cx));
+        page.read(cx).focus_handle(cx).focus(window, cx);
+        self.settings = Some((page, closed));
+        cx.notify();
+    }
+
+    fn close_settings(&mut self, cx: &mut Context<Self>) {
+        if self.settings.take().is_some() {
+            self.focus_active = true;
+            cx.notify();
+        }
+    }
+
+    /// The gear pressed: unless the press closes its open menu, holding it opens the menu.
+    fn press_gear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let closing = self.active_browser().update(cx, |browser, _| browser.press_menu_button("preferences"));
+        self.gear.press += 1;
+        self.gear.down = true;
+        self.gear.spent = closing;
+        if closing {
+            return;
+        }
+        let press = self.gear.press;
+        self.gear._hold = Some(cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(HOLD).await;
+            this.update_in(cx, |this, window, cx| {
+                if this.gear.press == press && this.gear.down {
+                    this.gear.spent = true;
+                    this.close_settings(cx);
+                    let browser = this.active_browser().clone();
+                    browser.update(cx, |browser, cx| browser.open_preferences_by_key(window, cx));
+                }
+            })
+            .ok();
+        }));
+    }
+
+    /// The gear let go of: over it, and not after a hold, it's a click.
+    fn release_gear(&mut self, over: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.gear.down) {
+            return;
+        }
+        self.gear._hold = None;
+        if !std::mem::take(&mut self.gear.spent) && over {
+            self.toggle_settings(window, cx);
+        }
+    }
+
     pub fn active_browser(&self) -> &Entity<Browser> {
         &self.tabs[self.active].browser
     }
 
     fn navigate_active(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_settings(cx);
         let browser = self.active_browser().clone();
         browser.update(cx, |browser, cx| browser.navigate(path, cx));
         browser.read(cx).focus_handle(cx).focus(window, cx);

@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use gpui::{AnyElement, ClickEvent, Context, Div, Focusable, MouseButton, MouseDownEvent, Pixels, div, prelude::*, px};
+use gpui::{AnyElement, Context, Div, Focusable, MouseButton, MouseDownEvent, Pixels, div, prelude::*, px};
 use toca_core::places::{self, Place};
 
 use super::Workspace;
@@ -82,6 +82,7 @@ impl Workspace {
             .when(active, |row| row.bg(theme.selection))
             .when(!active, |row| row.hover(|row| row.bg(theme.hover)))
             .on_click(cx.listener(|this, _, window, cx| {
+                this.close_settings(cx);
                 let browser = this.active_browser().clone();
                 browser.update(cx, |browser, cx| browser.show_computer(cx));
                 browser.read(cx).focus_handle(cx).focus(window, cx);
@@ -262,25 +263,12 @@ impl Workspace {
             .justify_center()
             .rounded(theme.small_radius())
             .cursor_pointer()
-            .text_color(theme.muted)
+            .text_color(if self.settings.is_some() { theme.accent } else { theme.muted })
+            .when(self.settings.is_some(), |gear| gear.bg(theme.selection))
             .hover(|s| s.bg(theme.hover).text_color(theme.fg))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    this.active_browser().update(cx, |browser, _| browser.press_menu_button("preferences"))
-                }),
-            )
-            .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
-                let at = event.position();
-                this.active_browser().update(cx, |browser, cx| {
-                    browser.click_menu_button(
-                        "preferences",
-                        |browser, window, cx| browser.open_preferences_menu(at, window, cx),
-                        window,
-                        cx,
-                    )
-                })
-            }))
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| this.press_gear(window, cx)))
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, window, cx| this.release_gear(true, window, cx)))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, window, cx| this.release_gear(false, window, cx)))
             .child(icons::glyph(icons::SETTINGS, theme.text_size, &theme))
             .child(anchors.mark("preferences"));
         div()

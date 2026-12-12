@@ -203,9 +203,6 @@ impl Render for Browser {
                 this.open_menu_by_key("options", Self::open_options_menu, window, cx)
             }))
             .on_action(cx.listener(|this, _: &ShowProperties, window, cx| this.show_properties(true, window, cx)))
-            .on_action(cx.listener(|this, _: &OpenPreferences, window, cx| {
-                this.open_menu_by_key("preferences", Self::open_preferences_menu, window, cx)
-            }))
             .on_action(cx.listener(|this, _: &MoveToTrash, window, cx| this.delete_selected(false, window, cx)))
             .on_action(cx.listener(|this, _: &DeleteForever, window, cx| this.delete_selected(true, window, cx)))
             .on_action(cx.listener(|this, _: &Rename, window, cx| {

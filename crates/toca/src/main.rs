@@ -12,6 +12,7 @@ mod mount_watch;
 mod portal;
 mod prefs;
 mod scrollbar;
+mod settings_page;
 mod shortcuts;
 mod text_input;
 mod theme;
@@ -68,6 +69,7 @@ fn main() -> ExitCode {
         file_ops::init(cx);
         context_menu::bind_keys(cx);
         shortcuts::bind_keys(cx);
+        settings_page::bind_keys(cx);
         bind_question_keys(cx);
         bind_properties_keys(cx);
         bind_keys(cx);
@@ -188,7 +190,7 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-shift-f", OpenFilterMenu, list),
         KeyBinding::new("ctrl-shift-s", OpenSortMenu, list),
         KeyBinding::new("ctrl-shift-o", OpenViewOptions, list),
-        KeyBinding::new("ctrl-,", OpenPreferences, list),
+        KeyBinding::new("ctrl-,", OpenPreferences, window),
         KeyBinding::new("ctrl-i", ShowProperties, list),
         KeyBinding::new("delete", MoveToTrash, not_typing),
         KeyBinding::new("shift-delete", DeleteForever, not_typing),

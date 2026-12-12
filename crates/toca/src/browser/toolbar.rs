@@ -239,10 +239,15 @@ fn menu_button(
     open: fn(&mut Browser, Point<Pixels>, &mut Window, &mut Context<Browser>),
     cx: &Context<Browser>,
 ) -> Stateful<Div> {
-    button.on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, _| this.press_menu_button(trigger))).on_click(
-        cx.listener(move |this, event: &ClickEvent, window, cx| {
+    button
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, _, _, _| {
+                this.press_menu_button(trigger);
+            }),
+        )
+        .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
             let at = event.position();
             this.click_menu_button(trigger, |this, window, cx| open(this, at, window, cx), window, cx)
-        }),
-    )
+        }))
 }

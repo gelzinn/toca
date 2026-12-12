@@ -7,7 +7,7 @@ use super::{
     resize::{self, Edge, Resizing, resize_handle},
 };
 use crate::{
-    browser::{CloseSearch, Find, OpenInNewTab},
+    browser::{CloseSearch, Find, OpenInNewTab, OpenPreferences},
     layout,
     theme::Theme,
 };
@@ -19,13 +19,19 @@ impl Render for Workspace {
         if std::mem::take(&mut self.focus_active) {
             browser.read(cx).focus_handle(cx).focus(window, cx);
         }
-        let computer = browser.read(cx).showing_computer();
-        let current = (!computer).then(|| browser.read(cx).dir().to_path_buf());
-        window.set_window_title(&self.chooser_title().unwrap_or_else(|| browser.read(cx).title()));
+        let settings = self.settings.as_ref().map(|(page, _)| page.clone());
+        // On the settings page, no place in the sidebar is where the view is.
+        let computer = settings.is_none() && browser.read(cx).showing_computer();
+        let current = (settings.is_none() && !computer).then(|| browser.read(cx).dir().to_path_buf());
+        let title = match &settings {
+            Some(_) => "Settings".to_string(),
+            None => self.chooser_title().unwrap_or_else(|| browser.read(cx).title()),
+        };
+        window.set_window_title(&title);
 
         let window_layout = layout::get(cx);
         let widths = window_layout.saved;
-        let previewing = window_layout.preview && !computer;
+        let previewing = window_layout.preview && !computer && settings.is_none();
         let sidebar = div()
             .relative()
             .w(px(widths.sidebar))
@@ -48,15 +54,14 @@ impl Render for Workspace {
                 .child(resize_handle(Edge::Preview, &theme))
         });
 
-        let content = div()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .flex()
-            .flex_col()
-            .when(self.tabs.len() > 1, |content| content.child(self.render_tabs(cx)))
-            .child(div().flex_1().min_h_0().child(browser))
-            .children(self.render_chooser_bar(cx));
+        let content = div().flex_1().min_w_0().h_full().flex().flex_col();
+        let content = match settings {
+            Some(page) => content.child(page),
+            None => content
+                .when(self.tabs.len() > 1, |content| content.child(self.render_tabs(cx)))
+                .child(div().flex_1().min_h_0().child(browser))
+                .children(self.render_chooser_bar(cx)),
+        };
 
         div()
             .key_context("Workspace")
@@ -77,6 +82,7 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &NextTab, _, cx| this.activate(this.active + 1, cx)))
             .on_action(cx.listener(|this, _: &PrevTab, _, cx| this.activate(this.active + this.tabs.len() - 1, cx)))
             .on_action(cx.listener(|this, _: &ShowShortcuts, window, cx| this.toggle_shortcuts(window, cx)))
+            .on_action(cx.listener(|this, _: &OpenPreferences, window, cx| this.toggle_settings(window, cx)))
             .relative()
             .size_full()
             .flex()

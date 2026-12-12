@@ -334,8 +334,15 @@ impl Browser {
 
     /// A press on the button `trigger`: when its menu is open, the press closes it, as a press
     /// anywhere outside a menu does, and the click it ends must not open it again.
-    pub fn press_menu_button(&mut self, trigger: &'static str) {
+    /// A press on the button `trigger`: whether it closes the button's open menu.
+    pub fn press_menu_button(&mut self, trigger: &'static str) -> bool {
         self.closing_menu = self.menu.as_ref().filter(|menu| menu.trigger == Some(trigger)).map(|_| trigger);
+        self.closing_menu.is_some()
+    }
+
+    /// The settings menu, under the gear at the foot of the sidebar.
+    pub fn open_preferences_by_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_menu_by_key("preferences", Self::open_preferences_menu, window, cx)
     }
 
     /// A click on the button `trigger`: its menu opens, unless the press just closed it.

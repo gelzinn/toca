@@ -50,8 +50,9 @@ sidebar of places, driven from the keyboard, following the desktop's theme as it
   copies its path, removes a bookmark or hides a folder from Places, and one on the Places
   heading brings a hidden folder back. A place dragged onto another in its section takes its
   spot.
-- **Preferences.** The gear at the foot of the sidebar turns on what costs more work: folder
-  sizes, counted through every folder inside in the background, all folders at once, and
+- **Settings.** A click on the gear at the foot of the sidebar, or Ctrl+, opens them as a page
+  in place of the tabs (Esc, the arrow back or a place in the sidebar leave it); holding the
+  gear down opens a menu of them instead. They turn on what costs more work: folder sizes, counted through every folder inside in the background, all folders at once, and
   remembered, so a folder shows its last size the moment it's listed while it's counted again
   (off until asked for), and git's state for files. What was counted is kept even when you
   leave before the count ends, and on a spinning disk the small folders come in first.
@@ -107,7 +108,7 @@ sidebar of places, driven from the keyboard, following the desktop's theme as it
 | Esc | Let go of the selection, or stop a copy |
 | Ctrl+1, Ctrl+2, Ctrl+3 | List, details, grid |
 | Ctrl+Shift+F, Ctrl+Shift+S, Ctrl+Shift+O | The filter, order and view options menus |
-| Ctrl+, | Preferences |
+| Ctrl+, | Settings |
 | Ctrl+I | Properties of the selection, or of the folder |
 | Ctrl+=, Ctrl+-, Ctrl+0 | Larger, smaller, usual icons |
 | Space, F3 | Show or hide the preview |
