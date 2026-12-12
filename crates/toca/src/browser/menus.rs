@@ -360,6 +360,7 @@ impl Browser {
             layout::change(cx, |saved| saved.thumbnails = !saved.thumbnails);
             cx.notify();
         });
+        menu.check("Hidden Files", saved.hidden, Some("Ctrl+H"), |this, _, cx| this.toggle_hidden(cx));
         menu.separator();
         menu.heading("Columns");
         for column in Column::ALL {

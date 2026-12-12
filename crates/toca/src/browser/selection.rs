@@ -415,8 +415,15 @@ impl Browser {
         cx.stop_propagation();
     }
 
+    /// Ctrl+H: hidden files are listed or not, in every tab, and next time too.
     pub(super) fn toggle_hidden(&mut self, cx: &mut Context<Self>) {
-        self.show_hidden = !self.show_hidden;
+        layout::change(cx, |saved| saved.hidden = !saved.hidden);
+        self.apply_hidden(cx);
+    }
+
+    /// Lists hidden files as the saved layout says, changed by this tab or another.
+    pub(super) fn apply_hidden(&mut self, cx: &mut Context<Self>) {
+        self.show_hidden = layout::saved(cx).hidden;
         let focus = self.folder_entry().map_or(Focus::First, |e| Focus::Name(e.name.clone()));
         self.refilter(focus);
         self.count_folders(cx);

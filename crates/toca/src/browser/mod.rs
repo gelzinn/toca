@@ -279,7 +279,7 @@ impl Browser {
             selected: None,
             sorted_with: layout::saved(cx).sort,
             filter: Filter::All,
-            show_hidden: false,
+            show_hidden: layout::saved(cx).hidden,
             back: Vec::new(),
             forward: Vec::new(),
             remembered: HashMap::new(),

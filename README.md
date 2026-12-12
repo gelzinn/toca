@@ -86,7 +86,7 @@ sidebar of places, driven from the keyboard, following the desktop's theme as it
 | Ctrl+1, Ctrl+2, Ctrl+3 | List, details, grid |
 | Ctrl+=, Ctrl+-, Ctrl+0 | Larger, smaller, usual icons |
 | Space, F3 | Show or hide the preview |
-| Ctrl+H | Hidden and git-ignored files |
+| Ctrl+H | Hidden and git-ignored files, also in the options menu; remembered, and off at first |
 | F5 | Reload |
 | Shift+F10, right click | Menu |
 | Ctrl+T, Ctrl+W | New tab, close tab |

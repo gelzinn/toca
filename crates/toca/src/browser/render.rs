@@ -12,6 +12,9 @@ impl Render for Browser {
         if layout::saved(cx).sort != self.sorted_with && !self.loading {
             self.resort(cx);
         }
+        if layout::saved(cx).hidden != self.show_hidden {
+            self.apply_hidden(cx);
+        }
         let view = self.view(cx);
         let zoom = layout::saved(cx).zoom as usize;
         let columns = if view == View::Grid && self.computer.is_none() {

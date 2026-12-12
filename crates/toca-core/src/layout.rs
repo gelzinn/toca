@@ -125,6 +125,8 @@ pub struct Layout {
     pub sort: Sort,
     pub thumbnails: bool,
     pub columns: Columns,
+    /// Whether the files whose names start with a dot are listed, which they aren't at first.
+    pub hidden: bool,
 }
 
 impl Default for Layout {
@@ -137,6 +139,7 @@ impl Default for Layout {
             sort: Sort::default(),
             thumbnails: true,
             columns: Columns::default(),
+            hidden: false,
         }
     }
 }
@@ -158,6 +161,7 @@ impl Layout {
                 "descending" => layout.sort.descending = flag(value).unwrap_or(layout.sort.descending),
                 "thumbnails" => layout.thumbnails = flag(value).unwrap_or(layout.thumbnails),
                 "columns" => layout.columns = Columns::parse(value),
+                "hidden" => layout.hidden = flag(value).unwrap_or(layout.hidden),
                 _ => {}
             }
         }
@@ -166,7 +170,7 @@ impl Layout {
 
     pub fn to_text(self) -> String {
         format!(
-            "sidebar={}\npreview={}\nview={}\nzoom={}\nsort={}\ndescending={}\nthumbnails={}\ncolumns={}\n",
+            "sidebar={}\npreview={}\nview={}\nzoom={}\nsort={}\ndescending={}\nthumbnails={}\ncolumns={}\nhidden={}\n",
             self.sidebar.round(),
             self.preview.round(),
             self.view.word(),
@@ -175,6 +179,7 @@ impl Layout {
             self.sort.descending,
             self.thumbnails,
             self.columns.words(),
+            self.hidden,
         )
     }
 }
@@ -209,6 +214,7 @@ mod tests {
             sort: Sort { key: SortKey::Created, descending: true },
             thumbnails: false,
             columns: Columns::parse("created,type"),
+            hidden: true,
         };
         assert_eq!(Layout::parse(&layout.to_text()), layout);
         assert!(layout.columns.shows(Column::Type) && !layout.columns.shows(Column::Size));
