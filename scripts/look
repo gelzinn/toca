@@ -153,20 +153,93 @@ chmod +x "$run/bin/xdg-terminal-exec" "$run/bin/ghostty"
 # does, or fails as a full Drive when LOOK_COPY=fails. systemctl only notes what it was asked,
 # so no test starts or enables a unit of the user's, except that starting a kept folder's runs
 # one, as its timer would: `toca --keep`, the app's own binary, in the app's surroundings.
+# Adding an account asks rclone's questions as rclone does, Drive's own client id among them;
+# the account is listed from its first question, as rclone's is. The sign-in in the browser
+# takes two seconds, never opening one, or waits until it's stopped when LOOK_SIGN_IN=hangs, or
+# is turned down when =denied. Signing gdrive in again signs it in.
 rclone_conf=$root/target/look-rclone.conf
 : >"$rclone_conf"
+added=$run/added
+: >"$added"
 [ "${LOOK_RCLONE:-}" = read-only ] && echo "signed-in read-only" >"$rclone_conf"
 cat >"$run/bin/rclone" <<'RCLONE'
 #!/bin/sh
 echo "rclone $*" >>"@LAUNCHED@"
+if [ -n "${RCLONE_RESULT+set}" ]; then
+  case "$6" in
+  client_secret_set) echo "  answered a secret" >>"@LAUNCHED@" ;;
+  *) echo "  answered $RCLONE_RESULT" >>"@LAUNCHED@" ;;
+  esac
+fi
 [ "${LOOK_RCLONE:-}" = missing ] && exit 127
+ask() {
+  printf '{"State":"%s","Option":{"Name":"%s","Help":"%s","DefaultStr":"%s","Type":"string"},"Error":"","Result":""}\n' \
+    "$1" "$2" "$3" "${4:-}"
+}
+yes_or_no() {
+  printf '{"State":"%s","Option":{"Name":"%s","Help":"%s","Examples":[{"Value":"true","Help":"Yes"},{"Value":"false","Help":"No"}],"Exclusive":true,"DefaultStr":"%s","Type":"bool"},"Error":"","Result":""}\n' \
+    "$1" "$2" "$3" "$4"
+}
+in_browser() {
+  yes_or_no '*oauth-islocal,teamdrive,oauth,' config_is_local 'Use web browser to automatically authenticate rclone with remote?' true
+}
+finished() { echo '{"State":"","Option":null,"Error":"","Result":""}'; }
+# rclone writes its config at each step, which toca follows.
+changed() { echo "# changed" >>"@CONF@"; }
 case "$1" in
 version) echo "rclone v1.76.0" ;;
 listremotes)
-  if [ "${LOOK_RCLONE:-}" = none ]; then echo "[]"; exit 0; fi
-  echo '[{"name":"gdrive","type":"drive","source":"file","description":""},{"name":"fotos","type":"onedrive","source":"file","description":""},{"name":"arquivo","type":"s3","source":"file","description":""}]' ;;
+  more=$(awk '{ printf ",{\"name\":\"%s\",\"type\":\"%s\",\"source\":\"file\",\"description\":\"\"}", $1, $2 }' "@ADDED@")
+  if [ "${LOOK_RCLONE:-}" = none ]; then echo "[${more#,}]"; exit 0; fi
+  echo '[{"name":"gdrive","type":"drive","source":"file","description":""},{"name":"fotos","type":"onedrive","source":"file","description":""},{"name":"arquivo","type":"s3","source":"file","description":""}'"$more]" ;;
 config)
   case "$2" in
+  create)
+    echo "$3 $4 new" >>"@ADDED@"
+    changed
+    if [ "$4" = drive ]; then
+      yes_or_no client_id_warning config_shared_client_id "rclone's shared Google Drive client_id is being retired and will stop working during 2026.\nCreate your own to avoid interruption: https://rclone.org/drive/#making-your-own-client-id\n\nContinue using the shared client_id anyway?" false
+    else
+      in_browser
+    fi ;;
+  update)
+    name=$3
+    if [ "$4" = config_refresh_token=true ]; then in_browser; exit 0; fi
+    case "$6" in
+    client_id_warning)
+      if [ "$RCLONE_RESULT" = true ]; then in_browser; exit 0; fi
+      ask client_id_set client_id "Google Application Client Id\nSetting your own is recommended.\nSee https://rclone.org/drive/#making-your-own-client-id for how to create your own.\nIf you leave this blank, it will use an internal key which is low performance." ;;
+    client_id_set) ask client_secret_set client_secret "OAuth Client Secret.\nLeave blank normally." ;;
+    client_secret_set) changed; in_browser ;;
+    '*oauth-islocal'*)
+      echo "NOTICE: Make sure your Redirect URL is set to \"http://127.0.0.1:53682/\" in your custom config." >&2
+      echo "NOTICE: If your browser doesn't open automatically go to the following link: http://127.0.0.1:53682/auth?state=look-made-up" >&2
+      echo "NOTICE: Log in and authorize rclone for access" >&2
+      echo "NOTICE: Waiting for code..." >&2
+      case "${LOOK_SIGN_IN:-}" in
+      hangs) exec sleep 600 ;;
+      denied)
+        echo '{"State":"","Option":null,"Error":"failed to get token: access_denied: The user denied access","Result":""}'
+        exit 0 ;;
+      esac
+      sleep 2
+      if grep -q "^$name " "@ADDED@"; then
+        sed -i "s/^$name \([a-z]*\) new$/$name \1 signed/" "@ADDED@"
+      elif [ "$name" = gdrive ]; then
+        echo signed-in >>"@CONF@"
+      fi
+      changed
+      case "$(awk -v name="$name" '$1 == name { print $2 }' "@ADDED@")" in
+      drive) yes_or_no teamdrive_config config_change_team_drive "Configure this as a Shared Drive (Team Drive)?" false ;;
+      onedrive)
+        echo '{"State":"choose_type","Option":{"Name":"config_type","Help":"Type of connection","Examples":[{"Value":"onedrive","Help":"OneDrive Personal or Business"},{"Value":"sharepoint","Help":"Root Sharepoint site"},{"Value":"url","Help":"Sharepoint site name or URL\nE.g. mysite or https://contoso.sharepoint.com/sites/mysite"},{"Value":"search","Help":"Search for a Sharepoint site"}],"Exclusive":false,"DefaultStr":"onedrive","Type":"string"},"Error":"","Result":""}' ;;
+      *) finished ;;
+      esac ;;
+    *) changed; finished ;;
+    esac ;;
+  delete)
+    sed -i "/^$3 /d" "@ADDED@"
+    changed ;;
   redacted)
     scope=drive
     grep -q read-only "@CONF@" && scope=drive.readonly
@@ -202,7 +275,17 @@ about)
     echo "Failed to about: couldn't fetch token: invalid_grant: maybe token expired?" >&2
     exit 1 ;;
   fotos:) echo '{"total":5368709120,"used":1288490188}' ;;
-  *) echo 'Failed to about: dial tcp: lookup s3.amazonaws.com: no such host' >&2; exit 1 ;;
+  *)
+    if grep -q "^${2%:} [a-z]* signed$" "@ADDED@"; then
+      echo '{"total":2147483648,"used":104857600}'
+      exit 0
+    fi
+    if grep -q "^${2%:} " "@ADDED@"; then
+      echo "Failed to about: couldn't fetch token: invalid_grant: maybe token expired?" >&2
+      exit 1
+    fi
+    echo 'Failed to about: dial tcp: lookup s3.amazonaws.com: no such host' >&2
+    exit 1 ;;
   esac ;;
 mount)
   remote=$2
@@ -236,7 +319,7 @@ mount)
   if [ "${LOOK_MOUNT:-}" = gone ] && [ "$remote" = gdrive: ]; then rm -rf "$point"; fi ;;
 esac
 RCLONE
-sed -i "s|@LAUNCHED@|$launched|; s|@CONF@|$rclone_conf|g; s|@MOUNTINFO@|$mountinfo|g" "$run/bin/rclone"
+sed -i "s|@LAUNCHED@|$launched|g; s|@CONF@|$rclone_conf|g; s|@MOUNTINFO@|$mountinfo|g; s|@ADDED@|$added|g" "$run/bin/rclone"
 cat >"$run/bin/fusermount3" <<'FUSERMOUNT'
 #!/bin/sh
 echo "fusermount3 $*" >>"@LAUNCHED@"
