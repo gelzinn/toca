@@ -6,7 +6,7 @@ use gpui::{AnyElement, ClickEvent, Context, Div, Focusable, MouseButton, Pixels,
 use toca_core::places::Place;
 
 use super::Workspace;
-use crate::{icons, theme::Theme};
+use crate::{browser::FileDrag, icons, theme::Theme};
 
 impl Workspace {
     /// The sidebar's icons share a column as wide as the widest of them, so each is centred in
@@ -61,12 +61,27 @@ impl Workspace {
     ) -> Div {
         let theme = cx.global::<Theme>().clone();
         let icon_column = self.icon_column(&theme);
+        // Folders dragged from the list go in Bookmarks, which shows even empty to take them.
+        let takes_drops = title == "Bookmarks";
         div()
             .flex()
             .flex_col()
             .gap_0p5()
-            .when(!items.is_empty() || first.is_some(), |section| {
+            .when(!items.is_empty() || first.is_some() || takes_drops, |section| {
                 section.child(div().px_3().pt_3().pb_1().text_size(px(11.)).text_color(theme.muted).child(title))
+            })
+            .when(takes_drops, |section| {
+                section
+                    .drag_over::<FileDrag>(|style, _, _, cx| style.bg(cx.global::<Theme>().hover))
+                    .on_drop(cx.listener(|this, drag: &FileDrag, _, cx| {
+                        let paths = drag.paths.clone();
+                        this.active_browser().update(cx, |browser, cx| browser.bookmark(paths, cx));
+                    }))
+                    .when(items.is_empty(), |section| {
+                        section.child(
+                            div().px_3().pb_1().text_size(px(12.)).text_color(theme.muted).child("Drag folders here"),
+                        )
+                    })
             })
             .children(first)
             .children(items.iter().enumerate().map(|(i, place)| {

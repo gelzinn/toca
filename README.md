@@ -21,9 +21,9 @@ sidebar of places, driven from the keyboard, following the desktop's theme as it
   first by date; by type, folders come first. The window keeps the view, the columns, the
   icon size and the order for next time.
 - **Several at once.** Ctrl and a click adds a file to the selection or takes it out, Shift and
-  a click or an arrow selects everything from the last one clicked, a drag over the list draws
-  a box that selects what it touches, adding to the selection with Ctrl, and Ctrl+A selects the
-  whole folder. Delete, cut, copy, Copy Path and the right-click menu act on all of them; the
+  a click or an arrow selects everything from the last one clicked, a drag over the list from
+  beside the names draws a box that selects what it touches, adding to the selection with
+  Ctrl, and Ctrl+A selects the whole folder. Delete, cut, copy, Copy Path and the right-click menu act on all of them; the
   status bar says how many and how much they hold, and Esc lets them go.
 - **An address bar.** Each step of the path is a button; a click anywhere else in the bar
   turns it into the full path, selected, to copy or to replace with where to go (`~`, `..`
@@ -35,8 +35,8 @@ sidebar of places, driven from the keyboard, following the desktop's theme as it
   away as they're plugged in and out.
 - **For developers.** Open a terminal or an editor (Cursor, Zed, VS Code, or Omarchy's own)
   on a folder, copy paths, and see git's state for every file and the branch in the toolbar.
-- **Bookmarks.** Ctrl+D or the right-click menu puts a folder in the sidebar's Bookmarks, and
-  the menu takes it out again. They're GTK's bookmarks, so other file managers and the
+- **Bookmarks.** Ctrl+D, the right-click menu, or a folder dragged by its icon or name onto
+  the sidebar puts it in Bookmarks, and the menu takes it out again. They're GTK's bookmarks, so other file managers and the
   desktop's file choosers list them too, and the sidebar follows a change made in any of them.
 - **Preferences.** The gear at the foot of the sidebar turns on what costs more work: folder
   sizes, counted through every folder inside in the background, all folders at once, and

@@ -9,8 +9,9 @@ impl Browser {
     /// shows the menu for it, or for all those selected when it's one of them.
     pub(super) fn item_events(item: Stateful<Div>, ix: usize, cx: &mut Context<Self>) -> Stateful<Div> {
         item.on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-            // A box drawn from this entry ends here; what it selected stays.
-            if this.drawing_band() {
+            // A box drawn from this entry ends here, or files dragged from it are let go: either
+            // way the click isn't one on the entry.
+            if this.drawing_band() || cx.has_active_drag() {
                 return;
             }
             // The list around the entry would take the click as one on its empty space.
