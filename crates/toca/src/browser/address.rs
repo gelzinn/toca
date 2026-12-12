@@ -75,9 +75,9 @@ impl Browser {
         }
     }
 
-    /// The path as buttons, with the parent-folder button before them. A path too long for the
-    /// bar keeps its first step and its last ones, with "…" for those between: clicking it, like
-    /// clicking the bar, shows the whole path to edit.
+    /// The path as buttons. A path too long for the bar keeps its first step and its last ones,
+    /// with "…" for those between: clicking it, like clicking the bar, shows the whole path to
+    /// edit.
     pub(super) fn render_crumbs(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let theme = cx.global::<Theme>().clone();
         // The border, clear until files are dragged over the crumb, takes a pixel of padding.
@@ -97,34 +97,7 @@ impl Browser {
                 .child(label)
         };
         let chevron = || div().flex_shrink_0().text_color(theme.muted).child(icons::CHEVRON);
-        let up = self.computer.is_none();
-        let parent = self.dir.parent().filter(|_| up).map(Path::to_path_buf);
-        let up_button = div().id("up").border_1().border_color(gpui::transparent_black());
-        let up_button = match parent {
-            Some(parent) => self.drop_target(up_button, parent, &theme, cx),
-            None => up_button,
-        };
-        let mut row = div().flex_1().min_w_0().flex().items_center().gap_0p5().overflow_hidden().child(
-            up_button
-                .size(px(24.))
-                .flex()
-                .flex_shrink_0()
-                .items_center()
-                .justify_center()
-                .rounded(theme.small_radius())
-                .text_color(if up { theme.muted } else { theme.muted.opacity(0.4) })
-                .when(up, |b| {
-                    b.cursor_pointer().hover(|s| s.bg(theme.hover).text_color(theme.fg)).on_click(cx.listener(
-                        |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.go_parent(cx);
-                        },
-                    ))
-                })
-                // The arrow is drawn smaller in its box than the letters are: it's drawn larger
-                // to stand level with the arrows beside the bar.
-                .child(icons::glyph(icons::PARENT, theme.text_size * 1.3, &theme)),
-        );
+        let mut row = div().flex_1().min_w_0().flex().items_center().gap_0p5().overflow_hidden();
         let (measured, this) = (self.crumbs_width.clone(), cx.entity().downgrade());
         row = row.relative().child(
             canvas(
@@ -158,9 +131,9 @@ impl Browser {
         let panes = layout::get(cx);
         let preview = if panes.preview && self.computer.is_none() { panes.saved.preview } else { 0. };
         let estimate = f32::from(window.viewport_size().width) - panes.saved.sidebar - preview - 80. - 40. - 30. - git;
-        // Once the row has been drawn its real width is known, less the parent-folder button.
+        // Once the row has been drawn its real width is known.
         let measured = self.crumbs_width.get();
-        let room = if measured > 0. { measured - 30. } else { estimate };
+        let room = if measured > 0. { measured } else { estimate };
         let mut shown: Vec<usize> = (0..trail.len()).collect();
         let total = |shown: &[usize]| shown.iter().map(|&i| width_of(&trail[i].0)).sum::<f32>();
         let mut collapsed = false;

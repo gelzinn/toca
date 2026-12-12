@@ -55,6 +55,7 @@ impl Browser {
                 button("forward", icons::FORWARD, !self.forward.is_empty())
                     .on_click(cx.listener(|this, _, _, cx| this.go_history(false, cx))),
             )
+            .children(self.render_up_button(&theme, cx))
             // The address bar: the path as buttons, and the whole strip a field to type a path
             // into, or to copy this one from, when clicked between them.
             .child(
@@ -117,6 +118,36 @@ impl Browser {
                 )
             })
             .child(self.render_view_buttons(searching, cx))
+    }
+
+    /// The parent folder's button, after back and forward; from `/` it goes to the Computer
+    /// view, where there's nothing above, and it's gone. Files dropped on it go up a folder.
+    fn render_up_button(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        if self.computer.is_some() {
+            return None;
+        }
+        // The border, clear until files are dragged over it, is inside the button's square.
+        let button = div()
+            .id("up")
+            .size(px(28.))
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .justify_center()
+            .rounded(theme.small_radius())
+            .border_1()
+            .border_color(gpui::transparent_black())
+            .text_color(theme.fg)
+            .cursor_pointer()
+            .hover(|s| s.bg(theme.hover))
+            .on_click(cx.listener(|this, _, _, cx| this.go_parent(cx)))
+            // The arrow is drawn smaller in its box than the letters are: it's drawn larger to
+            // stand level with the arrows beside it.
+            .child(icons::glyph(icons::PARENT, theme.text_size * 1.3, theme));
+        Some(match self.dir.parent() {
+            Some(parent) => self.drop_target(button, parent.to_path_buf(), theme, cx),
+            None => button,
+        })
     }
 
     /// The buttons after the address bar and git's branch: the glass, which turns the address
