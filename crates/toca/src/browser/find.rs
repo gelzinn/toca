@@ -183,12 +183,23 @@ impl Browser {
             .min_w_0()
             .h_full()
             .px_1p5()
-            .gap_2()
+            // The bar around adds its own edge to the left, so the space after the glass is
+            // wider than the field's own to match.
+            .gap_2p5()
             .flex()
             .items_center()
             // Clicks in the field place the caret, and don't reach the bar around it.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(div().text_color(if focused { theme.accent } else { theme.muted }).child(icons::SEARCH))
+            // The glass in a box as wide as it's drawn, so the space after it is the space before.
+            .child(
+                div()
+                    .w(theme.text_size * theme.ink.get(icons::SEARCH).width.max(0.5))
+                    .flex_shrink_0()
+                    .flex()
+                    .justify_center()
+                    .text_color(if focused { theme.accent } else { theme.muted })
+                    .child(icons::glyph(icons::SEARCH, theme.text_size, theme)),
+            )
             .child(search.input.clone())
     }
 
