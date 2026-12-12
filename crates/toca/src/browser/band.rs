@@ -20,8 +20,8 @@ impl Render for Unseen {
     }
 }
 
-/// How far the pointer moves before a press becomes a box rather than a click.
-const START: f32 = 6.;
+/// How far the pointer moves before a press becomes a box or a drag rather than a click.
+pub(super) const START: f32 = 6.;
 /// The list's own padding on the left, where the first column of tiles starts.
 const PAD: f32 = 4.;
 
@@ -33,6 +33,8 @@ pub(super) struct Band {
     pointer: Point<Pixels>,
     /// What stays selected whatever the box touches: what was, with Ctrl.
     kept: Vec<PathBuf>,
+    /// Whether the list selects several, so a box can be drawn at all.
+    many: bool,
     pub(super) drawing: bool,
     scrolling: Option<Task<()>>,
 }
@@ -47,16 +49,16 @@ impl Browser {
 
     /// The mouse pressed on the list: a box may start here.
     pub(super) fn press_band(&mut self, event: &MouseDownEvent) {
-        self.band = self.picks_many().then(|| {
-            let from = self.in_content(event.position);
-            Band {
-                from,
-                to: from,
-                pointer: event.position,
-                kept: if event.modifiers.control { self.selected_paths() } else { Vec::new() },
-                drawing: false,
-                scrolling: None,
-            }
+        let from = self.in_content(event.position);
+        let many = self.picks_many();
+        self.band = Some(Band {
+            from,
+            to: from,
+            pointer: event.position,
+            kept: if many && event.modifiers.control { self.selected_paths() } else { Vec::new() },
+            many,
+            drawing: false,
+            scrolling: None,
         });
     }
 
@@ -65,6 +67,9 @@ impl Browser {
         let Some(band) = self.band.as_mut() else { return };
         band.pointer = event.event.position;
         band.to = to;
+        if !band.many {
+            return;
+        }
         if !band.drawing {
             let moved = band.to - band.from;
             if f32::from(moved.x).hypot(f32::from(moved.y)) < START {
@@ -77,9 +82,15 @@ impl Browser {
     }
 
     /// The button let go: the box goes, and what it selected stays selected.
+    /// The button let go: the box goes, and what it selected stays selected. A press on the
+    /// empty space that moved a little is still a click there, which lets go of the selection:
+    /// the drag the list started takes the click it would otherwise get.
     pub(super) fn release_band(&mut self, cx: &mut Context<Self>) {
-        if self.band.take().is_some_and(|band| band.drawing) {
+        let Some(band) = self.band.take() else { return };
+        if band.drawing {
             cx.notify();
+        } else if self.row_at(band.from).is_none() {
+            self.deselect(cx);
         }
     }
 

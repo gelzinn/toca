@@ -10,8 +10,8 @@ impl Browser {
     pub(super) fn item_events(item: Stateful<Div>, ix: usize, cx: &mut Context<Self>) -> Stateful<Div> {
         item.on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
             // A box drawn from this entry ends here, or files dragged from it are let go: either
-            // way the click isn't one on the entry.
-            if this.drawing_band() || cx.has_active_drag() {
+            // way the click isn't one on the entry. A press that only trembled is still a click.
+            if this.drawing_band() || moved(event) > band::START {
                 return;
             }
             // The list around the entry would take the click as one on its empty space.
@@ -154,6 +154,17 @@ impl Browser {
                 .child(renaming.input.clone())
                 .into_any_element(),
         )
+    }
+}
+
+/// How far the pointer went between the press and the release of a click.
+fn moved(event: &ClickEvent) -> f32 {
+    match event {
+        ClickEvent::Mouse(click) => {
+            let moved = click.up.position - click.down.position;
+            f32::from(moved.x).hypot(f32::from(moved.y))
+        }
+        _ => 0.,
     }
 }
 
