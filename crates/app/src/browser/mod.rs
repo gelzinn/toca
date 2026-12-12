@@ -56,6 +56,7 @@ use crate::{
 mod address;
 mod band;
 mod bookmarks;
+mod cloud_trash;
 mod computer;
 mod drag;
 mod fetch;
@@ -172,6 +173,8 @@ pub enum BrowserEvent {
     Mount(toca_core::drives::Unmounted, bool),
     /// The drive mounted at the path to unmount, with its name.
     Unmount(PathBuf, String),
+    /// The trash of the cloud account rclone calls this, to show on a sheet.
+    ShowCloudTrash(String),
 }
 
 pub use self::{

@@ -356,6 +356,9 @@ impl Browser {
                 let hidden = if self.show_hidden { "Hide Hidden Files" } else { "Show Hidden Files" };
                 menu.entry(hidden, Some("Ctrl+H"), |this, _, cx| this.toggle_hidden(cx));
                 menu.entry("Reload", Some("F5"), |this, _, cx| this.reload(cx));
+                if in_trash {
+                    Self::every_cloud_trash(&mut menu, cx);
+                }
                 menu.separator();
                 menu.entry("Properties", Some("Ctrl+I"), |this, window, cx| this.show_properties(false, window, cx));
             }

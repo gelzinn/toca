@@ -23,7 +23,7 @@ use std::{
 use serde::Deserialize;
 
 /// The settings of an account toca reads; anything else in rclone's config stays unread.
-const KEPT: [&str; 5] = ["type", "scope", "drive_type", "use_trash", "hard_delete"];
+const KEPT: [&str; 6] = ["type", "scope", "drive_type", "use_trash", "hard_delete", "team_drive"];
 
 /// How long a check of an account may take before it counts as unreachable.
 const CHECK_LIMIT: Duration = Duration::from_secs(40);
@@ -53,6 +53,8 @@ pub struct Remote {
     pub drive_type: Option<String>,
     /// Whether what's deleted from it goes to the service's own trash, to be restored there.
     pub keeps_deleted: bool,
+    /// Whether it's a Google shared drive rather than someone's own Drive.
+    pub shared_drive: bool,
 }
 
 /// Whether an account's sign-in works, as far as asking the service tells.
@@ -132,7 +134,15 @@ pub fn remotes() -> Option<Vec<Remote>> {
                     kept.get("use_trash").map(String::as_str),
                     kept.get("hard_delete").map(String::as_str),
                 );
-                Remote { scope: kept.remove("scope"), drive_type: kept.remove("drive_type"), name, kind, keeps_deleted }
+                let shared_drive = kept.contains_key("team_drive");
+                Remote {
+                    scope: kept.remove("scope"),
+                    drive_type: kept.remove("drive_type"),
+                    name,
+                    kind,
+                    keeps_deleted,
+                    shared_drive,
+                }
             })
             .collect(),
     )
@@ -510,7 +520,7 @@ fn drive_scope(remote: &Remote) -> &str {
 
 /// rclone without a password prompt: with an encrypted config, it fails instead of waiting at
 /// one nobody sees.
-fn rclone<'a>(args: impl IntoIterator<Item = &'a str>) -> Command {
+pub(crate) fn rclone<'a>(args: impl IntoIterator<Item = &'a str>) -> Command {
     let mut command = Command::new("rclone");
     command.args(args).arg("--ask-password=false").stdin(Stdio::null());
     command
@@ -518,7 +528,7 @@ fn rclone<'a>(args: impl IntoIterator<Item = &'a str>) -> Command {
 
 /// Runs `command` for at most `limit`: whether it succeeded, its output and what it said
 /// wrong, or None when it can't start or runs past the limit and is stopped.
-fn run_for(command: &mut Command, limit: Duration) -> Option<(bool, String, String)> {
+pub(crate) fn run_for(command: &mut Command, limit: Duration) -> Option<(bool, String, String)> {
     let mut child = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().ok()?;
     let drain = |pipe: Option<Box<dyn Read + Send>>| {
         thread::spawn(move || {
@@ -660,6 +670,7 @@ mod tests {
             scope: scope.map(String::from),
             drive_type: None,
             keeps_deleted: true,
+            shared_drive: false,
         }
     }
 

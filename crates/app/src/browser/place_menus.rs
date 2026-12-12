@@ -40,6 +40,7 @@ impl Browser {
                 });
             }
             PlaceKind::Cloud => {
+                Self::cloud_trash_entries(&mut menu, &place.path, cx);
                 menu.separator();
                 let (point, label) = (place.path.clone(), place.label.clone());
                 menu.entry("Remove from Sidebar", None, move |_, _, cx| {

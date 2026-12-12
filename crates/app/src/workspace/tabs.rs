@@ -22,6 +22,7 @@ impl Workspace {
                 BrowserEvent::Selected(path) => this.chooser_selected(path, cx),
                 BrowserEvent::Mount(drive, open) => this.mount(drive.clone(), *open, cx),
                 BrowserEvent::Unmount(point, label) => this.unmount(point.clone(), label.clone(), cx),
+                BrowserEvent::ShowCloudTrash(name) => this.open_cloud_trash(name, cx),
             }),
         ];
         self.tabs.push(Tab { browser, _subscriptions: subscriptions });

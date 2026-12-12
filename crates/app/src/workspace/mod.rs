@@ -10,13 +10,18 @@ mod tabs;
 use std::{path::PathBuf, time::Duration};
 
 use gpui::{App, Context, Entity, Focusable, Subscription, Task, Window, actions, prelude::*};
-use toca_core::places::{self, Places};
+use toca_core::{
+    cloud,
+    places::{self, Places},
+};
 
 use crate::{
     add_account::{self, AddAccount, For},
     bookmark_watch::Bookmarks,
     browser::Browser,
-    cloud_mounts, icons,
+    cloud_mounts,
+    cloud_trash::{self, CloudTrash},
+    icons,
     mount_watch::Mounts,
     settings_page::{self, SettingsPage, SidebarLists},
     shortcuts::{Dismissed, Shortcuts},
@@ -43,6 +48,9 @@ pub struct Workspace {
     settings: Option<(Entity<SettingsPage>, [Subscription; 3])>,
     /// The sheet adding a cloud account, or signing one in again, over the settings page.
     sign_in: Option<(Entity<AddAccount>, Subscription)>,
+    /// The sheet showing a cloud account's trash, and whether the next render gives it the keyboard.
+    cloud_trash: Option<(Entity<CloudTrash>, Subscription)>,
+    focus_cloud_trash: bool,
     gear: Gear,
     /// Set in the window `toca --choose` opens: the file chooser.
     chooser: Option<chooser::Chooser>,
@@ -104,6 +112,8 @@ impl Workspace {
             places: places::load(),
             shortcuts: None,
             sign_in: None,
+            cloud_trash: None,
+            focus_cloud_trash: false,
             settings: None,
             gear: Gear::default(),
             chooser: None,
@@ -172,6 +182,25 @@ impl Workspace {
             sheet.read(cx).focus_handle(cx).focus(window, cx);
         }
         self.sign_in = Some((sheet, events));
+        cx.notify();
+    }
+
+    /// Opens the sheet showing the trash of the cloud account rclone calls `name`.
+    fn open_cloud_trash(&mut self, name: &str, cx: &mut Context<Self>) {
+        let known = cx.try_global::<cloud_mounts::Known>();
+        let Some(rclone) = known.and_then(|known| known.rclone.as_ref()?.as_ref()) else { return };
+        let Some(remote) = rclone.remotes.iter().find(|remote| remote.name == name).cloned() else { return };
+        let label = cloud::label(&remote, &rclone.remotes);
+        let sheet = cx.new(|cx| CloudTrash::new(remote, label, cx));
+        let events = cx.subscribe(&sheet, |this, _, event: &cloud_trash::Event, cx| match event {
+            cloud_trash::Event::Dismissed => {
+                this.cloud_trash = None;
+                this.focus_active = true;
+                cx.notify();
+            }
+        });
+        self.cloud_trash = Some((sheet, events));
+        self.focus_cloud_trash = true;
         cx.notify();
     }
 

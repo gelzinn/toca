@@ -19,6 +19,9 @@ impl Render for Workspace {
         if std::mem::take(&mut self.focus_active) {
             browser.read(cx).focus_handle(cx).focus(window, cx);
         }
+        if let Some((sheet, _)) = self.cloud_trash.as_ref().filter(|_| std::mem::take(&mut self.focus_cloud_trash)) {
+            sheet.read(cx).focus_handle(cx).focus(window, cx);
+        }
         let settings = self.settings.as_ref().map(|(page, _)| page.clone());
         // On the settings page, no place in the sidebar is where the view is.
         let computer = settings.is_none() && browser.read(cx).showing_computer();
@@ -111,6 +114,9 @@ impl Render for Workspace {
                 root.child(div().absolute().inset_0().child(view.clone()))
             })
             .when_some(self.sign_in.as_ref(), |root, (sheet, _)| {
+                root.child(div().absolute().inset_0().child(sheet.clone()))
+            })
+            .when_some(self.cloud_trash.as_ref(), |root, (sheet, _)| {
                 root.child(div().absolute().inset_0().child(sheet.clone()))
             })
     }

@@ -176,6 +176,9 @@ impl Browser {
         let key = drive.mount.clone().into_os_string();
         let shown = !Sidebar::load().hides(List::Drives, &key);
         menu.check("Show in Sidebar", shown, None, move |this, _, cx| this.hide_in_sidebar(List::Drives, &key, cx));
+        if drive.is_cloud() {
+            Self::cloud_trash_entries(&mut menu, &drive.mount, cx);
+        }
         if !drive.system {
             menu.separator();
             let (point, name) = (drive.mount, drive.name);

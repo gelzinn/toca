@@ -436,8 +436,14 @@ mod tests {
 
     #[test]
     fn refuses_folders_it_cant_keep() {
-        let drive =
-            Remote { name: "gdrive".into(), kind: "drive".into(), scope: None, drive_type: None, keeps_deleted: true };
+        let drive = Remote {
+            name: "gdrive".into(),
+            kind: "drive".into(),
+            scope: None,
+            drive_type: None,
+            keeps_deleted: true,
+            shared_drive: false,
+        };
         let others = [kept("/home/me/Fotos")];
         assert!(refusal(Path::new("/home/me/Fotos"), &drive, &others).unwrap().contains("already"));
         assert!(refusal(Path::new("/home/me/Fotos/2024"), &drive, &others).unwrap().contains("one holds the other"));

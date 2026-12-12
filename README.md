@@ -218,6 +218,11 @@ tabs; holding the gear down opens a quick menu of them instead.
   questions one at a time, and the sign-in on the service's own page, in your browser. Closing
   the sheet halfway leaves nothing behind. Accounts of other services, such as S3, WebDAV or
   SFTP, are set up with `rclone config` and show here too. Without rclone, a click installs it.
+- **A cloud account's trash** (new since 0.1.0): the account's menu in the sidebar or in
+  Computer, or the menu of toca's own Trash, shows Google Drive's trash on a sheet: the files
+  in it and where each was, to pick (Space, Ctrl+A) and delete for good (Delete), or the
+  whole trash to empty, each asked first. Folders in it go when the trash is emptied, or on
+  Drive's site. The other services' trash opens on their own site, as rclone can't reach it.
 - **Kept folders** (new since 0.1.0): a folder's menu keeps it in an account, Google Drive for
   instance: a copy goes there at once, then what's new or changed every 15 minutes, through a
   timer of your own systemd, so it goes on while toca is closed. What's deleted on the computer

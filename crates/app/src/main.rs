@@ -6,6 +6,7 @@ mod bookmark_watch;
 mod browser;
 mod clipboard;
 mod cloud_mounts;
+mod cloud_trash;
 mod context_menu;
 mod desktop_watch;
 mod dev_tools;
@@ -97,6 +98,7 @@ fn main() -> ExitCode {
         context_menu::bind_keys(cx);
         shortcuts::bind_keys(cx);
         add_account::bind_keys(cx);
+        cloud_trash::bind_keys(cx);
         settings_page::bind_keys(cx);
         bind_question_keys(cx);
         bind_properties_keys(cx);

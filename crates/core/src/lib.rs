@@ -5,6 +5,7 @@
 pub mod address;
 pub mod chooser;
 pub mod cloud;
+pub mod cloud_trash;
 pub mod drives;
 pub mod facts;
 pub mod fmt;

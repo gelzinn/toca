@@ -40,7 +40,7 @@ window, it moves to the core.
 | `main.rs` | Starting up: the window, the chooser or the portal service; the key bindings |
 | `workspace/` | The window: the sidebar, the tabs, the preview pane, the settings page, the chooser's bar, mounting and unmounting drives |
 | `browser/` | One folder view, one per tab: the toolbar, the list in its three views, selection, menus, drag and drop, search, properties |
-| `settings_page.rs`, `shortcuts.rs`, `add_account.rs` | The settings page, with the cloud accounts; the F1 sheet; the sheet adding an account or signing one in again |
+| `settings_page.rs`, `shortcuts.rs`, `add_account.rs`, `cloud_trash.rs` | The settings page, with the cloud accounts; the F1 sheet; the sheet adding an account or signing one in again; the sheet showing an account's trash |
 | `text_input.rs`, `context_menu.rs`, `scrollbar.rs` | Widgets used across the window |
 | `file_ops.rs`, `clipboard.rs` | Changes on disk shared by every tab: copies and moves, the undo list, the clipboard |
 | `prefs.rs`, `layout.rs`, `theme.rs` | Settings, layout and theme as GPUI globals: a change shows in every tab |
@@ -61,7 +61,7 @@ window, it moves to the core.
 | `places`, `drives`, `mounts` | The sidebar's places and bookmarks, the drives, and the mount table |
 | `thumbnails`, `preview`, `facts` | Thumbnails in the shared cache, what the preview and the properties show |
 | `git`, `launch`, `chooser`, `shown` | Git's state, handing files to other programs, the portal's requests, and what other programs ask to be shown |
-| `cloud`, `sign_in` | Cloud accounts through rclone: which it has, what each may do, whether its sign-in works, and mounting each as a drive; adding one, or signing it in again, through rclone's questions |
+| `cloud`, `sign_in`, `cloud_trash` | Cloud accounts through rclone: which it has, what each may do, whether its sign-in works, and mounting each as a drive; adding one, or signing it in again, through rclone's questions; what an account's trash holds, and deleting from it for good |
 | `keep` | Folders kept in a cloud account: the list, the user's systemd timer for each, and the runs (`toca --keep`) that copy what's new |
 | `address`, `fmt` | Paths as the address bar shows them, and sizes and dates in words |
 | `settings`, `layout`, `sidebar`, `theme`, `store` | What's remembered, the Omarchy theme, and where it's all kept |
