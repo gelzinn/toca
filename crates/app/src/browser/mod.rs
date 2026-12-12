@@ -215,6 +215,11 @@ pub struct Browser {
     focus: FocusHandle,
     dir: PathBuf,
     entries: Arc<Vec<Entry>>,
+    /// The folder `entries` were read from: `dir` changes as soon as another folder is asked
+    /// for, these once it's read.
+    listed: PathBuf,
+    /// Takes the last folder's files out of the list when the next folder is slow to read.
+    _unlist: Option<Task<()>>,
     /// Indices into `entries` that are shown: hidden files are filtered here, not re-read.
     visible: Vec<usize>,
     /// Index into `visible`.
@@ -310,6 +315,8 @@ impl Browser {
             focus: cx.focus_handle(),
             dir: dir.clone(),
             entries: Arc::default(),
+            listed: PathBuf::new(),
+            _unlist: None,
             visible: Vec::new(),
             selected: None,
             sorted_with: layout::saved(cx).sort,

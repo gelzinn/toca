@@ -6,6 +6,9 @@ use super::*;
 /// enough.
 pub(super) const WATCH_DEBOUNCE: Duration = Duration::from_millis(150);
 
+/// How long the last folder's files stay in the list while the next is read.
+const UNLIST_AFTER: Duration = Duration::from_millis(150);
+
 impl Browser {
     pub(super) fn location(&self) -> Location {
         if self.computer.is_some() { Location::Computer } else { Location::Folder(self.dir.clone()) }
@@ -147,6 +150,21 @@ impl Browser {
         let sort = layout::saved(cx).sort;
         self.loading = true;
         cx.notify();
+        // Another folder: the last one's files stay a moment, so a folder read at once doesn't
+        // flash an empty list, and then go, so one slow to read, as a cloud account's, isn't
+        // shown with them, nor are they there to be opened or deleted from it.
+        self._unlist = (self.listed != dir).then(|| {
+            let target = dir.clone();
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(UNLIST_AFTER).await;
+                this.update(cx, |this, cx| {
+                    if this.loading && this.dir == target && this.listed != target {
+                        this.unlist(cx);
+                    }
+                })
+                .ok();
+            })
+        });
         let read = cx.background_spawn({
             let dir = dir.clone();
             let mimes = self.mimes.clone();
@@ -176,6 +194,8 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         let watched = self._watch.as_ref().is_some_and(|(watched, ..)| *watched == dir);
+        self.listed = dir.clone();
+        self._unlist = None;
         self.dir = dir;
         self.loading = false;
         self.in_cloud = toca_core::cloud::holds(&self.dir);
@@ -207,6 +227,18 @@ impl Browser {
         }
         self.refresh_git(cx);
         self.count_folders(cx);
+        cx.notify();
+    }
+
+    /// Empties the list of the folder left, while the next is still being read.
+    fn unlist(&mut self, cx: &mut Context<Self>) {
+        self.entries = Arc::default();
+        self.listed = PathBuf::new();
+        self.error = None;
+        self.chosen.clear();
+        self.git = None;
+        self.git_states.clear();
+        self.refilter(Focus::First);
         cx.notify();
     }
 
