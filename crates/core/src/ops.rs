@@ -550,6 +550,51 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "needs a real rclone mount: scripts/fuse-check"]
+    fn changes_files_in_a_fuse_mount() {
+        let Some(mount) = std::env::var_os("TOCA_FUSE_DIR").map(PathBuf::from) else {
+            panic!("TOCA_FUSE_DIR names the mount: run scripts/fuse-check");
+        };
+        let home = tempfile::tempdir().unwrap();
+        let trash = Trash::at(&home.path().join("Trash"));
+
+        let made = new_folder(&mount, "Fotos").unwrap();
+        fs::write(made.join("praia.jpg"), "pixels").unwrap();
+        assert!(new_folder(&mount, "Fotos").is_err(), "a second folder of the same name");
+        let renamed = rename(&made, "Fotos de 2024").unwrap();
+        assert!(renamed.join("praia.jpg").exists() && !made.exists());
+        new_folder(&mount, "Outra").unwrap();
+        assert_eq!(
+            rename(&mount.join("Outra"), "Fotos de 2024").unwrap_err().to_string(),
+            "Something with that name is already here"
+        );
+
+        let archive = new_folder(&mount, "Arquivo").unwrap();
+        let (done, error) = run(Mode::Move, std::slice::from_ref(&renamed), &archive, &trash);
+        assert!(error.is_none(), "{error:?}");
+        assert_eq!(done.placed.len(), 1);
+        assert_eq!(fs::read_to_string(archive.join("Fotos de 2024/praia.jpg")).unwrap(), "pixels");
+
+        let local = home.path().join("notas.txt");
+        fs::write(&local, "lembrar").unwrap();
+        let (_, error) = run(Mode::Copy, std::slice::from_ref(&local), &archive, &trash);
+        assert!(error.is_none(), "{error:?}");
+        assert_eq!(fs::read_to_string(archive.join("notas.txt")).unwrap(), "lembrar");
+
+        // An alias keeps nothing deleted: the trash says so rather than make one in the mount.
+        let refused = Trash::for_path(&archive.join("notas.txt"), &trash).err().expect("no trash in an alias");
+        assert!(refused.to_string().contains("Shift+Delete"), "{refused}");
+        trash::delete_forever(&archive).unwrap();
+        assert!(!archive.exists());
+        assert!(
+            fs::read_dir(&mount)
+                .unwrap()
+                .flatten()
+                .all(|entry| !entry.file_name().to_string_lossy().starts_with(".Trash"))
+        );
+    }
+
+    #[test]
     fn a_move_within_a_drive_has_nothing_to_count() {
         let root = tempfile::tempdir().unwrap();
         let trash = Trash::at(&root.path().join("Trash"));

@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Runs toca's changes to files (new folder, rename, move, copy, delete, the trash) against a
+# real rclone mount through FUSE, as a cloud account is mounted. scripts/look's accounts are
+# plain folders, which answer as FUSE doesn't.
+#
+#   scripts/fuse-check
+#
+# The account is an `alias` of a temporary folder, in a config of its own: nothing reaches the
+# user's rclone config, accounts or mounts, and the mount is taken out again at the end.
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+work=$(mktemp -d "${TMPDIR:-/tmp}/toca-fuse-XXXXXX")
+mount=$work/mount
+mkdir -p "$work/remote" "$mount" "$work/cache"
+export RCLONE_CONFIG=$work/rclone.conf
+printf '[alvo]\ntype = alias\nremote = %s\n' "$work/remote" >"$RCLONE_CONFIG"
+
+mounted() { grep -qF " $mount " /proc/self/mountinfo; }
+finish() {
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    mounted || break
+    fusermount3 -u "$mount" 2>/dev/null || sleep 0.5
+  done
+  if mounted; then
+    echo "fuse-check: $mount is still mounted; take it out with: fusermount3 -u '$mount'" >&2
+  else
+    rm -rf "$work"
+  fi
+}
+trap finish EXIT
+
+rclone mount alvo: "$mount" --daemon --vfs-cache-mode full --cache-dir "$work/cache" \
+  --devname alvo: --dir-cache-time 1000h --log-file "$work/rclone.log"
+for _ in $(seq 50); do
+  mounted && break
+  sleep 0.1
+done
+mounted || { echo "fuse-check: rclone didn't mount; its log:" >&2; cat "$work/rclone.log" >&2; exit 1; }
+
+cd "$root"
+TOCA_FUSE_DIR=$mount cargo test -q -p toca-core -- --ignored --test-threads 1 in_a_fuse_mount
