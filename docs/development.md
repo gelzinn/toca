@@ -1,0 +1,50 @@
+# Working on toca
+
+## Build and run
+
+You need Rust 1.100 or later and a Wayland session; on Omarchy everything else is there.
+
+```sh
+cargo run -- ~/Pictures     # a window on a folder
+cargo test                  # the core's tests, and the app's few
+cargo fmt                   # before every commit; the tree is kept formatted
+scripts/install             # a release build in ~/.local/bin, with its launcher entry
+```
+
+## Seeing a change without opening it on your screen
+
+`scripts/fixture` builds a made-up project in `target/fixture`: pictures, a video, a PDF, and
+a git repository with changes. `scripts/look` starts the app on a private headless sway and
+screenshots it, so nothing opens on your desktop, and drives it with keys and a virtual
+mouse first:
+
+```sh
+scripts/fixture
+scripts/look -k "Down Down F2 :new-name Return" -- target/fixture/projeto
+scripts/look -k "@300,447 rclick" -o target/menu.png -- target/fixture/projeto
+scripts/look -c -k "ctrl+comma" -- target/fixture/projeto
+```
+
+- A word in `-k` is a key (`Down`, `Return`), `ctrl+h` holds a modifier, and `:text` types.
+- `@X,Y` moves the mouse; `click`, `rclick`, `dclick`, `press` and `release` use it there.
+- `-c` reads a made-up config, with made-up bookmarks, instead of yours: use it for anything
+  that changes settings, and for screenshots to share. Delete
+  `target/fixture/config/toca/settings` afterwards.
+- What the app deletes goes to `target/look-data/Trash`. The terminal, the editors and
+  `xdg-open` are stand-ins that only log their arguments to `target/look-launched.log`.
+- The window's layout is kept in `target/look-state`; delete `target/look-state/toca/layout`
+  after a test that changes the view.
+
+`scripts/portal-check` tests the file chooser from end to end: it starts `toca --portal` on a
+private D-Bus and sway, asks it for open and save dialogs as the portal would, types into the
+windows that open, and checks every answer. Run it after a change to the list, the toolbar or
+the chooser.
+
+## Conventions
+
+- Commits follow [Conventional Commits](https://www.conventionalcommits.org), one change each.
+- Logic that needs no window goes in `crates/core`, with tests beside it
+  (see [architecture](architecture.md)).
+- Comments say why, in full sentences. A module starts with a line on what it's for.
+- Nothing runs on the window's thread that can wait on the disk.
+- toca never overwrites or deletes without the trash or a question first.

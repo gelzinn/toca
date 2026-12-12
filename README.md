@@ -5,13 +5,30 @@ sidebar of places, driven from the keyboard, following the desktop's theme as it
 
 ![toca showing a project folder, with a photo selected and its preview](docs/screenshot.png)
 
+## What it does
+
+### Finding your way
+
+- **An address bar.** Each step of the path is a button; a click anywhere else in the bar
+  turns it into the full path, selected, to copy or to replace with where to go (`~`, `..`
+  and paths of files work too).
+- **Fast search.** The glass beside the address bar, `/` or Ctrl+F turns the bar into a search
+  that finds files by name anywhere below the open folder as you type, skipping what git
+  ignores until Ctrl+H asks for everything.
 - **Tabs.** Ctrl+Enter or a middle click opens a folder in a tab behind the one you're in.
-- **Thumbnails and preview.** Pictures, videos and PDFs show thumbnails, shared with other
-  file managers through the freedesktop cache. A pane beside the list previews the selection
-  (the picture, the start of a text file, what a folder holds), in a sidebar on the right that
-  mirrors the places on the left. It starts closed: Space or its button in the toolbar opens
-  it, for every tab of the window. Both sidebars resize by dragging their inner
-  edge and keep their widths; a double-click on the edge puts one back as it was.
+- **Bookmarks.** Ctrl+D, the right-click menu, or a folder dragged onto the sidebar puts it
+  in Bookmarks, and the menu takes it out again. They're GTK's bookmarks,
+  so other file managers and the desktop's file choosers list them too, and the sidebar
+  follows a change made in any of them. A right click on a place opens it in a new tab,
+  copies its path, removes a bookmark or hides a folder from Places, and one on the Places
+  heading brings a hidden folder back. A place dragged onto another in its section takes its
+  spot.
+- **Computer.** Every drive, with how full it is, as one view; mounted ones show up and go
+  away as they're plugged in and out. Tiles at first, a list, or a table with the label,
+  format, space used and free, size and where it's mounted, kept apart from the folders' view.
+
+### Seeing what's there
+
 - **Three views.** Details is a table whose headings sort, List is the same table with larger
   icons and each file's kind under its name, and Grid lays out large thumbnails. Beside the
   name, the options button picks the columns: the extension, the type (image, video,
@@ -21,6 +38,20 @@ sidebar of places, driven from the keyboard, following the desktop's theme as it
   views. Folders and files are ordered together, so the newest file comes first by date; by
   type or extension, folders come first. The window keeps the view, the columns, the icon size
   and the order for next time.
+- **Thumbnails and preview.** Pictures, videos and PDFs show thumbnails, shared with other
+  file managers through the freedesktop cache. A pane beside the list previews the selection
+  (the picture, the start of a text file, what a folder holds), in a sidebar on the right that
+  mirrors the places on the left. It starts closed: Space or its button in the toolbar opens
+  it, for every tab of the window. Both sidebars resize by dragging their inner
+  edge and keep their widths; a double-click on the edge puts one back as it was.
+- **Properties.** Ctrl+I, or Properties at the foot of the right-click menu, shows what's
+  selected, or the folder open when nothing is: its kind, where it is, its size (a folder's
+  counted through every folder inside, starting from the size remembered), what it holds right
+  inside, when it was changed, made and last opened, its permissions, owner and group, and where
+  a link points. Several at once show how many and their size together.
+
+### Working with files
+
 - **Several at once.** Ctrl and a click adds a file to the selection or takes it out, Shift and
   a click or an arrow selects everything from the last one clicked, a drag from the list's
   empty space draws a box that selects what it touches, adding to the selection with Ctrl,
@@ -32,35 +63,6 @@ sidebar of places, driven from the keyboard, following the desktop's theme as it
   button: the folder is outlined while they're over it, and they move there, or are copied
   with Ctrl held as they're let go. Ctrl+Z puts them back. The address bar's steps drag their
   folders too, all but home and the root, and a tab inside a folder that moves follows it.
-- **An address bar.** Each step of the path is a button; a click anywhere else in the bar
-  turns it into the full path, selected, to copy or to replace with where to go (`~`, `..`
-  and paths of files work too).
-- **Fast search.** The glass beside the address bar, `/` or Ctrl+F turns the bar into a search
-  that finds files by name anywhere below the open folder as you type, skipping what git
-  ignores until Ctrl+H asks for everything.
-- **Computer.** Every drive, with how full it is, as one view; mounted ones show up and go
-  away as they're plugged in and out. Tiles at first, a list, or a table with the label,
-  format, space used and free, size and where it's mounted, kept apart from the folders' view.
-- **For developers.** Open a terminal or an editor (Cursor, Zed, VS Code, or Omarchy's own)
-  on a folder, copy paths, and see git's state for every file and the branch in the toolbar.
-- **Bookmarks.** Ctrl+D, the right-click menu, or a folder dragged onto the sidebar puts it
-  in Bookmarks, and the menu takes it out again. They're GTK's bookmarks,
-  so other file managers and the desktop's file choosers list them too, and the sidebar
-  follows a change made in any of them. A right click on a place opens it in a new tab,
-  copies its path, removes a bookmark or hides a folder from Places, and one on the Places
-  heading brings a hidden folder back. A place dragged onto another in its section takes its
-  spot.
-- **Settings.** A click on the gear at the foot of the sidebar, or Ctrl+, opens them as a page
-  in place of the tabs (Esc, the arrow back or a place in the sidebar leave it); holding the
-  gear down opens a menu of them instead. They turn on what costs more work: folder sizes, counted through every folder inside in the background, all folders at once, and
-  remembered, so a folder shows its last size the moment it's listed while it's counted again
-  (off until asked for), and git's state for files. What was counted is kept even when you
-  leave before the count ends, and on a spinning disk the small folders come in first.
-- **Properties.** Ctrl+I, or Properties at the foot of the right-click menu, shows what's
-  selected, or the folder open when nothing is: its kind, where it is, its size (a folder's
-  counted through every folder inside, starting from the size remembered), what it holds right
-  inside, when it was changed, made and last opened, its permissions, owner and group, and where
-  a link points. Several at once show how many and their size together.
 - **Careful with files.** Deleting goes to the trash other file managers restore from; only
   Delete inside the trash, or Shift+Delete, deletes for good, and both ask first, except
   Shift+Delete in the trash, which is the answer already. A copy never replaces a file, a
@@ -69,6 +71,9 @@ sidebar of places, driven from the keyboard, following the desktop's theme as it
 - **Copies other programs paste.** Ctrl+C and Ctrl+X put the files themselves on the
   clipboard: another file manager pastes them, a browser or a chat attaches them, and a picture
   on its own pastes as the picture. Ctrl+Shift+C copies the paths as text.
+
+### Fitting in
+
 - **The desktop's open and save dialogs.** Through xdg-desktop-portal, toca can be the dialog
   every program opens to pick a file or choose where to save one: the same folder view and
   sidebar, showing only what the program can take, with its file types to choose between. In
@@ -78,8 +83,17 @@ sidebar of places, driven from the keyboard, following the desktop's theme as it
   is. When a program takes several files, Ctrl and Shift with a click or an arrow, or Ctrl+A,
   pick more than one; the options a program adds, such as "Open read-only", sit above the
   buttons. If toca's dialog can't open, the request goes on to Folio's, or else GTK's.
+- **For developers.** Open a terminal or an editor (Cursor, Zed, VS Code, or Omarchy's own)
+  on a folder, copy paths, and see git's state for every file and the branch in the toolbar.
+- **Settings.** A click on the gear at the foot of the sidebar, or Ctrl+, opens them as a page
+  in place of the tabs (Esc, the arrow back or a place in the sidebar leave it); holding the
+  gear down opens a menu of them instead. They turn on what costs more work: folder sizes,
+  counted through every folder inside in the background, all folders at once, and remembered,
+  so a folder shows its last size the moment it's listed while it's counted again (off until
+  asked for), and git's state for files. What was counted is kept even when you leave before
+  the count ends, and on a spinning disk the small folders come in first.
 
-## Shortcuts
+## Keys
 
 `?` or F1 shows them all in the window.
 
@@ -122,9 +136,21 @@ sidebar of places, driven from the keyboard, following the desktop's theme as it
 | Ctrl+Shift+C | Copy the path, or a line for each selected |
 | Ctrl+Q | Quit |
 
+In a text field (renaming, the address bar, search):
+
+| Keys | |
+| --- | --- |
+| Ctrl+Left, Ctrl+Right | A word back or forward; dots, dashes and underscores are between words |
+| Ctrl+Shift+Left, Ctrl+Shift+Right | Select a word back or forward |
+| Shift+Home, Shift+End | Select to the start or the end |
+| Ctrl+Backspace, Ctrl+Delete | Delete the word before or after |
+| Ctrl+A, Ctrl+X, Ctrl+C, Ctrl+V | Select all, cut, copy, paste |
+
 ## Install
 
-toca needs Rust 1.100 or later and a Wayland session.
+toca needs Rust 1.100 or later to build, and a Wayland session to run. It draws in
+Omarchy's font, whose Nerd Font glyphs are its icons; outside Omarchy it needs JetBrainsMono
+Nerd Font installed.
 
 ```sh
 scripts/install
@@ -155,31 +181,15 @@ draw their own dialogs, rather than asking the portal, aren't affected.
 
 `scripts/install --remove` takes it out again.
 
+## What toca keeps
+
+Its settings in `~/.config/toca`, and the window's layout and the folder sizes it counted in
+`~/.local/state/toca`. Bookmarks, thumbnails and the trash are the ones every Linux file
+manager shares, so nothing is lost moving between them. [docs/architecture.md](docs/architecture.md)
+lists each file.
+
 ## Working on it
 
-```sh
-cargo test            # the core: listing, search, drives, thumbnails, git, trash, file operations
-cargo run -- ~/Pictures
-```
-
-`scripts/fixture` builds a made-up project in `target/fixture`, with pictures, a video, a PDF
-and a git repository with changes. `scripts/look` screenshots the window on a private headless
-sway, so nothing opens on your screen, and drives it with keys and a virtual mouse:
-
-```sh
-scripts/fixture
-scripts/look -k "Down Down F2 :new-name Return" -- target/fixture/projeto
-scripts/look -k "@300,447 rclick" -o target/menu.png -- target/fixture/projeto
-```
-
-Anything it deletes goes to `target/look-data/Trash`, and the terminal and editors it would
-open are stand-ins that only log their arguments. `-c` swaps your bookmarks for made-up ones,
-for screenshots to share.
-
-`scripts/portal-check` checks the file chooser end to end: it starts `toca --portal` on a
-private D-Bus and sway, asks it for open and save dialogs as the portal would, types into the
-windows that open, and checks each answer.
-
-The code is two crates: `crates/core` (the `toca-core` package) does the work and is tested
-without a window, and `crates/app` (the `toca` package and program) is the window, built on
-[GPUI](https://www.gpui.rs).
+[docs/development.md](docs/development.md) has how to build, test and see a change without
+opening it on your screen, and [docs/architecture.md](docs/architecture.md) how the code is
+laid out.

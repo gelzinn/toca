@@ -1,3 +1,6 @@
+//! toca: a file manager window, the file chooser a program asks the desktop for, or the
+//! service that opens those choosers for xdg-desktop-portal, depending on how it's started.
+
 mod bookmark_watch;
 mod browser;
 mod clipboard;
