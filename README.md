@@ -207,7 +207,8 @@ tabs; holding the gear down opens a quick menu of them instead.
   restored from it; an account whose service keeps nothing deleted takes Shift+Delete instead.
   A file opened there is brought down first, with how far that's got in the status bar and
   Esc to stop it: all of it, or for a video or a song only its start and end, enough for the
-  player to begin.
+  player to begin. Google's own documents, Docs, Sheets and Slides, which the mount may give as
+  empty files, come down whole as a copy that opens instead.
   An account signed in again with leave to change files, or only to see them, is mounted again
   to match.
   An account in trouble, one that stopped answering or that the service is turning away, gets

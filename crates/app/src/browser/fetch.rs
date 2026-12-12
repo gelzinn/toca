@@ -72,7 +72,10 @@ impl Browser {
         let (name, service) = (fetch.name, fetch.service);
         match fetched {
             Ok(true) => {
-                if let Err(error) = launch::open(path) {
+                if std::fs::metadata(path).is_ok_and(|meta| meta.len() == 0) {
+                    return self.copy_document(path.to_path_buf(), name, service, cx);
+                }
+                if let Err(error) = self.open_file(path) {
                     self.flash(format!("Couldn't open {name}: {error}"), cx);
                 }
             }
@@ -80,6 +83,37 @@ impl Browser {
             Err(error) => self.flash(format!("Couldn't download {name} from {service}: {error}"), cx),
         }
         cx.notify();
+    }
+
+    /// A file that came down empty: Google's own documents, Docs, Sheets and Slides, have no
+    /// size until Drive makes them into files, and rclone's mount may give them as empty ones.
+    /// One is brought down whole by rclone and opened from the copy; a file that's empty in the
+    /// account too opens as it is.
+    fn copy_document(&mut self, path: PathBuf, name: String, service: String, cx: &mut Context<Self>) {
+        self.flash(format!("Bringing down {name} from {service}…"), cx);
+        let copying = path.clone();
+        let work = cx.background_spawn(async move { cloud::copy_document(&copying) });
+        cx.spawn(async move |this, cx| {
+            let copied = work.await;
+            this.update(cx, |this, cx| {
+                let said = match copied {
+                    Ok(Some(copy)) => match this.open_file(&copy) {
+                        Ok(()) => {
+                            format!("Opened a copy of {name} from {service}: changes to it stay on this computer")
+                        }
+                        Err(error) => format!("Couldn't open {name}: {error}"),
+                    },
+                    Ok(None) => match this.open_file(&path) {
+                        Ok(()) => return,
+                        Err(error) => format!("Couldn't open {name}: {error}"),
+                    },
+                    Err(error) => format!("Couldn't bring down {name} from {service}: {error}"),
+                };
+                this.flash(said, cx);
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// The status bar's line for a download going on, and how far it's got, when the file's

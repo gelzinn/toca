@@ -14,6 +14,34 @@ pub fn open(path: &Path) -> io::Result<()> {
     spawn_detached(Command::new("xdg-open").arg(path))
 }
 
+/// Opens the file at `path` in the program the desktop opens its type with: the first of
+/// `kinds`, the type its name gives and then the broader ones it's a kind of, that
+/// mimeapps.list names a program for, started from that program's desktop entry by
+/// gtk-launch. xdg-open would read the type from what's in the file instead, and finding no
+/// program for it, as for a file that came down empty from a cloud account, hands the file
+/// to a web browser, which downloads it rather than show it: a type with no program is an
+/// error here. xdg-open is left the files of no known type.
+pub fn open_as(path: &Path, kinds: &[String]) -> io::Result<()> {
+    let Some(first) = kinds.first() else { return open(path) };
+    if !on_path("gtk-launch") {
+        return open(path);
+    }
+    match kinds.iter().find_map(|kind| default_program(kind)) {
+        Some(program) => spawn_detached(Command::new("gtk-launch").arg(program).arg(path)),
+        None => {
+            let named = crate::mime::describe(first).unwrap_or_else(|| first.clone());
+            Err(io::Error::other(format!("no program is set to open {named} files")))
+        }
+    }
+}
+
+/// The desktop entry of the program mimeapps.list opens `kind` with.
+fn default_program(kind: &str) -> Option<String> {
+    let output = Command::new("xdg-mime").args(["query", "default", kind]).stderr(Stdio::null()).output().ok()?;
+    let program = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (output.status.success() && program.ends_with(".desktop")).then_some(program)
+}
+
 /// Starts toca itself on `path`, a folder or a file to select in its folder, in a window of its
 /// own, handing on the activation token the asking program gave, so the window comes to the front.
 pub fn open_in_toca(path: &Path, token: &str) -> io::Result<()> {

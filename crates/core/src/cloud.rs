@@ -330,6 +330,38 @@ pub fn parts_to_fetch(size: u64, played: bool) -> Vec<Range<u64>> {
     }
 }
 
+/// A Google document, Docs, Sheets or Slides, at `path` in a Google Drive account's mount,
+/// brought down whole by `rclone copyto` into toca's cache. Drive makes one into a file only
+/// when it's asked for it, so its size isn't known beforehand, and rclone's mount may give it as
+/// an empty file, where a copy gets all of it. None when `path` isn't in a Drive account, or
+/// the copy is empty too.
+pub fn copy_document(path: &Path) -> io::Result<Option<PathBuf>> {
+    let Some((name, point)) = holding(path) else { return Ok(None) };
+    if account(&name).is_none_or(|remote| remote.kind != "drive") {
+        return Ok(None);
+    }
+    let Some(inside) = path.strip_prefix(&point).ok().filter(|inside| !inside.as_os_str().is_empty()) else {
+        return Ok(None);
+    };
+    let Some(source) = inside.to_str().map(|inside| format!("{name}:{inside}")) else { return Ok(None) };
+    let copy = crate::store::cache_dir().join("documents").join(&name).join(inside);
+    if let Some(dir) = copy.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut command = rclone(["copyto", source.as_str()]);
+    command.arg(&copy);
+    match run_for(&mut command, Duration::from_secs(300)) {
+        Some((true, _, _)) => Ok(std::fs::metadata(&copy).is_ok_and(|meta| meta.len() > 0).then_some(copy)),
+        Some((false, _, stderr)) => Err(io::Error::other(match classify_failure(&stderr) {
+            Status::SignedOut => "the sign-in expired: sign in again in Settings",
+            Status::Unreachable => "couldn't reach the service",
+            Status::Limited => "the service turned toca away for now",
+            _ => "rclone couldn't bring it down",
+        })),
+        None => Err(io::Error::other("rclone took too long to bring it down")),
+    }
+}
+
 /// Reads `parts` of the file at `path` through its account's mount, which has rclone bring
 /// them down into its cache, so the program it's then handed to doesn't wait on the service.
 /// `done` counts the bytes read as they come; setting `stop` stops it, with `false` back.

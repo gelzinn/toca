@@ -24,6 +24,10 @@ pub fn state_dir() -> PathBuf {
     base("XDG_STATE_HOME", ".local/state")
 }
 
+pub fn cache_dir() -> PathBuf {
+    base("XDG_CACHE_HOME", ".cache")
+}
+
 /// Writes beside the file and renames over it, so a crash mid-write leaves the old one. What's
 /// written beside is this process's own, as two windows may save the same file at once.
 pub fn replace(path: &Path, contents: impl AsRef<[u8]>) -> io::Result<()> {

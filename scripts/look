@@ -23,7 +23,7 @@
 # files out to: sway puts the two side by side, it on the left. It gets no session bus, so it
 # can't reach the user's portals or anything else of their session.
 #
-# Programs the app starts (terminal, editors, xdg-open, udisksctl, umount) are stand-ins that
+# Programs the app starts (terminal, editors, xdg-open, gtk-launch, udisksctl, umount) are stand-ins that
 # only note their arguments in target/look-launched.log, so nothing opens on the user's screen
 # and no disk is mounted or unmounted; lsblk lists made-up disks. The trash is
 # target/look-data/Trash, on the same drive as the fixture, so deleting there never reaches
@@ -127,7 +127,7 @@ done
 # never reads from their accounts through them.
 mountinfo=$run/mountinfo
 grep -v ' - fuse\.rclone ' /proc/self/mountinfo >"$mountinfo" || true
-for program in udisksctl umount; do
+for program in udisksctl umount gtk-launch; do
   printf '#!/bin/sh\necho "%s $*" >>"%s"\n' "$program" "$launched" >"$run/bin/$program"
   chmod +x "$run/bin/$program"
 done
@@ -275,6 +275,10 @@ delete)
   awk -F '\t' 'NR == FNR { gone[$0] = 1; next } !($2 in gone)' "$list" "@TRASH@" >"@TRASH@.left"
   mv "@TRASH@.left" "@TRASH@" ;;
 cleanup) [ "$2" = gdrive: ] && : >"@TRASH@" ;;
+copyto)
+  # A Google document, which the mount gives as an empty file, comes down whole.
+  for dest; do :; done
+  mkdir -p "$(dirname "$dest")" && printf '%%PDF-1.4 made by look\n' >"$dest" ;;
 lsf)
   dir="$XDG_RUNTIME_DIR/toca/cloud/Google Drive"
   [ "$2" = fotos: ] && dir="$XDG_RUNTIME_DIR/toca/cloud/OneDrive"

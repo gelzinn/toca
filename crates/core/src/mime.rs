@@ -111,6 +111,26 @@ impl MimeDb {
         false
     }
 
+    /// `mime`, then each broader type it's a kind of, nearest first, ending with plain text for
+    /// any text: what to look for a program to open it with, in that order.
+    pub fn lineage(&self, mime: &str) -> Vec<String> {
+        let mut lineage = vec![self.canonical(mime).to_string()];
+        let mut at = 0;
+        while let Some(current) = lineage.get(at).cloned() {
+            for parent in self.parents.get(&current).into_iter().flatten() {
+                let parent = self.canonical(parent).to_string();
+                if !lineage.contains(&parent) {
+                    lineage.push(parent);
+                }
+            }
+            at += 1;
+        }
+        if lineage[0].starts_with("text/") && !lineage.iter().any(|kind| kind == "text/plain") {
+            lineage.push("text/plain".into());
+        }
+        lineage
+    }
+
     /// The type of a file called `name`, trying the longest extension first, so
     /// `backup.tar.gz` is a compressed tarball and not just gzip.
     pub fn for_name(&self, name: &str) -> Option<&str> {
@@ -232,5 +252,9 @@ mod tests {
         assert!(db.is_a("image/jpeg", "image/*"));
         assert!(!db.is_a("video/mp4", "image/*"));
         assert!(db.is_a("video/mp4", "application/octet-stream"));
+        assert_eq!(db.lineage("application/x-gzip"), ["application/gzip"]);
+        assert_eq!(db.lineage("application/x-compressed-tar"), ["application/x-compressed-tar", "application/gzip"]);
+        assert_eq!(db.lineage("text/x-csrc"), ["text/x-csrc", "text/plain"]);
+        assert_eq!(db.lineage("text/x-makefile"), ["text/x-makefile", "text/plain"]);
     }
 }

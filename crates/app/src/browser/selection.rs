@@ -340,9 +340,16 @@ impl Browser {
         } else if self.in_cloud {
             // Opened from the account, the program would wait on the service, showing nothing.
             self.fetch_and_open(entry, cx);
-        } else if let Err(error) = launch::open(&entry.path) {
+        } else if let Err(error) = self.open_file(&entry.path) {
             self.flash(format!("Couldn't open {}: {error}", entry.name), cx);
         }
+    }
+
+    /// Opens the file at `path` in the program for the type its name gives, as the list shows it.
+    pub(super) fn open_file(&self, path: &Path) -> std::io::Result<()> {
+        let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+        let kinds = self.mimes.mime.for_name(&name).map(|kind| self.mimes.mime.lineage(kind)).unwrap_or_default();
+        launch::open_as(path, &kinds)
     }
 
     /// Several selected open together: each file in its program, and each folder in a tab of
@@ -355,7 +362,7 @@ impl Browser {
         for path in self.chosen.clone() {
             if path.is_dir() {
                 cx.emit(BrowserEvent::OpenInNewTab(path));
-            } else if let Err(error) = launch::open(&path) {
+            } else if let Err(error) = self.open_file(&path) {
                 let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 self.flash(format!("Couldn't open {name}: {error}"), cx);
             }
