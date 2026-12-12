@@ -202,10 +202,7 @@ impl Browser {
         self.dir = dir;
         self.loading = false;
         self.in_cloud = toca_core::cloud::holds(&self.dir);
-        self.in_drive = self.in_cloud
-            && toca_core::cloud::holding(&self.dir)
-                .and_then(|(name, _)| cloud_trash::account(&name, cx))
-                .is_some_and(|(remote, _)| remote.kind == "drive");
+        self.note_drive(cx);
         self.now = fmt::now();
         match result {
             Ok(entries) => {

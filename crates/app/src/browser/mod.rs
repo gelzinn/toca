@@ -400,7 +400,8 @@ impl Browser {
                     }
                 }),
                 cx.observe_global::<cloud_mounts::Known>(|this, cx| {
-                    let Some(computer) = &mut this.computer else { return };
+                    this.note_drive(cx);
+                    let Some(computer) = &mut this.computer else { return cx.notify() };
                     for drive in computer.drives.iter_mut().filter(|drive| drive.is_cloud()) {
                         drive.space = cloud_mounts::space(&drive.mount, cx).or(drive.space);
                     }

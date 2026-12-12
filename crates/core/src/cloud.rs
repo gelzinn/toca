@@ -397,6 +397,11 @@ fn drive_id(json: &str) -> Option<String> {
     fits.then_some(id)
 }
 
+/// Whether `path` is in a Google Drive account's mount.
+pub fn in_drive_account(path: &Path) -> bool {
+    in_drive(path).is_some()
+}
+
 /// The account's name and where `path` is in it, when it's a file in a Google Drive account's
 /// mount.
 fn in_drive(path: &Path) -> Option<(String, String)> {

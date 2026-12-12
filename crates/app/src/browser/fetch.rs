@@ -90,24 +90,30 @@ impl Browser {
     /// brought down by rclone, made into a file on the way.
     pub(super) fn download(&mut self, entry: Entry, cx: &mut Context<Self>) {
         let downloads = places::downloads();
-        if entry.size > 0 || !self.in_drive {
+        if entry.size > 0 {
             return self.transfer(Mode::Copy, vec![entry.path], downloads, cx);
         }
         let name = entry.name.clone();
-        self.flash(format!("Downloading {name} from Google Drive…"), cx);
+        let path = entry.path.clone();
         let work = cx.background_spawn(async move {
+            if !cloud::in_drive_account(&entry.path) {
+                return None;
+            }
             let to = ops::free_name(&downloads, &entry.name);
-            cloud::copy_document_to(&entry.path, &to).map(|copied| copied.then_some(to))
+            Some(cloud::copy_document_to(&entry.path, &to).map(|copied| copied.then_some(to)))
         });
+        self.flash(format!("Downloading {name}…"), cx);
         cx.spawn(async move |this, cx| {
             let copied = work.await;
             this.update(cx, |this, cx| match copied {
-                Ok(Some(to)) => {
+                // An empty file in another account is copied as any file is.
+                None => this.transfer(Mode::Copy, vec![path], places::downloads(), cx),
+                Some(Ok(Some(to))) => {
                     let kept = to.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or(name);
                     this.flash(format!("Downloaded {kept} to Downloads"), cx);
                 }
-                Ok(None) => this.flash(format!("{name} is empty in Google Drive too"), cx),
-                Err(error) => this.flash(format!("Couldn't download {name}: {error}"), cx),
+                Some(Ok(None)) => this.flash(format!("{name} is empty in Google Drive too"), cx),
+                Some(Err(error)) => this.flash(format!("Couldn't download {name}: {error}"), cx),
             })
             .ok();
         })

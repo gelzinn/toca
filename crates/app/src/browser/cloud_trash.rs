@@ -48,6 +48,17 @@ impl Browser {
     }
 }
 
+impl Browser {
+    /// Notes whether the folder is in a Google Drive account, as the accounts rclone has are
+    /// known: on opening the folder, and once they are, when toca starts in one.
+    pub(super) fn note_drive(&mut self, cx: &App) {
+        self.in_drive = self.in_cloud
+            && toca_core::cloud::holding(&self.dir)
+                .and_then(|(name, _)| account(&name, cx))
+                .is_some_and(|(remote, _)| remote.kind == "drive");
+    }
+}
+
 /// The account rclone calls `name`, with all the others.
 pub(super) fn account(name: &str, cx: &App) -> Option<(Remote, Vec<Remote>)> {
     let known = cx.try_global::<cloud_mounts::Known>()?;
