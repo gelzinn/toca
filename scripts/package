@@ -24,7 +24,7 @@ install -m755 scripts/install "$stage/install"
 install -m644 share/toca.desktop share/toca.svg share/toca.portal "$stage/share/"
 install -m644 README.md LICENSE "$stage/"
 
-# The same commit packs into the same bytes: files in order, owned by no one, dated by the commit.
+# The same build packs into the same bytes: files in order, owned by no one, dated by the commit.
 stamp=$(git log -1 --format=%ct)
 tar -C "$out" --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$stamp" -cf - "$name" |
   gzip -9n >"$out/$name.tar.gz"

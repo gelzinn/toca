@@ -53,7 +53,8 @@ gh release create v0.1.0 target/package/toca-v0.1.0-linux-x86_64.tar.gz*
 
 `scripts/package` makes `target/package/toca-v<version>-linux-<arch>.tar.gz` and its `.sha256`:
 the binary, its launcher entry, icon and portal file, `install`, the README and the license.
-The same commit always packs into the same bytes.
+Its files are in order, owned by no one and dated by the commit, so packing the same build
+again gives the same archive.
 
 ## Conventions
 
