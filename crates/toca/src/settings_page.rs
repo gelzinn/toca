@@ -122,7 +122,14 @@ impl Render for SettingsPage {
                 .child(toggle(on, &theme))
         });
         let section = |title: &'static str| {
-            div().mb_2().text_size(px(12.)).text_color(theme.muted).font_weight(gpui::FontWeight::BOLD).child(title)
+            // In line with the rows' text: their padding, past the card's border.
+            div()
+                .mb_2()
+                .pl(px(17.))
+                .text_size(px(12.))
+                .text_color(theme.muted)
+                .font_weight(gpui::FontWeight::BOLD)
+                .child(title)
         };
         div()
             .key_context("Settings Overlay")
@@ -137,29 +144,30 @@ impl Render for SettingsPage {
             .bg(theme.bg)
             .child(
                 div()
+                    // The same height, padding and back button as a folder's toolbar, so going
+                    // back is where it always is.
                     .h(px(44.))
                     .flex_shrink_0()
-                    .px_3()
+                    .px_2()
                     .flex()
                     .items_center()
-                    .gap_2()
-                    .border_b_1()
-                    .border_color(theme.border)
+                    .gap_1()
                     .child(
                         div()
                             .id("settings-back")
                             .size(px(28.))
                             .flex()
+                            .flex_shrink_0()
                             .items_center()
                             .justify_center()
                             .rounded(theme.small_radius())
+                            .text_color(theme.fg)
                             .cursor_pointer()
-                            .text_color(theme.muted)
-                            .hover(|s| s.bg(theme.hover).text_color(theme.fg))
+                            .hover(|s| s.bg(theme.hover))
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(Closed)))
-                            .child(icons::glyph(icons::BACK, theme.text_size, &theme)),
+                            .child(icons::BACK),
                     )
-                    .child(div().font_weight(gpui::FontWeight::BOLD).child("Settings"))
+                    .child(div().ml_2().font_weight(gpui::FontWeight::BOLD).child("Settings"))
                     .child(div().flex_1())
                     .child(div().text_size(px(12.)).text_color(theme.muted).child("Esc to go back")),
             )
