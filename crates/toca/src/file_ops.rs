@@ -54,6 +54,7 @@ pub fn init(cx: &mut App) {
     let ops = cx.new(|_| FileOps {
         clipboard: None,
         copies: Arc::default(),
+        offering: None,
         undo: Vec::new(),
         job: None,
         notice: None,
@@ -98,6 +99,9 @@ pub struct FileOps {
     /// Counts the cuts and copies, so one still being put on the clipboard gives way to a
     /// later one.
     copies: Arc<AtomicU64>,
+    /// The cut or copy still on its way to the desktop's clipboard, which holds what was
+    /// before it until then: a paste meanwhile goes by toca's own.
+    offering: Option<u64>,
     undo: Vec<Undo>,
     pub job: Option<Job>,
     /// The latest outcome, for the status bar of whichever tab is showing.
@@ -178,11 +182,19 @@ impl FileOps {
             }
             clipboard::offer(forms)
         });
-        cx.spawn(async move |_, cx| {
-            if let Err(error) = offered.await {
-                log::warn!("couldn't put the files on the clipboard, only their paths: {error}");
-                cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(text)));
-            }
+        self.offering = Some(copy);
+        cx.spawn(async move |this, cx| {
+            let result = offered.await;
+            this.update(cx, |this, cx| {
+                if let Err(error) = result {
+                    log::warn!("couldn't put the files on the clipboard, only their paths: {error}");
+                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                }
+                if this.offering == Some(copy) {
+                    this.offering = None;
+                }
+            })
+            .ok();
         })
         .detach();
         let text = paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join("\n");
@@ -199,7 +211,9 @@ impl FileOps {
             self.tell("Wait for the current copy to finish, or stop it", cx);
             return;
         }
-        let system = cx.read_from_clipboard().and_then(|item| item.text());
+        // While a cut or copy is still on its way there, the desktop's clipboard holds what was
+        // before it, which mustn't be pasted in its place.
+        let system = if self.offering.is_some() { None } else { cx.read_from_clipboard().and_then(|item| item.text()) };
         let (mode, sources) = match (&self.clipboard, system) {
             (Some(clip), Some(text)) if text == clip.text => (clip.mode, clip.paths.clone()),
             (Some(clip), None) => (clip.mode, clip.paths.clone()),
