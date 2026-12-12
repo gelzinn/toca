@@ -17,34 +17,62 @@ pub fn open(path: &Path) -> io::Result<()> {
 /// Opens the user's terminal in `dir`: the one xdg-terminal-exec picks, which is where Omarchy
 /// sets it.
 pub fn open_terminal(dir: &Path) -> io::Result<()> {
+    run_in_terminal(dir, &[])
+}
+
+/// Opens the user's terminal in `dir` running `command`, for what needs a person at a prompt,
+/// like signing in to an account. The window stays when the command ends, until Enter, so what
+/// it said last can be read. An empty `command` opens the shell.
+pub fn run_in_terminal(dir: &Path, command: &[&OsStr]) -> io::Result<()> {
     let terminal = Command::new("xdg-terminal-exec").arg("--print-id").stderr(Stdio::null()).output();
     let id = terminal.ok().map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string());
-    match ghostty_window(id.as_deref(), dir) {
-        Some(window) => spawn_or_else(window, terminal_command(dir)),
-        None => spawn_detached(&mut terminal_command(dir)),
+    let held = held(command);
+    match ghostty_window(id.as_deref(), dir, &held) {
+        Some(window) => spawn_or_else(window, terminal_command(dir, &held)),
+        None => spawn_detached(&mut terminal_command(dir, &held)),
     }
+}
+
+/// `command` run by a shell that waits for Enter after it, its words passed as they are, never
+/// read as shell.
+fn held(command: &[&OsStr]) -> Vec<OsString> {
+    if command.is_empty() {
+        return Vec::new();
+    }
+    let hold = r#""$@"; printf '\n%s' 'Press Enter to close.'; read -r _"#;
+    ["sh", "-c", hold, "sh"]
+        .into_iter()
+        .map(OsString::from)
+        .chain(command.iter().map(|word| word.to_os_string()))
+        .collect()
 }
 
 /// The terminal xdg-terminal-exec picks, in `dir`. Terminals that take no folder start where
 /// they're started.
-fn terminal_command(dir: &Path) -> Command {
-    let mut command = Command::new("xdg-terminal-exec");
-    command.arg(with_path("--dir=", dir)).current_dir(dir);
-    command
+fn terminal_command(dir: &Path, command: &[OsString]) -> Command {
+    let mut terminal = Command::new("xdg-terminal-exec");
+    terminal.arg(with_path("--dir=", dir)).current_dir(dir);
+    if !command.is_empty() {
+        terminal.arg("--").args(command);
+    }
+    terminal
 }
 
 /// A window in `dir` of the Ghostty already running, when the desktop entry `id` is Ghostty's.
 /// Ghostty keeps one instance for all its windows, and a window asked for on its command line,
 /// as xdg-terminal-exec asks for one, opens where the instance started, whatever folder it's
 /// given: only its own `+new-window` takes the folder along.
-fn ghostty_window(id: Option<&str>, dir: &Path) -> Option<Command> {
+fn ghostty_window(id: Option<&str>, dir: &Path, command: &[OsString]) -> Option<Command> {
     let entry = id.and_then(|id| id.split(':').next())?;
     if !entry.ends_with("ghostty.desktop") {
         return None;
     }
-    let mut command = Command::new("ghostty");
-    command.arg("+new-window").arg(with_path("--working-directory=", dir)).current_dir(dir);
-    Some(command)
+    let mut window = Command::new("ghostty");
+    window.arg("+new-window").arg(with_path("--working-directory=", dir)).current_dir(dir);
+    if !command.is_empty() {
+        window.arg("-e").args(command);
+    }
+    Some(window)
 }
 
 fn with_path(flag: &str, path: &Path) -> OsString {
@@ -100,6 +128,11 @@ fn editors_in(path: &OsStr) -> Vec<Editor> {
 }
 
 /// The first executable called `name` in the directories of `path`.
+/// Whether a program called `name` is on the PATH.
+pub fn on_path(name: &str) -> bool {
+    which_in(name, &std::env::var_os("PATH").unwrap_or_default()).is_some()
+}
+
 fn which_in(name: &str, path: &OsStr) -> Option<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
     std::env::split_paths(path).map(|dir| dir.join(name)).find(|candidate| {
@@ -157,14 +190,31 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         let dir = Path::new("/home/u/My Project");
-        let ghostty = ghostty_window(Some("com.mitchellh.ghostty.desktop"), dir).unwrap();
+        let ghostty = ghostty_window(Some("com.mitchellh.ghostty.desktop"), dir, &[]).unwrap();
         assert_eq!(ghostty.get_current_dir(), Some(dir));
         assert_eq!(argv(ghostty), ["ghostty", "+new-window", "--working-directory=/home/u/My Project"]);
-        assert!(ghostty_window(Some("foot.desktop"), dir).is_none());
-        assert!(ghostty_window(None, dir).is_none());
-        let fallback = terminal_command(dir);
+        assert!(ghostty_window(Some("foot.desktop"), dir, &[]).is_none());
+        assert!(ghostty_window(None, dir, &[]).is_none());
+        let fallback = terminal_command(dir, &[]);
         assert_eq!(fallback.get_current_dir(), Some(dir));
         assert_eq!(argv(fallback), ["xdg-terminal-exec", "--dir=/home/u/My Project"]);
+    }
+
+    #[test]
+    fn a_command_runs_held_open_with_its_words_as_they_are() {
+        let argv = |command: Command| command.get_args().map(|arg| arg.to_owned()).collect::<Vec<_>>();
+        let dir = Path::new("/home/u");
+        let words = ["rclone", "config", "reconnect", "it's mine:"].map(OsStr::new);
+        let held = held(&words);
+        assert_eq!(&held[..2], ["sh", "-c"]);
+        assert_eq!(&held[3..], ["sh", "rclone", "config", "reconnect", "it's mine:"]);
+        let ghostty = argv(ghostty_window(Some("com.mitchellh.ghostty.desktop"), dir, &held).unwrap());
+        assert_eq!(ghostty[2], "-e");
+        assert_eq!(&ghostty[3..], &held[..]);
+        let fallback = argv(terminal_command(dir, &held));
+        assert_eq!(fallback[1], "--");
+        assert_eq!(&fallback[2..], &held[..]);
+        assert!(super::held(&[]).is_empty());
     }
 
     #[test]
