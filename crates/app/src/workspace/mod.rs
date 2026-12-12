@@ -113,7 +113,14 @@ impl Workspace {
         // A cloud account in trouble is marked, and the mark goes once it's fine.
         let accounts = cx.observe_global::<cloud_mounts::Known>(|_, cx| cx.notify());
         // What's going on in the background shows at the foot of the sidebar as it goes.
-        let activities = cx.observe_global::<crate::activity::Activities>(|_, cx| cx.notify());
+        let activities = cx.observe_global::<crate::activity::Activities>(|this, cx| {
+            // The last card gone, as when stopped from its button, takes the pointer's place
+            // over the stack with it: the next ones come in closed.
+            if crate::activity::shown(cx).is_empty() {
+                this.activities_open = false;
+            }
+            cx.notify();
+        });
         let mut this = Self {
             tabs: Vec::new(),
             active: 0,
