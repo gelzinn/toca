@@ -104,14 +104,15 @@ impl Browser {
                         .into()
                 },
             );
-        // While the folder, the drives or a search are still coming, a short bar runs along the
-        // edge of the list: a copy's own bar, which says how far it is, takes its place.
+        // While the folder, the drives or a search are still coming, or a job whose size isn't
+        // known goes on, a short bar runs along the edge of the list: a copy's own bar, which
+        // says how far it is, takes its place.
         let busy = match (&self.computer, self.results()) {
             (Some(computer), _) => computer.loading,
             (None, Some(search)) => search.running,
             (None, None) => self.loading,
         };
-        let sweep = ((busy && job.is_none()) || self.fetching_unsized()).then(|| {
+        let sweep = job.as_ref().map_or(busy, |(_, fraction)| fraction.is_none()).then(|| {
             let run = Animation::new(Duration::from_millis(1100)).repeat().with_easing(ease_in_out);
             div().absolute().top_0().left_0().right_0().h(px(2.)).overflow_hidden().child(
                 div().absolute().top_0().h_full().w(relative(0.25)).bg(theme.accent).with_animation(
@@ -121,8 +122,9 @@ impl Browser {
                 ),
             )
         });
-        let bar =
-            job.map(|(_, fraction)| div().absolute().top_0().left_0().h(px(2.)).w(relative(fraction)).bg(theme.accent));
+        let bar = job
+            .and_then(|(_, fraction)| fraction)
+            .map(|fraction| div().absolute().top_0().left_0().h(px(2.)).w(relative(fraction)).bg(theme.accent));
         div()
             .relative()
             .h(px(28.))

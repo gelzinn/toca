@@ -472,15 +472,17 @@ impl FileOps {
     }
 
     /// The status bar's line for the copy in progress.
-    pub fn job_line(&self) -> Option<(String, f32)> {
+    /// The status bar's line for a copy or move going on, and how far it's got, when that's
+    /// known: a move that only renames has nothing to count.
+    pub fn job_line(&self) -> Option<(String, Option<f32>)> {
         let job = self.job.as_ref()?;
         let p = &job.progress;
-        let fraction = if p.total == 0 { 0. } else { (p.done as f64 / p.total as f64).min(1.) as f32 };
-        let line = if p.total == 0 {
-            format!("{}…", job.label)
-        } else {
-            format!("{}: {} of {}", job.label, fmt::size(p.done), fmt::size(p.total))
-        };
-        Some((line, fraction))
+        Some(match p.total {
+            0 => (format!("{}…", job.label), None),
+            total => {
+                let line = format!("{}: {} of {}", job.label, fmt::size(p.done), fmt::size(total));
+                (line, Some((p.done as f64 / total as f64).min(1.) as f32))
+            }
+        })
     }
 }

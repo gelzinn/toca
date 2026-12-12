@@ -82,24 +82,19 @@ impl Browser {
         cx.notify();
     }
 
-    /// The status bar's line for a download going on, and how far it's got.
-    pub(super) fn fetch_line(&self) -> Option<(String, f32)> {
+    /// The status bar's line for a download going on, and how far it's got, when the file's
+    /// size is known.
+    pub(super) fn fetch_line(&self) -> Option<(String, Option<f32>)> {
         let fetch = self.fetching.as_ref()?;
         let done = fetch.done.load(Ordering::Relaxed);
         let what = format!("Downloading {} from {}", fetch.name, fetch.service);
         Some(match fetch.total {
-            0 => (format!("{what}: {}", fmt::size(done)), 0.),
+            0 => (format!("{what}: {}", fmt::size(done)), None),
             total => {
                 let line = format!("{what}: {} of {}", fmt::size(done), fmt::size(total));
-                (line, (done as f64 / total as f64).min(1.) as f32)
+                (line, Some((done as f64 / total as f64).min(1.) as f32))
             }
         })
-    }
-
-    /// Whether a download is going on of a file whose size isn't known, so how far it's got
-    /// can't be shown.
-    pub(super) fn fetching_unsized(&self) -> bool {
-        self.fetching.as_ref().is_some_and(|fetch| fetch.total == 0)
     }
 
     /// Stops what the status bar shows going: a download, or else a copy.
