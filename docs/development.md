@@ -40,6 +40,21 @@ private D-Bus and sway, asks it for open and save dialogs as the portal would, t
 windows that open, and checks every answer. Run it after a change to the list, the toolbar or
 the chooser.
 
+## Releasing
+
+The version is the workspace's, in the root `Cargo.toml`. From a clean tree at the commit to
+release, tag it and pack it:
+
+```sh
+git tag v0.1.0 && git push origin v0.1.0
+scripts/package
+gh release create v0.1.0 target/package/toca-v0.1.0-linux-x86_64.tar.gz*
+```
+
+`scripts/package` makes `target/package/toca-v<version>-linux-<arch>.tar.gz` and its `.sha256`:
+the binary, its launcher entry, icon and portal file, `install`, the README and the license.
+The same commit always packs into the same bytes.
+
 ## Conventions
 
 - Commits follow [Conventional Commits](https://www.conventionalcommits.org), one change each.
