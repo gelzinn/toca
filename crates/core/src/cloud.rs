@@ -620,7 +620,7 @@ fn unsupported(stderr: &str) -> bool {
 }
 
 /// What a failure comes to, from the words rclone used; the words themselves go no further.
-fn classify_failure(stderr: &str) -> Status {
+pub(crate) fn classify_failure(stderr: &str) -> Status {
     let said = stderr.to_lowercase();
     let signed_out = [
         "invalid_grant",

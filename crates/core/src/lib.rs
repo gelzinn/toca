@@ -9,6 +9,7 @@ pub mod drives;
 pub mod facts;
 pub mod fmt;
 pub mod git;
+pub mod keep;
 pub mod launch;
 pub mod layout;
 pub mod listing;

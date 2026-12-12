@@ -53,6 +53,20 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         Some(arg) if arg == "--portal" => return portal::serve(),
+        // A run of a folder kept in a cloud account, as its timer starts it.
+        Some(arg) if arg == "--keep" => {
+            let id = args.next().map(|id| id.to_string_lossy().into_owned()).unwrap_or_default();
+            return match toca_core::keep::run(&id) {
+                Ok(done) => {
+                    println!("toca: {done}");
+                    ExitCode::SUCCESS
+                }
+                Err(why) => {
+                    eprintln!("toca: {why}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
         Some(arg) if arg == "--choose" => match args.next() {
             Some(dir) => Start::Choose(PathBuf::from(dir)),
             None => {
