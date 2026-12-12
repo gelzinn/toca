@@ -41,7 +41,8 @@ sidebar of places, driven from the keyboard, following the desktop's theme as it
   so other file managers and the desktop's file choosers list them too, and the sidebar
   follows a change made in any of them. A right click on a place opens it in a new tab,
   copies its path, removes a bookmark or hides a folder from Places, and one on the Places
-  heading brings a hidden folder back.
+  heading brings a hidden folder back. A place dragged onto another in its section takes its
+  spot.
 - **Preferences.** The gear at the foot of the sidebar turns on what costs more work: folder
   sizes, counted through every folder inside in the background, all folders at once, and
   remembered, so a folder shows its last size the moment it's listed while it's counted again

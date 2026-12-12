@@ -12,7 +12,7 @@ pub(super) struct Renaming {
 impl Browser {
     /// Shows a short message in the status bar for a few seconds. Every tab shares it, like
     /// the outcome of a copy, so the latest message is the one shown.
-    pub(super) fn flash(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+    pub fn flash(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         let text = text.into();
         self.ops.update(cx, |ops, cx| ops.tell(text, cx));
     }

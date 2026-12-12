@@ -11,9 +11,15 @@ pub struct FileDrag {
 }
 
 /// What follows the pointer: the entry's name, or how many there are.
-struct DragChip {
+pub struct DragChip {
     glyph: &'static str,
     label: SharedString,
+}
+
+impl DragChip {
+    pub fn new(glyph: &'static str, label: impl Into<SharedString>) -> Self {
+        Self { glyph, label: label.into() }
+    }
 }
 
 impl Render for DragChip {

@@ -1,7 +1,9 @@
 //! The sidebar's places: the user's folders, their GTK bookmarks, and mounted drives.
 
 use std::{
+    ffi::OsStr,
     fs, io,
+    os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
 };
 
@@ -100,12 +102,12 @@ impl Arrangement {
         }
     }
 
-    /// Moves `kind` to just before `before`, or to the end.
-    pub fn move_before(&mut self, kind: PlaceKind, before: Option<PlaceKind>) {
-        let Some(from) = self.0.iter().position(|(other, _)| *other == kind) else { return };
+    /// Moves `kind` to where `target` is, which moves over to make room.
+    pub fn move_to(&mut self, kind: PlaceKind, target: PlaceKind) {
+        let position = |kind| self.0.iter().position(|(other, _)| *other == kind);
+        let (Some(from), Some(to)) = (position(kind), position(target)) else { return };
         let mut order = self.0.to_vec();
         let moved = order.remove(from);
-        let to = before.and_then(|before| order.iter().position(|(other, _)| *other == before)).unwrap_or(order.len());
         order.insert(to, moved);
         self.0.copy_from_slice(&order);
     }
@@ -171,6 +173,7 @@ pub fn load() -> Places {
 
     let mut drives = parse_mounts(&mountinfo, &user);
     drives.insert(0, Place { label: "File System".into(), path: "/".into(), kind: PlaceKind::Root });
+    arrange_drives(&mut drives, &fs::read(drives_file()).unwrap_or_default());
 
     Places { folders, bookmarks, drives }
 }
@@ -215,6 +218,58 @@ pub fn is_bookmarked(dir: &Path) -> bool {
 /// Adds `dir` at the end of the bookmarks; false when it's there already.
 pub fn add_bookmark(dir: &Path) -> io::Result<bool> {
     change_bookmarks(|text| with_bookmark(text, dir))
+}
+
+/// Moves the bookmark for `dir` to where the one for `target` is, which moves over to make
+/// room; false when either isn't there.
+pub fn move_bookmark(dir: &Path, target: &Path) -> io::Result<bool> {
+    change_bookmarks(|text| moved_bookmark(text, dir, target))
+}
+
+fn moved_bookmark(text: &str, dir: &Path, target: &Path) -> Option<String> {
+    let mut lines: Vec<&str> = text.lines().collect();
+    let position = |dir| lines.iter().position(|line| bookmark_path(line).as_deref() == Some(dir));
+    let (from, to) = (position(dir)?, position(target)?);
+    if from == to {
+        return None;
+    }
+    let line = lines.remove(from);
+    lines.insert(to, line);
+    Some(lines.iter().map(|line| format!("{line}\n")).collect())
+}
+
+/// Where the order the drives were put in is kept: a mount point a line.
+fn drives_file() -> PathBuf {
+    crate::store::state_dir().join("drives")
+}
+
+/// Puts the drives in the order kept in `order`; those it doesn't name, as a drive plugged in
+/// for the first time, come after the others as they were.
+fn arrange_drives(drives: &mut [Place], order: &[u8]) {
+    let order: Vec<&Path> = order.split(|&byte| byte == b'\n').map(|line| Path::new(OsStr::from_bytes(line))).collect();
+    drives.sort_by_key(|drive| order.iter().position(|path| *path == drive.path).unwrap_or(usize::MAX));
+}
+
+/// Moves the drive at `dir` to where the one at `target` is in `drives`, as the sidebar lists
+/// them now, and keeps the order. Drives not plugged in now keep their place after these.
+pub fn move_drive(drives: &[Place], dir: &Path, target: &Path) -> io::Result<()> {
+    let mut paths: Vec<&Path> = drives.iter().map(|drive| drive.path.as_path()).collect();
+    let position = |paths: &[&Path], dir| paths.iter().position(|path| *path == dir);
+    let (Some(from), Some(to)) = (position(&paths, dir), position(&paths, target)) else { return Ok(()) };
+    let moved = paths.remove(from);
+    paths.insert(to, moved);
+    let file = drives_file();
+    let kept = fs::read(&file).unwrap_or_default();
+    let mut text = Vec::new();
+    let away = kept.split(|&byte| byte == b'\n').map(|line| Path::new(OsStr::from_bytes(line)));
+    for path in paths.iter().copied().chain(away.filter(|path| !path.as_os_str().is_empty() && !paths.contains(path))) {
+        let bytes = path.as_os_str().as_bytes();
+        if !bytes.contains(&b'\n') {
+            text.extend_from_slice(bytes);
+            text.push(b'\n');
+        }
+    }
+    crate::store::replace(&file, text)
 }
 
 /// Takes `dir` out of the bookmarks; false when it wasn't there.
@@ -387,6 +442,22 @@ mod tests {
     }
 
     #[test]
+    fn moves_bookmarks_and_drives() {
+        let text = "file:///a A\nsftp://host/x\nfile:///b\nfile:///c%20d\n";
+        let moved = moved_bookmark(text, Path::new("/c d"), Path::new("/a")).unwrap();
+        assert_eq!(moved, "file:///c%20d\nfile:///a A\nsftp://host/x\nfile:///b\n", "labels and remote places stay");
+        let back = moved_bookmark(&moved, Path::new("/c d"), Path::new("/b")).unwrap();
+        assert_eq!(back, text);
+        assert_eq!(moved_bookmark(text, Path::new("/gone"), Path::new("/a")), None);
+
+        let drive = |path: &str| Place { label: path.into(), path: path.into(), kind: PlaceKind::Drive };
+        let mut drives = [drive("/"), drive("/run/media/me/HD"), drive("/mnt/new"), drive("/run/media/me/USB")];
+        arrange_drives(&mut drives, b"/run/media/me/USB\n/away\n/\n");
+        let paths: Vec<_> = drives.iter().map(|drive| drive.label.as_str()).collect();
+        assert_eq!(paths, ["/run/media/me/USB", "/", "/run/media/me/HD", "/mnt/new"], "the others after, as they were");
+    }
+
+    #[test]
     fn arranges_places() {
         use PlaceKind::*;
         let place = |kind, label: &str| Place { label: label.into(), path: PathBuf::from(format!("/{label}")), kind };
@@ -405,10 +476,10 @@ mod tests {
         assert_eq!(Arrangement::parse(&arrangement.words()), arrangement);
 
         arrangement.toggle(Downloads);
-        arrangement.move_before(Home, Some(Trash));
-        assert_eq!(labels(arrangement), ["Home", "Trash", "Downloads"]);
-        arrangement.move_before(Home, None);
-        assert_eq!(labels(arrangement), ["Trash", "Downloads", "Home"]);
+        arrangement.move_to(Home, Trash);
+        assert_eq!(labels(arrangement), ["Home", "Trash", "Downloads"], "up, before it");
+        arrangement.move_to(Home, Downloads);
+        assert_eq!(labels(arrangement), ["Trash", "Downloads", "Home"], "down, after it");
         assert_eq!(Arrangement::parse(""), Arrangement::default());
     }
 

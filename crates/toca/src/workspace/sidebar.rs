@@ -3,10 +3,21 @@
 use std::path::Path;
 
 use gpui::{AnyElement, ClickEvent, Context, Div, Focusable, MouseButton, MouseDownEvent, Pixels, div, prelude::*, px};
-use toca_core::places::Place;
+use toca_core::places::{self, Place};
 
 use super::Workspace;
-use crate::{browser::FileDrag, icons, layout, theme::Theme};
+use crate::{
+    browser::{DragChip, FileDrag},
+    icons, layout,
+    theme::Theme,
+};
+
+/// A place dragged to another spot in its section.
+struct PlaceDrag {
+    section: Section,
+    place: Place,
+    index: usize,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Section {
@@ -26,6 +37,25 @@ impl Section {
 }
 
 impl Workspace {
+    /// Puts the place dragged where `target` is, which moves over to make room: the order of
+    /// Places is the window's, that of Bookmarks GTK's, and that of the drives kept apart.
+    fn move_place(&mut self, drag: &PlaceDrag, target: &Place, cx: &mut Context<Self>) {
+        let (dragged, target_path) = (&drag.place.path, &target.path);
+        let moved = match drag.section {
+            Section::Places => {
+                layout::change(cx, |saved| saved.places.move_to(drag.place.kind, target.kind));
+                Ok(())
+            }
+            Section::Bookmarks => places::move_bookmark(dragged, target_path).map(drop),
+            Section::Drives => places::move_drive(&self.places.drives, dragged, target_path),
+        };
+        if let Err(error) = moved {
+            let message = format!("Couldn't move {}: {error}", drag.place.label);
+            self.active_browser().update(cx, |browser, cx| browser.flash(message, cx));
+        }
+        self.reload_places(cx);
+    }
+
     /// The sidebar's icons share a column as wide as the widest of them, so each is centred in
     /// the same place.
     fn icon_column(&self, theme: &Theme) -> Pixels {
@@ -130,6 +160,10 @@ impl Workspace {
                 let path = place.path.clone();
                 let middle_path = place.path.clone();
                 let menu_place = place.clone();
+                let target = place.clone();
+                let glyph = icons::place(place.kind);
+                let drag = PlaceDrag { section, place: place.clone(), index: i };
+                let accent = theme.accent;
                 div()
                     .id((title, i))
                     .h(px(28.))
@@ -153,6 +187,19 @@ impl Workspace {
                         MouseButton::Middle,
                         cx.listener(move |this, _, _, cx| this.open_tab(middle_path.clone(), false, cx)),
                     )
+                    .on_drag(drag, |drag, _, _, cx| cx.new(|_| DragChip::new(glyph, drag.place.label.clone())))
+                    // A line where the place dragged goes: above this one when it comes from
+                    // below, under it when from above.
+                    .drag_over::<PlaceDrag>(move |style, drag, _, _| match drag.section == section {
+                        true if drag.index > i => style.border_t_2().border_color(accent),
+                        true if drag.index < i => style.border_b_2().border_color(accent),
+                        _ => style,
+                    })
+                    .on_drop(cx.listener(move |this, drag: &PlaceDrag, _, cx| {
+                        if drag.section == section && drag.index != i {
+                            this.move_place(drag, &target, cx);
+                        }
+                    }))
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(move |this, event: &MouseDownEvent, window, cx| {

@@ -160,7 +160,9 @@ pub enum BrowserEvent {
     Selected(PathBuf),
 }
 
-pub use self::{drag::FileDrag, picker::Picking, question::bind_keys as bind_question_keys};
+pub use self::{
+    drag::{DragChip, FileDrag},
+    picker::Picking, question::bind_keys as bind_question_keys};
 
 /// Where a view can be: a folder, or the Computer view listing the drives.
 #[derive(Clone, Debug, PartialEq, Eq)]
