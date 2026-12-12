@@ -150,7 +150,7 @@ impl Browser {
 
     /// Hides a bookmark or a drive from the sidebar, or brings it back; the sidebars of every
     /// window follow the file.
-    fn hide_in_sidebar(&mut self, list: List, key: &OsStr, cx: &mut Context<Self>) {
+    pub(super) fn hide_in_sidebar(&mut self, list: List, key: &OsStr, cx: &mut Context<Self>) {
         if let Err(error) = sidebar::toggle(list, key) {
             self.flash(format!("Couldn't change the sidebar: {error}"), cx);
         }

@@ -1,6 +1,8 @@
 //! The Computer view: every drive, with how full it is, as tiles, a list or a table.
 
-use super::*;
+use toca_core::sidebar::{List, Sidebar};
+
+use super::{menus::MenuBuilder, *};
 
 /// A tile's width in the Grid view, the gap between tiles, and the space around them.
 const TILE: f32 = 320.;
@@ -69,8 +71,11 @@ impl Browser {
         let drives = computer.drives.iter().enumerate().map(|(ix, drive)| {
             let selected = computer.selected == Some(ix);
             let about = About::of(drive, &theme);
-            let item = div().id(("drive", ix)).cursor_pointer().on_click(cx.listener(
-                move |this, event: &ClickEvent, window, cx| {
+            let item = div()
+                .id(("drive", ix))
+                .relative()
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                     cx.stop_propagation();
                     this.focus.focus(window, cx);
                     this.select(ix, cx);
@@ -79,8 +84,18 @@ impl Browser {
                     } else if event.click_count() >= 2 {
                         this.open_selected(cx);
                     }
-                },
-            ));
+                }))
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.focus.focus(window, cx);
+                        this.select(ix, cx);
+                        this.open_drive_menu(ix, event.position, window, cx);
+                    }),
+                )
+                // Where the keyboard opens the drive's menu.
+                .when(selected, |item| item.child(self.anchors.mark("drive")));
             let glyph = |side: f32| {
                 div()
                     .flex_shrink_0()
@@ -98,8 +113,10 @@ impl Browser {
         let drives: Vec<_> = drives.collect();
         let space = div()
             .id("drives")
+            .relative()
             .flex_1()
             .overflow_y_scroll()
+            .child(self.anchors.mark("drives"))
             .flex()
             .flex_col()
             .on_click(cx.listener(|this, _, _, cx| this.deselect(cx)));
@@ -113,6 +130,72 @@ impl Browser {
             View::Details => space.child(drive_headings(&theme)).child(div().px_1().children(drives)),
         }
         .into_any_element()
+    }
+}
+
+impl Browser {
+    /// The menu for the drive at `ix`: opening it, its path, whether the sidebar lists it, and
+    /// unmounting it, all but the drive the system runs from.
+    pub(super) fn open_drive_menu(
+        &mut self,
+        ix: usize,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(drive) = self.computer.as_ref().and_then(|computer| computer.drives.get(ix)).cloned() else {
+            return;
+        };
+        let mut menu = MenuBuilder::default();
+        menu.entry("Open", Some("Enter"), |this, _, cx| this.open_selected(cx));
+        menu.entry("Open in New Tab", Some("Ctrl+Enter"), |this, _, cx| this.open_selected_in_new_tab(cx));
+        menu.separator();
+        let dir = drive.mount.clone();
+        menu.entry("Open Terminal Here", None, move |this, _, cx| this.open_terminal(dir.clone(), cx));
+        let path = drive.mount.display().to_string();
+        menu.entry("Copy Path", None, move |this, _, cx| this.copy_text(path.clone(), "Copied the path", cx));
+        menu.separator();
+        let key = drive.mount.clone().into_os_string();
+        let shown = !Sidebar::load().hides(List::Drives, &key);
+        menu.check("Show in Sidebar", shown, None, move |this, _, cx| this.hide_in_sidebar(List::Drives, &key, cx));
+        if !drive.system {
+            menu.separator();
+            let (point, name) = (drive.mount, drive.name);
+            menu.entry("Unmount", None, move |_, _, cx| cx.emit(BrowserEvent::Unmount(point.clone(), name.clone())));
+        }
+        self.show_menu(menu, position, Anchor::TopLeft, window, cx);
+    }
+
+    /// The menu on the Computer view's empty space: how it shows the drives.
+    pub(super) fn open_drives_view_menu(
+        &mut self,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut menu = MenuBuilder::default();
+        let current = self.chosen_view(cx);
+        menu.heading("View");
+        for (view, label, keys) in
+            [(View::List, "List", "Ctrl+1"), (View::Details, "Details", "Ctrl+2"), (View::Grid, "Tiles", "Ctrl+3")]
+        {
+            menu.check(label, current == view, Some(keys), move |this, _, cx| this.set_view(view, cx));
+        }
+        self.show_menu(menu, position, Anchor::TopLeft, window, cx);
+    }
+
+    /// The menu from the keyboard in the Computer view: under the selected drive, or at the top
+    /// of the view when none is.
+    pub(super) fn open_computer_menu_from_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let selected = self.computer.as_ref().and_then(|computer| computer.selected);
+        let under = |bounds: gpui::Bounds<Pixels>| gpui::point(bounds.left() + px(48.), bounds.bottom());
+        match (selected, self.anchors.get("drive")) {
+            (Some(ix), Some(bounds)) => self.open_drive_menu(ix, under(bounds), window, cx),
+            _ => {
+                let Some(space) = self.anchors.get("drives") else { return };
+                self.open_drives_view_menu(gpui::point(space.left() + px(48.), space.top() + px(8.)), window, cx);
+            }
+        }
     }
 }
 

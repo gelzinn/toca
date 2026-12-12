@@ -17,7 +17,7 @@ impl MenuAnchors {
         canvas(move |bounds, _, _| anchors.borrow_mut().insert(trigger, bounds), |_, _, _, _| {}).absolute().inset_0()
     }
 
-    fn get(&self, trigger: &'static str) -> Option<gpui::Bounds<Pixels>> {
+    pub(super) fn get(&self, trigger: &'static str) -> Option<gpui::Bounds<Pixels>> {
         self.0.borrow().get(trigger).copied()
     }
 }
@@ -111,7 +111,7 @@ impl Browser {
     /// the top of the list when nothing is selected.
     pub(super) fn open_menu_from_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.computer.is_some() {
-            return;
+            return self.open_computer_menu_from_keys(window, cx);
         }
         let (bounds, offset) = {
             let state = self.scroll.0.borrow();

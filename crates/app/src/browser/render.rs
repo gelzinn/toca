@@ -259,9 +259,11 @@ impl Render for Browser {
                         .on_mouse_down(
                             MouseButton::Right,
                             cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                                this.deselect(cx);
                                 if this.computer.is_none() {
-                                    this.deselect(cx);
                                     this.open_menu(event.position, false, window, cx);
+                                } else {
+                                    this.open_drives_view_menu(event.position, window, cx);
                                 }
                             }),
                         )

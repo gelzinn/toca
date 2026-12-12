@@ -27,7 +27,9 @@ sidebar of places, driven from the keyboard, following the desktop's theme as it
 - **Computer.** Every drive, with how full it is, as one view; mounted ones show up and go
   away as they're plugged in and out. Tiles at first, a list, or a table with the label,
   format, space used and free, size and where it's mounted, kept apart from the folders' view.
-  A drive's right-click menu in the sidebar unmounts it, taking the tabs inside it out first.
+  A right click on a drive there, or Ctrl+M, opens it, copies its path, shows or hides it in
+  the sidebar and unmounts it, and one on the empty space switches the view. A drive's
+  right-click menu in the sidebar unmounts it too, taking the tabs inside it out first.
   Show Unmounted Drives, in the menu of the Drives heading, lists the drives that aren't
   mounted, dimmed: a click mounts one and opens it. Mounting goes through udisks, as the
   desktop does, which asks for a password when a drive needs one.
