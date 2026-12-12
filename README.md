@@ -30,7 +30,8 @@ sidebar of places, driven from the keyboard, following the desktop's theme as it
 - **Drag and drop.** A file's row or tile drags it, with the rest of the selection when it's
   part of it, onto a folder in the list, a step of the address bar or the parent-folder
   button: the folder is outlined while they're over it, and they move there, or are copied
-  with Ctrl held as they're let go. Ctrl+Z puts them back.
+  with Ctrl held as they're let go. Ctrl+Z puts them back. The address bar's steps drag their
+  folders too, all but home and the root, and a tab inside a folder that moves follows it.
 - **An address bar.** Each step of the path is a button; a click anywhere else in the bar
   turns it into the full path, selected, to copy or to replace with where to go (`~`, `..`
   and paths of files work too).

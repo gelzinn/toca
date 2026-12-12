@@ -255,6 +255,8 @@ pub struct Browser {
     renaming: Option<Renaming>,
     /// A box drawn with the mouse to select what it touches.
     band: Option<band::Band>,
+    /// A step of the address bar pressed, where, and whether a drag of its folder started.
+    crumb_press: Option<(PathBuf, Point<Pixels>, bool)>,
     /// Asking before deleting for good.
     question: Option<Question>,
     location_edit: Option<LocationEdit>,
@@ -328,6 +330,7 @@ impl Browser {
             ops,
             renaming: None,
             band: None,
+            crumb_press: None,
             question: None,
             location_edit: None,
             crumbs_width: Rc::default(),

@@ -90,6 +90,9 @@ pub enum OpsEvent {
     Placed(Vec<PathBuf>),
     /// Files went away, as to the trash: search results may list them still.
     Changed,
+    /// Files or folders moved or renamed, each from the first path to the second: a tab inside
+    /// a folder that moved follows it.
+    Moved(Vec<(PathBuf, PathBuf)>),
 }
 
 impl EventEmitter<OpsEvent> for FileOps {}
@@ -290,6 +293,7 @@ impl FileOps {
         self.job = None;
         let placed: Vec<PathBuf> = done.placed.iter().map(|(_, to)| to.clone()).collect();
         let sources: Vec<PathBuf> = done.placed.iter().map(|(from, _)| from.clone()).collect();
+        let moved = done.placed.clone();
         let verb = if mode == Mode::Move { "Moved" } else { "Copied" };
         let mut message = match (&error, placed.is_empty()) {
             (None, true) => "Nothing to do: the files are already here".to_string(),
@@ -312,6 +316,9 @@ impl FileOps {
             self.remember(Undo::Transferred { mode, done });
         }
         self.tell(message, cx);
+        if mode == Mode::Move && !moved.is_empty() {
+            cx.emit(OpsEvent::Moved(moved));
+        }
         if !placed.is_empty() {
             cx.emit(OpsEvent::Placed(placed));
         }
@@ -396,6 +403,7 @@ impl FileOps {
         let renamed = ops::rename(path, new_name.trim()).map_err(|e| e.to_string())?;
         if renamed != path {
             self.remember(Undo::Renamed { from: path.to_path_buf(), to: renamed.clone() });
+            cx.emit(OpsEvent::Moved(vec![(path.to_path_buf(), renamed.clone())]));
             cx.notify();
         }
         Ok(renamed)
@@ -437,6 +445,16 @@ impl FileOps {
                             }
                             Undo::Created(_) | Undo::Transferred { mode: Mode::Copy, .. } => Vec::new(),
                         };
+                        let moved: Vec<(PathBuf, PathBuf)> = match &undo {
+                            Undo::Renamed { from, to } => vec![(to.clone(), from.clone())],
+                            Undo::Transferred { mode: Mode::Move, done } => {
+                                done.placed.iter().map(|(from, to)| (to.clone(), from.clone())).collect()
+                            }
+                            _ => Vec::new(),
+                        };
+                        if !moved.is_empty() {
+                            cx.emit(OpsEvent::Moved(moved));
+                        }
                         cx.emit(if back.is_empty() { OpsEvent::Changed } else { OpsEvent::Placed(back) });
                     }
                     Err(e) => this.tell(format!("Couldn't undo: {e}"), cx),

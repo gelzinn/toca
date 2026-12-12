@@ -143,7 +143,8 @@ impl Browser {
         if self.computer.is_some() {
             return row.child(crumb(("crumb", 0), "Computer".into(), true));
         }
-        let trail = toca_core::address::breadcrumbs(&self.dir, &places::home());
+        let home = places::home();
+        let trail = toca_core::address::breadcrumbs(&self.dir, &home);
         // The font is monospaced, so the width a crumb takes is close to its length in
         // characters; what's left of the window for the bar decides how many fit.
         let char_width = f32::from(theme.text_size) * 0.6;
@@ -177,7 +178,11 @@ impl Browser {
             }
             let (label, path) = trail[i].clone();
             let current = path == self.dir;
-            let target = self.drop_target(crumb(("crumb", i), label, current), path.clone(), &theme, cx);
+            let mut target = self.drop_target(crumb(("crumb", i), label, current), path.clone(), &theme, cx);
+            // Home and the root stay where they are.
+            if path.parent().is_some() && path != home {
+                target = self.draggable_crumb(target, path.clone(), cx);
+            }
             row = row.child(target.on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 this.navigate(path.clone(), cx);

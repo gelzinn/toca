@@ -21,7 +21,7 @@ impl Render for Unseen {
 }
 
 /// How far the pointer moves before a press becomes a box or a drag rather than a click.
-const START: f32 = 6.;
+pub(super) const START: f32 = 6.;
 /// The list's own padding on the left, where the first column of tiles starts.
 const PAD: f32 = 4.;
 
@@ -53,6 +53,7 @@ impl Browser {
 
     /// The mouse pressed on the list: a box may start here.
     pub(super) fn press_band(&mut self, event: &MouseDownEvent) {
+        self.crumb_press = None;
         let from = self.in_content(event.position);
         let many = self.picks_many();
         self.band = Some(Band {

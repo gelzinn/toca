@@ -100,10 +100,46 @@ impl Browser {
             .on_drop(cx.listener(move |this, drag: &FileDrag, window, cx| {
                 // The drop takes the button's release, so the list doesn't hear of it.
                 this.band = None;
+                this.crumb_press = None;
                 let paths = this.dragged(drag);
                 let mode = if window.modifiers().control { Mode::Copy } else { Mode::Move };
                 this.transfer(mode, paths, dir.clone(), cx);
             }))
+    }
+
+    /// Makes `crumb`, the address bar's step for `path`, drag its folder as a row does. GPUI
+    /// drops the click once a drag starts, so a drag let go where it began, the pointer having
+    /// only trembled, is still the click that goes there.
+    pub(super) fn draggable_crumb(&self, crumb: Stateful<Div>, path: PathBuf, cx: &Context<Self>) -> Stateful<Div> {
+        let label: SharedString = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default().into();
+        let (pressed, started) = (path.clone(), cx.entity().downgrade());
+        crumb
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, _, _| {
+                    this.crumb_press = Some((pressed.clone(), event.position, false));
+                }),
+            )
+            .on_drag(FileDrag { path: path.clone(), with_selection: false }, move |_, pointer, _, cx| {
+                started
+                    .update(cx, |this, _| {
+                        if let Some((_, _, dragged)) = this.crumb_press.as_mut() {
+                            *dragged = true;
+                        }
+                    })
+                    .ok();
+                cx.new(|_| DragChip::new(icons::FOLDER, label.clone(), pointer))
+            })
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseUpEvent, _, cx| {
+                    let Some((from, at, dragged)) = this.crumb_press.take() else { return };
+                    let moved = event.position - at;
+                    if dragged && from == path && f32::from(moved.x).hypot(f32::from(moved.y)) <= band::START {
+                        this.navigate(path.clone(), cx);
+                    }
+                }),
+            )
     }
 
     /// Whether what `drag` carries can go into `dir`: not into itself or a folder inside it,

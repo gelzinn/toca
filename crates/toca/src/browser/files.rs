@@ -22,6 +22,14 @@ impl Browser {
             return;
         }
         match event {
+            OpsEvent::Moved(moves) => {
+                let followed = moves.iter().find_map(|(from, to)| {
+                    self.dir.strip_prefix(from).ok().map(|inside| to.join(inside).components().collect::<PathBuf>())
+                });
+                if let Some(dir) = followed {
+                    self.load(dir, Focus::First, cx);
+                }
+            }
             OpsEvent::Placed(paths) if self.results().is_none() => {
                 if let Some(name) =
                     paths.iter().find(|p| p.parent() == Some(self.dir.as_path())).and_then(|p| p.file_name())
