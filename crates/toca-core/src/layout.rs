@@ -74,16 +74,22 @@ impl Columns {
         Column::ALL.into_iter().filter(move |column| self.shows(*column))
     }
 
-    /// The words for them in the layout file, as `type,size`; unknown words are skipped.
+    /// The words for them in the layout file, as `type,size`; unknown words are skipped. The
+    /// extension came after the others, so a file that doesn't name it shows it, as at first,
+    /// and one where it was taken away says `-extension`.
     fn parse(value: &str) -> Self {
+        let words: Vec<&str> = value.split(',').map(str::trim).collect();
+        let extension = Column::Extension.sort_key().word();
+        let named = words.iter().any(|word| word.trim_start_matches('-') == extension);
         let columns = Column::ALL.into_iter().filter(|column| {
-            value.split(',').any(|word| word.trim() == column.sort_key().word())
+            words.contains(&column.sort_key().word()) || (*column == Column::Extension && !named)
         });
         Self(columns.fold(0, |bits, column| bits | column.bit()))
     }
 
     fn words(self) -> String {
-        self.shown().map(|column| column.sort_key().word()).collect::<Vec<_>>().join(",")
+        let hidden = (!self.shows(Column::Extension)).then(|| format!("-{}", Column::Extension.sort_key().word()));
+        self.shown().map(|column| column.sort_key().word().to_string()).chain(hidden).collect::<Vec<_>>().join(",")
     }
 }
 
@@ -228,8 +234,19 @@ mod tests {
         };
         assert_eq!(Layout::parse(&layout.to_text()), layout);
         assert!(layout.columns.shows(Column::Type) && !layout.columns.shows(Column::Size));
-        let none = Layout { columns: Columns::parse(""), ..layout };
+        let mut none = Layout { columns: Columns::parse(""), ..layout };
+        none.columns.toggle(Column::Extension);
         assert_eq!(Layout::parse(&none.to_text()).columns.shown().count(), 0, "only the name");
+    }
+
+    #[test]
+    fn shows_the_extension_to_layouts_from_before_it() {
+        let before = Columns::parse("type,size,modified,created");
+        assert!(before.shows(Column::Extension) && before.shows(Column::Created));
+        let mut taken_away = before;
+        taken_away.toggle(Column::Extension);
+        assert_eq!(taken_away.words(), "type,size,modified,created,-extension");
+        assert_eq!(Columns::parse(&taken_away.words()), taken_away);
     }
 
     #[test]
