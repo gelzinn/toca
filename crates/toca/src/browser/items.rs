@@ -54,7 +54,27 @@ impl Browser {
         )
     }
 
-    /// An entry's thumbnail, or the glyph for its type in the middle of the same square.
+    /// The frame around an entry: the cursor's while several are selected, so Ctrl+Space shows
+    /// where it acts, and a dashed one while the entry is cut and waits to be pasted.
+    pub(super) fn outline(
+        &self,
+        item: Stateful<Div>,
+        ix: usize,
+        entry: &Entry,
+        theme: &Theme,
+        cx: &App,
+    ) -> Stateful<Div> {
+        if self.is_cursor(ix) {
+            item.border_color(theme.accent.opacity(0.6))
+        } else if self.ops.read(cx).is_cut(&entry.path) {
+            item.border_dashed().border_color(theme.muted.opacity(0.7))
+        } else {
+            item.border_color(gpui::transparent_black())
+        }
+    }
+
+    /// An entry's thumbnail, or the glyph for its type in the middle of the same square. A cut
+    /// entry's is faint, like a draft of it, until it's pasted.
     pub(super) fn render_icon(
         &self,
         entry: &Entry,
@@ -64,8 +84,14 @@ impl Browser {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> Div {
-        let frame =
-            div().w(icon_column(side, theme)).h(px(side)).flex().flex_shrink_0().items_center().justify_center();
+        let frame = div()
+            .w(icon_column(side, theme))
+            .h(px(side))
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .justify_center()
+            .when(self.ops.read(cx).is_cut(&entry.path), |frame| frame.opacity(0.35));
         let thumb = if thumbnails { self.thumbs.update(cx, |thumbs, cx| thumbs.get(entry, size, cx)) } else { None };
         match thumb {
             // A small thumbnail fills its square; a large one keeps the picture's shape.

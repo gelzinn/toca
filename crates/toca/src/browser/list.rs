@@ -35,11 +35,10 @@ impl Browser {
                     .items_center()
                     .rounded(theme.small_radius())
                     .border_1()
-                    .border_color(if self.is_cursor(ix) { theme.accent.opacity(0.6) } else { gpui::transparent_black() })
+                    .map(|row| self.outline(row, ix, entry, &theme, cx))
                     .when(selected, |row| row.bg(theme.selection))
                     .when(!selected, |row| row.hover(|row| row.bg(theme.hover)))
-                    .when(entry.hidden || ignored, |row| row.opacity(0.6))
-                    .when(self.ops.read(cx).is_cut(&entry.path), |row| row.opacity(0.45));
+                    .when(entry.hidden || ignored, |row| row.opacity(0.6));
                 let name = self
                     .rename_field(entry, &theme)
                     .unwrap_or_else(|| div().truncate().child(entry.name.clone()).into_any_element());

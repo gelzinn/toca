@@ -41,15 +41,10 @@ impl Browser {
                             .items_center()
                             .rounded(theme.radius.max(px(4.)))
                             .border_1()
-                            .border_color(if self.is_cursor(ix) {
-                                theme.accent.opacity(0.6)
-                            } else {
-                                gpui::transparent_black()
-                            })
+                            .map(|tile| self.outline(tile, ix, entry, &theme, cx))
                             .when(selected, |tile| tile.bg(theme.selection))
                             .when(!selected, |tile| tile.hover(|tile| tile.bg(theme.hover)))
-                            .when(entry.hidden || ignored, |tile| tile.opacity(0.6))
-                            .when(self.ops.read(cx).is_cut(&entry.path), |tile| tile.opacity(0.45));
+                            .when(entry.hidden || ignored, |tile| tile.opacity(0.6));
                         let name = self.rename_field(entry, &theme).unwrap_or_else(|| {
                             div()
                                 .w_full()
