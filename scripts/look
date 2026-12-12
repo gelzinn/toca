@@ -143,9 +143,11 @@ if [[ -n $keys ]]; then
         echo "click left" >&3
         wait $! ;;
       *+*)
-        mods=() k=$key
-        while [[ $k == *+* ]]; do mods+=(-M "${k%%+*}"); k=${k#*+}; done
-        WAYLAND_DISPLAY=$sock wtype "${mods[@]}" -k "$k" ;;
+        # Each modifier is let go after the key: the window keeps a modifier the keyboard
+        # leaves held, and a click after it would come with Ctrl.
+        mods=() ups=() k=$key
+        while [[ $k == *+* ]]; do mods+=(-M "${k%%+*}"); ups+=(-m "${k%%+*}"); k=${k#*+}; done
+        WAYLAND_DISPLAY=$sock wtype "${mods[@]}" -k "$k" "${ups[@]}" ;;
       *) WAYLAND_DISPLAY=$sock wtype -k "$key" ;;
     esac
     sleep 0.25
