@@ -19,32 +19,51 @@ pub fn open(path: &Path) -> io::Result<()> {
 pub fn open_terminal(dir: &Path) -> io::Result<()> {
     let terminal = Command::new("xdg-terminal-exec").arg("--print-id").stderr(Stdio::null()).output();
     let id = terminal.ok().map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string());
-    spawn_detached(&mut terminal_command(id.as_deref(), dir))
+    match ghostty_window(id.as_deref(), dir) {
+        Some(window) => spawn_or_else(window, terminal_command(dir)),
+        None => spawn_detached(&mut terminal_command(dir)),
+    }
 }
 
-/// What opens the terminal the desktop entry `id` names in `dir`. Ghostty runs one instance for
-/// all its windows, and a window asked for on its command line, as xdg-terminal-exec asks,
-/// opens where the instance started, whatever folder it's given: only its own `+new-window`
-/// takes the folder along.
-fn terminal_command(id: Option<&str>, dir: &Path) -> Command {
-    let flag = |name: &str| {
-        let mut flag = OsString::from(name);
-        flag.push(dir);
-        flag
-    };
-    let entry = id.and_then(|id| id.split(':').next()).unwrap_or_default();
-    let mut command = if entry.ends_with("ghostty.desktop") {
-        let mut command = Command::new("ghostty");
-        command.arg("+new-window").arg(flag("--working-directory="));
-        command
-    } else {
-        let mut command = Command::new("xdg-terminal-exec");
-        command.arg(flag("--dir="));
-        command
-    };
-    // Terminals that take no folder start where they're started.
-    command.current_dir(dir);
+/// The terminal xdg-terminal-exec picks, in `dir`. Terminals that take no folder start where
+/// they're started.
+fn terminal_command(dir: &Path) -> Command {
+    let mut command = Command::new("xdg-terminal-exec");
+    command.arg(with_path("--dir=", dir)).current_dir(dir);
     command
+}
+
+/// A window in `dir` of the Ghostty already running, when the desktop entry `id` is Ghostty's.
+/// Ghostty keeps one instance for all its windows, and a window asked for on its command line,
+/// as xdg-terminal-exec asks for one, opens where the instance started, whatever folder it's
+/// given: only its own `+new-window` takes the folder along.
+fn ghostty_window(id: Option<&str>, dir: &Path) -> Option<Command> {
+    let entry = id.and_then(|id| id.split(':').next())?;
+    if !entry.ends_with("ghostty.desktop") {
+        return None;
+    }
+    let mut command = Command::new("ghostty");
+    command.arg("+new-window").arg(with_path("--working-directory=", dir)).current_dir(dir);
+    Some(command)
+}
+
+fn with_path(flag: &str, path: &Path) -> OsString {
+    let mut flag = OsString::from(flag);
+    flag.push(path);
+    flag
+}
+
+/// Starts `first`, and `fallback` if `first` can't start or ends in failure, as
+/// `ghostty +new-window` does when it can't reach Ghostty.
+fn spawn_or_else(mut first: Command, mut fallback: Command) -> io::Result<()> {
+    let started = first.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0).spawn();
+    let Ok(mut child) = started else { return spawn_detached(&mut fallback) };
+    thread::spawn(move || {
+        if !child.wait().is_ok_and(|status| status.success()) {
+            let _ = spawn_detached(&mut fallback);
+        }
+    });
+    Ok(())
 }
 
 /// Runs `program` with `path` as its only argument, for editors like `cursor` or `zed`.
@@ -138,14 +157,14 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         let dir = Path::new("/home/u/My Project");
-        let ghostty = terminal_command(Some("com.mitchellh.ghostty.desktop"), dir);
+        let ghostty = ghostty_window(Some("com.mitchellh.ghostty.desktop"), dir).unwrap();
         assert_eq!(ghostty.get_current_dir(), Some(dir));
         assert_eq!(argv(ghostty), ["ghostty", "+new-window", "--working-directory=/home/u/My Project"]);
-        assert_eq!(
-            argv(terminal_command(Some("foot.desktop"), dir)),
-            ["xdg-terminal-exec", "--dir=/home/u/My Project"]
-        );
-        assert_eq!(argv(terminal_command(None, dir)), ["xdg-terminal-exec", "--dir=/home/u/My Project"]);
+        assert!(ghostty_window(Some("foot.desktop"), dir).is_none());
+        assert!(ghostty_window(None, dir).is_none());
+        let fallback = terminal_command(dir);
+        assert_eq!(fallback.get_current_dir(), Some(dir));
+        assert_eq!(argv(fallback), ["xdg-terminal-exec", "--dir=/home/u/My Project"]);
     }
 
     #[test]
