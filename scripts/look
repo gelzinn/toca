@@ -163,6 +163,14 @@ rclone_conf=$root/target/look-rclone.conf
 added=$run/added
 : >"$added"
 for kind in ${LOOK_ACCOUNTS:-}; do echo "$kind $kind signed" >>"$added"; done
+# gdrive's trash, a file a line: its size, a tab, and where it was. toca reaches it only with
+# --drive-trashed-only, which the stub insists on, as the real one would list the files in use.
+trash=$run/trash
+{
+  printf '%s\t%s\n' 2048 'Fotos/praia.jpg' 4096 'Fotos/praia (cópia).jpg' -1 'Notas de reunião' \
+    18874368 'Vídeos/aniversário.mp4' 512 'relatório antigo.pdf' 120 'Projetos/toca/rascunho.md'
+  for n in $(seq 1 24); do printf '%s\t%s\n' "$((n * 1000))" "Downloads/arquivo-$n.zip"; done
+} >"$trash"
 [ "${LOOK_RCLONE:-}" = read-only ] && echo "signed-in read-only" >"$rclone_conf"
 cat >"$run/bin/rclone" <<'RCLONE'
 #!/bin/sh
@@ -248,6 +256,25 @@ config)
     printf '[gdrive]\ntype = drive\nscope = %s\nclient_secret = XXX\ntoken = XXX\n\n[fotos]\ntype = onedrive\ndrive_type = personal\ntoken = XXX\n\n[arquivo]\ntype = s3\nprovider = AWS\nsecret_access_key = XXX\n' "$scope" ;;
   file) printf 'Configuration file is stored at:\n%s\n' "@CONF@" ;;
   esac ;;
+lsjson)
+  case " $* " in *" --drive-trashed-only "*) ;; *) echo "lsjson without --drive-trashed-only" >&2; exit 1 ;; esac
+  [ "$2" = gdrive: ] || { echo '[]'; exit 0; }
+  [ "${LOOK_TRASH:-}" = fails ] && { echo 'Failed to lsjson: dial tcp: lookup www.googleapis.com: no such host' >&2; exit 1; }
+  awk -F '\t' 'BEGIN { printf "[" } {
+    n = split($2, part, "/")
+    printf "%s{\"Path\":\"%s\",\"Name\":\"%s\",\"Size\":%s,\"IsDir\":false}", (NR > 1 ? "," : ""), $2, part[n], $1
+  } END { print "]" }' "@TRASH@" ;;
+delete)
+  for flag in --drive-trashed-only --drive-use-trash=false; do
+    case " $* " in *" $flag "*) ;; *) echo "delete without $flag" >&2; exit 1 ;; esac
+  done
+  list=
+  for arg; do case $arg in --files-from-raw=*) list=${arg#*=} ;; esac; done
+  [ -f "$list" ] || { echo "delete without a list of files" >&2; exit 1; }
+  cp "$list" "@TRASH@.asked"
+  awk -F '\t' 'NR == FNR { gone[$0] = 1; next } !($2 in gone)' "$list" "@TRASH@" >"@TRASH@.left"
+  mv "@TRASH@.left" "@TRASH@" ;;
+cleanup) [ "$2" = gdrive: ] && : >"@TRASH@" ;;
 lsf)
   dir="$XDG_RUNTIME_DIR/toca/cloud/Google Drive"
   [ "$2" = fotos: ] && dir="$XDG_RUNTIME_DIR/toca/cloud/OneDrive"
@@ -321,7 +348,7 @@ mount)
   if [ "${LOOK_MOUNT:-}" = gone ] && [ "$remote" = gdrive: ]; then rm -rf "$point"; fi ;;
 esac
 RCLONE
-sed -i "s|@LAUNCHED@|$launched|g; s|@CONF@|$rclone_conf|g; s|@MOUNTINFO@|$mountinfo|g; s|@ADDED@|$added|g" "$run/bin/rclone"
+sed -i "s|@LAUNCHED@|$launched|g; s|@CONF@|$rclone_conf|g; s|@MOUNTINFO@|$mountinfo|g; s|@ADDED@|$added|g; s|@TRASH@|$trash|g" "$run/bin/rclone"
 cat >"$run/bin/fusermount3" <<'FUSERMOUNT'
 #!/bin/sh
 echo "fusermount3 $*" >>"@LAUNCHED@"
