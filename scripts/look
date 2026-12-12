@@ -233,7 +233,7 @@ mount)
     "$((90 + $(grep -c '^rclone mount ' "@LAUNCHED@")))" \
     "$(printf '%s' "$point" | sed 's/ /\\040/g')" "$options" "$remote" "$options" >>"@MOUNTINFO@"
   # A mount that stopped answering: listed, but asking it anything fails.
-  [ "${LOOK_MOUNT:-}" = gone ] && [ "$remote" = gdrive: ] && rm -rf "$point" ;;
+  if [ "${LOOK_MOUNT:-}" = gone ] && [ "$remote" = gdrive: ]; then rm -rf "$point"; fi ;;
 esac
 RCLONE
 sed -i "s|@LAUNCHED@|$launched|; s|@CONF@|$rclone_conf|g; s|@MOUNTINFO@|$mountinfo|g" "$run/bin/rclone"
