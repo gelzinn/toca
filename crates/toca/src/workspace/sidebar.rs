@@ -195,9 +195,18 @@ impl Workspace {
                         true if drag.index < i => style.border_b_2().border_color(accent),
                         _ => style,
                     })
-                    .on_drop(cx.listener(move |this, drag: &PlaceDrag, _, cx| {
-                        if drag.section == section && drag.index != i {
+                    .on_drop(cx.listener(move |this, drag: &PlaceDrag, window, cx| {
+                        if drag.section != section {
+                            return;
+                        }
+                        // A press that moved a little started a drag, which takes the click
+                        // it was: let go on the place it started from, it's that click.
+                        if drag.index != i {
                             this.move_place(drag, &target, cx);
+                        } else if window.modifiers().control {
+                            this.open_tab(drag.place.path.clone(), false, cx);
+                        } else {
+                            this.navigate_active(drag.place.path.clone(), window, cx);
                         }
                     }))
                     .on_mouse_down(
