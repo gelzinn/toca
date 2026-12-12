@@ -273,7 +273,8 @@ def main():
             "current_filter": GLib.Variant("(sa(us))", pdf),
             "current_folder": folder,
         }
-        session.type_keys(["End", "Return"])
+        # Picked by typing its name, as the order the user sorts by can put folders after it.
+        session.type_keys([":relatorio", "Return"])
         code, results = call(session, "OpenFile", ("Attach", options), handle(1))
         uris = results.get("uris", [])
         check("opens the file picked", code == 0 and uris == [(FIXTURE / "relatorio.pdf").as_uri()], (code, results))
@@ -354,7 +355,7 @@ def main():
 
         jpg = ("Photos", [(0, "*.jpg")])
         photos = {**only(jpg), "multiple": GLib.Variant("b", True)}
-        session.type_keys(["End", "shift+Up", "Return"])
+        session.type_keys([":foto-praia-1", "shift+Up", "Return"])
         code, results = call(session, "OpenFile", ("Attach", photos), handle(12))
         last_two = sorted((FIXTURE / n).as_uri() for n in ["foto-praia-02.jpg", "foto-praia-10.jpg"])
         check("Shift and an arrow pick a range", code == 0 and sorted(results.get("uris", [])) == last_two, (code, results))
