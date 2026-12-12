@@ -64,6 +64,7 @@ mod find;
 mod folder_sizes;
 mod grid;
 mod items;
+mod kept;
 mod list;
 mod menus;
 mod navigation;
@@ -306,7 +307,7 @@ pub struct Browser {
     _watch: Option<(PathBuf, notify::RecommendedWatcher, Task<()>)>,
     /// Drives mounted and taken out, and what's learned of the cloud accounts, for the Computer
     /// view.
-    _mounts: [gpui::Subscription; 2],
+    _mounts: [gpui::Subscription; 3],
 }
 
 impl Browser {
@@ -392,6 +393,8 @@ impl Browser {
                     }
                     cx.notify();
                 }),
+                // A kept folder's runs show in its status bar as they go.
+                cx.observe_global::<crate::keeping::Keeping>(|_, cx| cx.notify()),
             ],
         };
         this.load(dir, select.map_or(Focus::First, Focus::Name), cx);

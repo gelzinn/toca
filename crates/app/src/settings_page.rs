@@ -30,7 +30,7 @@ use toca_core::{
 
 use crate::{
     cloud_mounts::{self, Known},
-    file_watch, icons, layout,
+    file_watch, icons, keeping, layout,
     mount_watch::Mounts,
     prefs,
     theme::Theme,
@@ -88,6 +88,9 @@ enum Row {
     Place(PlaceKind),
     Hidden(List, OsString),
     InstallRclone,
+    /// A folder kept in an account, by its id: sends it now, and its second button stops
+    /// keeping it.
+    Kept(String),
     /// Signs the account in again when it needs it, and checks it again otherwise.
     Account(String),
     AddAccount,
@@ -100,6 +103,8 @@ enum Control {
     Switch(bool),
     /// A button-like label for what Enter or a click does.
     Action(&'static str),
+    /// What Enter or a click does, and a second button beside it, which does something else.
+    Actions(&'static str, &'static str),
     Note(SharedString),
 }
 
@@ -110,6 +115,8 @@ struct Line {
     logo: Option<Arc<Image>>,
     title: SharedString,
     about: SharedString,
+    /// Whether `about` says something went wrong, in the theme's error color.
+    alarm: bool,
     control: Control,
 }
 
@@ -152,7 +159,7 @@ pub struct SettingsPage {
     /// Where each row was drawn, to scroll the one the keyboard moves to into view.
     rows: Rc<RefCell<Vec<Bounds<Pixels>>>>,
     /// Follows the mount table, so an account's row says whether it's mounted.
-    _mounts: [gpui::Subscription; 2],
+    _mounts: [gpui::Subscription; 3],
 }
 
 impl SettingsPage {
@@ -169,6 +176,7 @@ impl SettingsPage {
             _mounts: [
                 cx.observe_global::<Mounts>(|page, cx| page.read_mounts(cx)),
                 cx.observe_global::<Known>(|_, cx| cx.notify()),
+                cx.observe_global::<keeping::Keeping>(|_, cx| cx.notify()),
             ],
         };
         page.look_for_rclone(cx);
@@ -335,6 +343,7 @@ impl SettingsPage {
     fn cloud_cards(&self, cx: &App) -> (SharedString, Vec<(Option<&'static str>, Vec<Line>)>) {
         let note = |title: &str, about: &str| Line {
             row: Row::Note,
+            alarm: false,
             icon: Some(icons::CLOUD),
             logo: None,
             title: title.to_string().into(),
@@ -346,6 +355,7 @@ impl SettingsPage {
             Some(None) => {
                 let install = Line {
                     row: Row::InstallRclone,
+                    alarm: false,
                     icon: Some(icons::CLOUD),
                     logo: None,
                     title: "Install rclone".into(),
@@ -371,6 +381,7 @@ impl SettingsPage {
         }
         let add = Line {
             row: Row::AddAccount,
+            alarm: false,
             icon: Some(icons::PLUS),
             logo: None,
             title: "Add an account".into(),
@@ -378,7 +389,7 @@ impl SettingsPage {
             control: Control::Action("Add"),
         };
         let note = format!("Accounts toca reaches through rclone {}.", rclone.version);
-        (note.into(), vec![(None, accounts), (None, vec![add])])
+        (note.into(), vec![(None, accounts), (None, vec![add]), (Some(KEPT_LABEL), self.kept_lines(cx))])
     }
 
     fn account_line(&self, remote: &Remote, all: &[Remote], cx: &App) -> Line {
@@ -423,6 +434,7 @@ impl SettingsPage {
         };
         Line {
             row: Row::Account(remote.name.clone()),
+            alarm: false,
             icon: Some(icons::service(&remote.kind)),
             logo: (remote.kind == "drive").then(|| GOOGLE_DRIVE.clone()),
             title: cloud::label(remote, all).into(),
@@ -451,6 +463,7 @@ impl SettingsPage {
             .iter()
             .map(|switch| Line {
                 row: Row::Setting(switch.flip),
+                alarm: false,
                 icon: None,
                 logo: None,
                 title: switch.title.into(),
@@ -465,6 +478,7 @@ impl SettingsPage {
             .into_iter()
             .map(|(place, on)| Line {
                 row: Row::Place(place.kind),
+                alarm: false,
                 icon: Some(icons::place(place.kind)),
                 logo: None,
                 about: homely(&place),
@@ -474,6 +488,7 @@ impl SettingsPage {
             .collect();
         let hideable = |list: List, place: &Place| Line {
             row: Row::Hidden(list, place.path.clone().into_os_string()),
+            alarm: false,
             icon: Some(icons::place(place.kind)),
             logo: None,
             title: place.label.clone().into(),
@@ -496,6 +511,7 @@ impl SettingsPage {
             .iter()
             .map(|drive| Line {
                 row: Row::Hidden(List::Drives, drive.key.clone()),
+                alarm: false,
                 icon: Some(icons::place(PlaceKind::Drive)),
                 logo: None,
                 title: drive.label.clone().into(),
@@ -505,6 +521,7 @@ impl SettingsPage {
             .collect();
         let unmounted = vec![Line {
             row: Row::Unmounted,
+            alarm: false,
             icon: None,
             logo: None,
             title: "Show unmounted drives".into(),
@@ -581,6 +598,12 @@ impl SettingsPage {
                 }
                 return cx.notify();
             }
+            Row::Kept(id) => {
+                if let Some(kept) = self.kept(&id, cx) {
+                    keeping::send_now(kept, cx).detach();
+                }
+                return;
+            }
             Row::Note => return,
         };
         match changed {
@@ -589,6 +612,54 @@ impl SettingsPage {
             Err(error) => log::warn!("couldn't change the sidebar: {error}"),
         }
         cx.notify();
+    }
+
+    /// A row's second button: stops keeping a kept folder.
+    fn second(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(line) = self.lines(cx).into_iter().nth(ix) else { return };
+        self.cursor = ix;
+        if let Row::Kept(id) = line.row
+            && let Some(kept) = self.kept(&id, cx)
+        {
+            keeping::stop(kept, cx).detach();
+        }
+        cx.notify();
+    }
+
+    fn kept(&self, id: &str, cx: &App) -> Option<toca_core::keep::Kept> {
+        cx.try_global::<keeping::Keeping>()?.kept.iter().find(|kept| kept.id == id).cloned()
+    }
+
+    /// The folders kept in accounts: where each goes and how its last runs went.
+    fn kept_lines(&self, cx: &App) -> Vec<Line> {
+        let Some(keeping) = cx.try_global::<keeping::Keeping>() else { return Vec::new() };
+        let home = places::home();
+        (keeping.kept.iter())
+            .map(|kept| {
+                let report = keeping.reports.get(&kept.id).cloned().unwrap_or_default();
+                let (state, alarm) = keeping::state(&report);
+                let sending = report.sending.is_some();
+                Line {
+                    row: Row::Kept(kept.id.clone()),
+                    alarm,
+                    icon: Some(icons::FOLDER),
+                    logo: None,
+                    title: keeping::name(kept).into(),
+                    about: format!(
+                        "{} → {}/{} · {state}",
+                        address::homely(&kept.folder, &home),
+                        kept.service,
+                        kept.path
+                    )
+                    .into(),
+                    control: if sending {
+                        Control::Note("Sending…".into())
+                    } else {
+                        Control::Actions("Send now", "Stop")
+                    },
+                }
+            })
+            .collect()
     }
 
     fn step(&mut self, by: isize, cx: &mut Context<Self>) {
@@ -616,6 +687,24 @@ impl SettingsPage {
 
 /// Whether a file event is the file changing, as against being read.
 /// Where a place is, as a path under home reads.
+/// Above the folders kept in accounts, with what keeping one does.
+const KEPT_LABEL: &str = "Kept folders: what's new or changed goes every 15 minutes, while toca is closed too; \
+                          what's deleted on the computer stays in the account";
+
+/// A button-like label in a row.
+fn button(label: &'static str, theme: &Theme) -> gpui::Div {
+    div()
+        .flex_shrink_0()
+        .px_3()
+        .py_1()
+        .rounded(theme.small_radius())
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.bg)
+        .text_size(px(12.))
+        .child(label)
+}
+
 fn homely(place: &Place) -> SharedString {
     address::homely(&place.path, &places::home()).into()
 }
@@ -664,20 +753,22 @@ impl Render for SettingsPage {
             let control_column = matches!(line.row, Row::Account(_)).then_some(px(104.));
             let control = match line.control {
                 Control::Switch(on) => toggle(on, &theme).into_any_element(),
-                Control::Action(label) => div()
-                    .flex_shrink_0()
-                    .px_3()
-                    .py_1()
-                    .rounded(theme.small_radius())
-                    .border_1()
-                    .border_color(theme.border)
-                    .bg(theme.bg)
-                    .text_size(px(12.))
-                    .child(label)
-                    .into_any_element(),
+                Control::Action(label) => button(label, &theme).into_any_element(),
                 Control::Note(text) => {
                     div().flex_shrink_0().text_size(px(12.)).text_color(theme.muted).child(text).into_any_element()
                 }
+                Control::Actions(first, second) => div()
+                    .flex_shrink_0()
+                    .flex()
+                    .gap_2()
+                    .child(button(first, &theme))
+                    .child(button(second, &theme).id(("second", at)).hover(|button| button.bg(theme.hover)).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.second(at, cx);
+                        }),
+                    ))
+                    .into_any_element(),
             };
             let control = match control_column {
                 Some(width) => div().w(width).flex_shrink_0().flex().justify_end().child(control).into_any_element(),
@@ -718,7 +809,12 @@ impl Render for SettingsPage {
                         .flex_col()
                         .gap_0p5()
                         .child(div().truncate().child(line.title))
-                        .child(div().text_size(px(12.)).text_color(theme.muted).child(line.about)),
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(if line.alarm { theme.error } else { theme.muted })
+                                .child(line.about),
+                        ),
                 )
                 .child(control)
         };

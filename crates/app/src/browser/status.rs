@@ -64,6 +64,12 @@ impl Browser {
                 left
             }
         };
+        let listing = self.computer.is_none() && self.results().is_none();
+        let kept = listing.then(|| crate::keeping::of(&self.dir, cx)).flatten().map(|(kept, report)| {
+            let (state, alarm) = crate::keeping::state(&report);
+            let color = if alarm { theme.error } else { theme.muted };
+            div().flex_shrink_0().text_color(color).child(format!("Kept in {}  ·  {state}", kept.service))
+        });
         let drive = self.selected_drive().map(|drive| {
             let place = drive.mount.display().to_string();
             match drive.space {
@@ -138,7 +144,7 @@ impl Browser {
             .text_color(theme.muted)
             .children(bar)
             .children(sweep)
-            .child(div().flex_shrink_0().child(left))
+            .child(div().flex_shrink_0().flex().gap_4().child(left).children(kept))
             .child(
                 div()
                     .min_w_0()

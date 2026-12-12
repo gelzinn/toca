@@ -171,6 +171,7 @@ impl Browser {
                     menu.entry("Open in New Tab", Some("Ctrl+Enter"), |this, _, cx| this.open_selected_in_new_tab(cx));
                     if !trash::is_in_trash(&entry.path) {
                         Self::bookmark_entry(&mut menu, entry.path.clone());
+                        Self::keep_entries(&mut menu, entry.path.clone(), cx);
                     }
                 }
                 if self.results().is_some() {
@@ -269,6 +270,7 @@ impl Browser {
                 menu.separator();
                 if !in_trash {
                     Self::bookmark_entry(&mut menu, dir.clone());
+                    Self::keep_entries(&mut menu, dir.clone(), cx);
                 }
                 let path = dir.display().to_string();
                 menu.entry("Copy Folder Path", Some("Ctrl+Shift+C"), move |this, _, cx| {

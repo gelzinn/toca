@@ -12,6 +12,7 @@ mod file_ops;
 mod file_watch;
 mod icons;
 mod ink;
+mod keeping;
 mod layout;
 mod mount_watch;
 mod portal;
@@ -103,6 +104,7 @@ fn main() -> ExitCode {
             Start::Choose(exchange) => workspace::open_chooser(exchange, cx),
             Start::Browse(arg) => {
                 cloud_mounts::start(cx);
+                keeping::start(cx);
                 open_browser(arg, cx)
             }
         }
