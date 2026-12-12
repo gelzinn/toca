@@ -18,6 +18,15 @@ pub fn breadcrumbs(dir: &Path, home: &Path) -> Vec<(String, PathBuf)> {
     crumbs
 }
 
+/// A path as people read it: below `home` it starts at `~`, as the address bar's trail does.
+pub fn homely(path: &Path, home: &Path) -> String {
+    match path.strip_prefix(home) {
+        Ok(rest) if rest.as_os_str().is_empty() => "~".to_string(),
+        Ok(rest) => format!("~/{}", rest.display()),
+        Err(_) => path.display().to_string(),
+    }
+}
+
 /// The folder's name as a tab shows it: home is "Home", and `/` has no name but its path.
 pub fn folder_name(dir: &Path, home: &Path) -> String {
     if dir == home {
@@ -65,6 +74,9 @@ mod tests {
         };
         assert_eq!(labels("/home/u/www/toca"), ["~", "www", "toca"]);
         assert_eq!(labels("/home/u"), ["~"]);
+        assert_eq!(homely(Path::new("/home/u/www/toca"), Path::new("/home/u")), "~/www/toca");
+        assert_eq!(homely(Path::new("/home/u"), Path::new("/home/u")), "~");
+        assert_eq!(homely(Path::new("/home/user2"), Path::new("/home/u")), "/home/user2");
         assert_eq!(labels("/usr/share"), ["/", "usr", "share"]);
         assert_eq!(labels("/"), ["/"]);
         assert_eq!(labels("/home/user2"), ["/", "home", "user2"]);
