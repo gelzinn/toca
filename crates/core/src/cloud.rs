@@ -225,15 +225,46 @@ pub fn holding(path: &std::path::Path) -> Option<(String, PathBuf)> {
     Some((mount.source.trim_end_matches(':').to_string(), mount.point.clone()))
 }
 
-/// Whether the account `name` keeps what's deleted from it, as its settings say. rclone is
-/// asked once a minute at most, however many files are deleted.
-pub fn keeps_deleted_from(name: &str) -> bool {
+/// The account `name`, as its settings say. rclone is asked once a minute at most, however
+/// many files are changed in it.
+fn account(name: &str) -> Option<Remote> {
     static ASKED: LazyLock<Mutex<Option<(Instant, Vec<Remote>)>>> = LazyLock::new(Default::default);
     let mut asked = ASKED.lock().unwrap_or_else(PoisonError::into_inner);
     if asked.as_ref().is_none_or(|(at, _)| at.elapsed() > Duration::from_secs(60)) {
         *asked = Some((Instant::now(), remotes().unwrap_or_default()));
     }
-    asked.as_ref().is_some_and(|(_, remotes)| remotes.iter().any(|remote| remote.name == name && remote.keeps_deleted))
+    asked.as_ref()?.1.iter().find(|remote| remote.name == name).cloned()
+}
+
+/// Whether the account `name` keeps what's deleted from it.
+pub fn keeps_deleted_from(name: &str) -> bool {
+    account(name).is_some_and(|remote| remote.keeps_deleted)
+}
+
+/// `error`, from changing `path`, saying why when `path` is in an account mounted read-only
+/// because its sign-in only lets toca see the files: the system says only "Read-only file
+/// system".
+pub fn explained(path: &Path, error: io::Error) -> io::Error {
+    explain(error, || {
+        let (name, point) = holding(path)?;
+        account(&name).filter(read_only)?;
+        Some(point.file_name().map_or(name, |n| n.to_string_lossy().into_owned()))
+    })
+}
+
+/// `error`, saying why when it's the system refusing a change and `seeing_only` names the
+/// account whose sign-in only lets toca see the files.
+fn explain(error: io::Error, seeing_only: impl FnOnce() -> Option<String>) -> io::Error {
+    if error.kind() != io::ErrorKind::ReadOnlyFilesystem {
+        return error;
+    }
+    match seeing_only() {
+        Some(service) => {
+            let why = format!("{service}'s sign-in only lets toca see your files, not change them");
+            io::Error::new(io::ErrorKind::ReadOnlyFilesystem, why)
+        }
+        None => error,
+    }
 }
 
 /// How much of a played file is fetched before its player opens it: the start, enough to
@@ -623,6 +654,18 @@ mod tests {
         assert_eq!(unknown.load(Ordering::Relaxed), 3000);
         stop.store(true, Ordering::Relaxed);
         assert!(!fetch(&file, &[0..3000], &AtomicU64::new(0), &stop).unwrap());
+    }
+
+    #[test]
+    fn says_why_an_account_that_only_sees_refuses_a_change() {
+        let refused = || io::Error::from(io::ErrorKind::ReadOnlyFilesystem);
+        let drive = || Some("Google Drive".to_string());
+        let said = explain(refused(), drive).to_string();
+        assert_eq!(said, "Google Drive's sign-in only lets toca see your files, not change them");
+        assert_eq!(explain(refused(), || None).kind(), io::ErrorKind::ReadOnlyFilesystem);
+        assert_eq!(explain(refused(), || None).to_string(), refused().to_string());
+        let missing = explain(io::Error::from(io::ErrorKind::NotFound), || unreachable!());
+        assert_eq!(missing.kind(), io::ErrorKind::NotFound);
     }
 
     #[test]

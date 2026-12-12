@@ -11,7 +11,10 @@ use std::{
 
 use jiff::Zoned;
 
-use crate::trash::{self, Trash, Trashed};
+use crate::{
+    cloud,
+    trash::{self, Trash, Trashed},
+};
 
 /// Why `name` can't name a file, in words for the user; `None` when it can.
 pub fn check_name(name: &str) -> Option<&'static str> {
@@ -41,7 +44,7 @@ pub fn new_folder(dir: &Path, name: &str) -> io::Result<PathBuf> {
     let path = dir.join(name);
     fs::create_dir(&path).map_err(|e| match e.kind() {
         io::ErrorKind::AlreadyExists => invalid("Something with that name is already here"),
-        _ => e,
+        _ => cloud::explained(dir, e),
     })?;
     Ok(path)
 }
@@ -57,7 +60,7 @@ pub fn rename(path: &Path, name: &str) -> io::Result<PathBuf> {
     }
     rename_no_replace(path, &target).map_err(|e| match e.kind() {
         io::ErrorKind::AlreadyExists => invalid("Something with that name is already here"),
-        _ => e,
+        _ => cloud::explained(path, e),
     })?;
     Ok(target)
 }
@@ -230,7 +233,7 @@ pub fn transfer(
                 Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {
                     copy_tree(source, &target, &mut state, &mut done, cancel, progress)
                 }
-                Err(e) => return (done, Some(e)),
+                Err(e) => return (done, Some(cloud::explained(source, e))),
             },
         };
         if let Err(error) = copied {
@@ -238,7 +241,7 @@ pub fn transfer(
                 let cleaned = Trash::for_path(&target, home_trash).and_then(|t| t.put(&target, now));
                 done.partial = Some(cleaned.map_or(Partial::LeftAt(target), Partial::Trashed));
             }
-            return (done, Some(error));
+            return (done, Some(cloud::explained(dest, error)));
         }
         // The copy is whole: a move then sends the original to the trash. If that fails the
         // file is in both places, which is reported but loses nothing.

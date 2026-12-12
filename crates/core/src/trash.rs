@@ -181,11 +181,8 @@ pub fn restore(trashed: &Trashed) -> io::Result<()> {
 /// doesn't list what it no longer holds.
 pub fn delete_forever(path: &Path) -> io::Result<()> {
     let metadata = fs::symlink_metadata(path)?;
-    if metadata.is_dir() {
-        fs::remove_dir_all(path)?;
-    } else {
-        fs::remove_file(path)?;
-    }
+    let removed = if metadata.is_dir() { fs::remove_dir_all(path) } else { fs::remove_file(path) };
+    removed.map_err(|e| crate::cloud::explained(path, e))?;
     if let (Some(files), Some(name)) = (path.parent(), path.file_name())
         && files.file_name().is_some_and(|n| n == "files")
         && is_in_trash(path)
