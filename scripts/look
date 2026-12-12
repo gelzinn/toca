@@ -21,8 +21,9 @@
 # private sway after the keys, as `wl-paste` to read what the app copied; its output goes to
 # stdout.
 #
-# Programs the app starts (terminal, editors, xdg-open) are stand-ins that only note their
-# arguments in target/look-launched.log, so nothing opens on the user's screen. The trash is
+# Programs the app starts (terminal, editors, xdg-open, udisksctl, umount) are stand-ins that
+# only note their arguments in target/look-launched.log, so nothing opens on the user's screen
+# and no disk is mounted or unmounted; lsblk lists made-up disks. The trash is
 # target/look-data/Trash, on the same drive as the fixture, so deleting there never reaches
 # the user's own trash.
 #
@@ -112,6 +113,28 @@ for program in zed zeditor xdg-terminal-exec omarchy-launch-editor xdg-open; do
   printf '#!/bin/sh\necho "%s $*" >>"%s"\n' "$program" "$launched" >"$run/bin/$program"
   chmod +x "$run/bin/$program"
 done
+# Mounting and unmounting only note what they were asked, whether or not the tools are
+# installed, so a test never mounts a disk or takes one away from the user. lsblk lists made-up
+# disks instead of the machine's.
+for program in udisksctl umount; do
+  printf '#!/bin/sh\necho "%s $*" >>"%s"\n' "$program" "$launched" >"$run/bin/$program"
+  chmod +x "$run/bin/$program"
+done
+cat >"$run/bin/lsblk" <<'LSBLK'
+#!/bin/sh
+cat <<'JSON'
+{"blockdevices": [
+  {"path": "/dev/sdx", "type": "disk", "fstype": null, "parttype": null, "label": null, "partlabel": null, "uuid": null, "size": 64023257088, "mountpoints": [null]},
+  {"path": "/dev/sdx1", "type": "part", "fstype": "exfat", "parttype": "0x7", "label": "Pendrive", "partlabel": null, "uuid": "1A2B-3C4D", "size": 64022208512, "mountpoints": [null]},
+  {"path": "/dev/sdy1", "type": "part", "fstype": "vfat", "parttype": "c12a7328-f81f-11d2-ba4b-00a0c93ec93b", "label": null, "partlabel": "EFI system partition", "uuid": "AB12-CD34", "size": 104857600, "mountpoints": [null]},
+  {"path": "/dev/sdy2", "type": "part", "fstype": "ext4", "parttype": "0fc63daf-8483-4772-8e79-3d69d8477de4", "label": "Fotos 2019", "partlabel": null, "uuid": "8f1c2e7a-0000-4000-8000-000000000001", "size": 500107862016, "mountpoints": [null]},
+  {"path": "/dev/sdy3", "type": "part", "fstype": "swap", "parttype": "0657fd6d-a4ab-43c4-84e5-0933c84b4f4f", "label": null, "partlabel": null, "uuid": "8f1c2e7a-0000-4000-8000-000000000002", "size": 8589934592, "mountpoints": [null]},
+  {"path": "/dev/sdy4", "type": "part", "fstype": "crypto_LUKS", "parttype": "0fc63daf-8483-4772-8e79-3d69d8477de4", "label": "Cofre", "partlabel": null, "uuid": "8f1c2e7a-0000-4000-8000-000000000003", "size": 250059350016, "mountpoints": [null]},
+  {"path": "/dev/sdz1", "type": "part", "fstype": "btrfs", "parttype": "0fc63daf-8483-4772-8e79-3d69d8477de4", "label": null, "partlabel": null, "uuid": "8f1c2e7a-0000-4000-8000-000000000004", "size": 1000204886016, "mountpoints": ["/"]}
+]}
+JSON
+LSBLK
+chmod +x "$run/bin/lsblk"
 # toca keeps its panes' widths in the state folder, so the app gets one of its own; the Omarchy
 # theme lives there too, and is linked in to be read as it is.
 mkdir -p "$root/target/look-state"
