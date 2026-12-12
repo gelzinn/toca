@@ -303,6 +303,10 @@ pub struct Browser {
     /// The entry the preview is being read for, so a render doesn't start the same read twice.
     preview_loading: Option<PathBuf>,
     _preview_load: Option<Task<()>>,
+    /// How what a cloud file's preview needs is being brought down, or was.
+    cloud_preview: Option<preview::CloudPreview>,
+    preview_stop: Option<Arc<AtomicBool>>,
+    _preview_tick: Option<Task<()>>,
     _thumbs_ready: gpui::Subscription,
     /// Set when the list should take keyboard focus back at the next render, as when a search
     /// closes from code that has no window at hand.
@@ -380,6 +384,9 @@ impl Browser {
             preview: None,
             preview_loading: None,
             _preview_load: None,
+            cloud_preview: None,
+            preview_stop: None,
+            _preview_tick: None,
             refocus_list: false,
             _load: None,
             _watch: None,

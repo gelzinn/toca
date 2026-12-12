@@ -97,6 +97,10 @@ impl Browser {
     }
 
     pub(super) fn toggle_preview(&mut self, cx: &mut Context<Self>) {
+        // What a cloud file's preview was bringing down isn't wanted with the pane closed.
+        self.stop_cloud_preview();
+        self.preview_loading = None;
+        self._preview_load = None;
         layout::toggle_preview(cx);
         cx.notify();
     }

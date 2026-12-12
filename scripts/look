@@ -351,6 +351,9 @@ mount)
   printf 'Lista de compras\n' >"$point/Documentos/lista.txt"
   printf 'Orçamento\n' >"$point/Documentos/Orçamento 2025.csv"
   : >"$point/Apresentação.pdf"
+  # Files with something in them, whose preview the pane brings down to show.
+  cp "@FIXTURE@/relatorio.pdf" "$point/Relatório final.pdf"
+  cp "@FIXTURE@/foto-praia-02.jpg" "$point/Fotos de 2024/praia.jpg"
   # Each mount is a device of its own, as each of rclone's is.
   printf '999 1 0:%s / %s %s,nosuid,nodev - fuse.rclone %s %s,user_id=1000\n' \
     "$((90 + $(grep -c '^rclone mount ' "@LAUNCHED@")))" \
@@ -359,7 +362,7 @@ mount)
   if [ "${LOOK_MOUNT:-}" = gone ] && [ "$remote" = gdrive: ]; then rm -rf "$point"; fi ;;
 esac
 RCLONE
-sed -i "s|@LAUNCHED@|$launched|g; s|@CONF@|$rclone_conf|g; s|@MOUNTINFO@|$mountinfo|g; s|@ADDED@|$added|g; s|@TRASH@|$trash|g" "$run/bin/rclone"
+sed -i "s|@LAUNCHED@|$launched|g; s|@CONF@|$rclone_conf|g; s|@MOUNTINFO@|$mountinfo|g; s|@ADDED@|$added|g; s|@TRASH@|$trash|g; s|@FIXTURE@|$root/target/fixture/projeto|g" "$run/bin/rclone"
 cat >"$run/bin/fusermount3" <<'FUSERMOUNT'
 #!/bin/sh
 echo "fusermount3 $*" >>"@LAUNCHED@"

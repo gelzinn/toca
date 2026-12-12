@@ -208,7 +208,11 @@ tabs; holding the gear down opens a quick menu of them instead.
   A file opened there is brought down first, with how far that's got in the status bar and
   Esc to stop it: all of it, or for a video or a song only its start and end, enough for the
   player to begin. Google's own documents, Docs, Sheets and Slides, which the mount may give as
-  empty files, come down whole as a copy that opens instead.
+  empty files, come down whole as a read-only copy that opens instead.
+  The preview pane shows a file there without opening it: the start of a text, or the picture
+  of an image, a PDF or an Office document up to 64 MB, brought down into rclone's cache and not
+  saved anywhere of yours. From the pane or the file's menu, Download keeps a copy in Downloads,
+  and Open in Google Drive shows it on Drive's site, Google's documents included.
   An account signed in again with leave to change files, or only to see them, is mounted again
   to match.
   An account in trouble, one that stopped answering or that the service is turning away, gets
