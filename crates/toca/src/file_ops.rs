@@ -69,6 +69,8 @@ struct Clip {
     mode: Mode,
     paths: Vec<PathBuf>,
     text: String,
+    /// The same paths, to look one up as each row is drawn.
+    cut: std::collections::HashSet<PathBuf>,
 }
 
 pub struct Job {
@@ -120,6 +122,11 @@ impl FileOps {
         self.clipboard.is_some()
     }
 
+    /// Whether `path` was cut and waits to be pasted, which the list shows faded.
+    pub fn is_cut(&self, path: &Path) -> bool {
+        self.clipboard.as_ref().is_some_and(|clip| clip.mode == Mode::Move && clip.cut.contains(path))
+    }
+
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty() && self.job.is_none() && !self.busy
     }
@@ -156,7 +163,9 @@ impl FileOps {
         cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
         let verb = if mode == Mode::Move { "Cut" } else { "Copied" };
         self.tell(format!("{verb} {}: Ctrl+V pastes", items(&paths)), cx);
-        self.clipboard = Some(Clip { mode, paths, text });
+        let cut = paths.iter().cloned().collect();
+        self.clipboard = Some(Clip { mode, paths, text, cut });
+        cx.notify();
     }
 
     /// Pastes into `dest` what was cut or copied, in toca or, as paths, anywhere else.

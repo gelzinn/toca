@@ -36,7 +36,8 @@ impl Browser {
                     .rounded(theme.small_radius())
                     .when(selected, |row| row.bg(theme.selection))
                     .when(!selected, |row| row.hover(|row| row.bg(theme.hover)))
-                    .when(entry.hidden || ignored, |row| row.opacity(0.6));
+                    .when(entry.hidden || ignored, |row| row.opacity(0.6))
+                    .when(self.ops.read(cx).is_cut(&entry.path), |row| row.opacity(0.45));
                 let name = self
                     .rename_field(entry, &theme)
                     .unwrap_or_else(|| div().truncate().child(entry.name.clone()).into_any_element());
