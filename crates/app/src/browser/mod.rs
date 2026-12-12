@@ -40,6 +40,7 @@ use toca_core::{
 };
 
 use crate::{
+    cloud_mounts,
     context_menu::{ContextMenu, MenuEvent, MenuItem},
     dev_tools::DevTools,
     file_ops::{FileOps, Ops, OpsEvent},
@@ -191,6 +192,10 @@ struct Computer {
     drives: Vec<Drive>,
     selected: Option<usize>,
     loading: bool,
+    /// The drives still being asked how full they are.
+    asking: HashSet<PathBuf>,
+    /// The drives that didn't answer.
+    silent: HashSet<PathBuf>,
     _load: Option<Task<()>>,
 }
 
@@ -291,7 +296,9 @@ pub struct Browser {
     _load: Option<Task<()>>,
     /// The folder being watched, with the watcher and the task that reloads on its events.
     _watch: Option<(PathBuf, notify::RecommendedWatcher, Task<()>)>,
-    _mounts: gpui::Subscription,
+    /// Drives mounted and taken out, and what's learned of the cloud accounts, for the Computer
+    /// view.
+    _mounts: [gpui::Subscription; 2],
 }
 
 impl Browser {
@@ -358,11 +365,18 @@ impl Browser {
             refocus_list: false,
             _load: None,
             _watch: None,
-            _mounts: cx.observe_global::<Mounts>(|this, cx| {
-                if this.computer.is_some() {
-                    this.load_drives(cx);
-                }
-            }),
+            _mounts: [
+                cx.observe_global::<Mounts>(|this, cx| {
+                    if this.computer.is_some() {
+                        this.load_drives(cx);
+                    }
+                }),
+                cx.observe_global::<cloud_mounts::Known>(|this, cx| {
+                    if this.computer.is_some() {
+                        cx.notify();
+                    }
+                }),
+            ],
         };
         this.load(dir, select.map_or(Focus::First, Focus::Name), cx);
         this

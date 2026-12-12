@@ -14,7 +14,7 @@ use toca_core::{
 use super::Workspace;
 use crate::{
     browser::{DragChip, FileDrag},
-    icons, layout,
+    cloud_mounts, icons, layout,
     theme::Theme,
 };
 
@@ -182,6 +182,9 @@ impl Workspace {
                 let menu_place = place.clone();
                 let target = place.clone();
                 let glyph = icons::place_of(place);
+                let icon = icons::glyph(glyph, theme.text_size, &theme);
+                // A cloud account in trouble, as one the service is holding back, is marked.
+                let troubled = place.kind == PlaceKind::Cloud && cloud_mounts::trouble(&place.path, cx).is_some();
                 let drag = PlaceDrag { section, place: place.clone(), index: i };
                 let accent = theme.accent;
                 let spot = self.bookmark_spot.filter(|(at, _)| *at == i).map(|(_, after)| after);
@@ -287,7 +290,10 @@ impl Workspace {
                             .flex_shrink_0()
                             .justify_center()
                             .text_color(if active { theme.accent } else { theme.muted })
-                            .child(icons::glyph(icons::place_of(place), theme.text_size, &theme)),
+                            .child(match troubled {
+                                true => icons::flagged(icon, theme.text_size, &theme),
+                                false => icon,
+                            }),
                     )
                     .child(div().min_w_0().truncate().child(place.label.clone()))
             }))

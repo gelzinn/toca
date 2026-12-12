@@ -20,25 +20,38 @@ struct About {
     fraction: f32,
     /// Its bar's color: nearly full is worth noticing from across the room, as on Windows.
     bar: Hsla,
+    /// How full it is, or what's wrong with it, in red, when something is.
     usage: String,
+    usage_color: Hsla,
+    trouble: bool,
     /// Its label, when the name isn't it already, and its filesystem.
     details: String,
 }
 
 impl About {
-    fn of(drive: &Drive, theme: &Theme) -> Self {
+    fn of(drive: &Drive, computer: &Computer, theme: &Theme, cx: &App) -> Self {
         let fraction = drive.space.map_or(0., |s| s.fraction());
         let mut details = vec![drives::describe_fs(&drive.fs_type)];
         if let Some(label) = drive.label.as_ref().filter(|l| **l != drive.name) {
             details.insert(0, label.clone());
         }
+        let trouble = drive
+            .is_cloud()
+            .then(|| cloud_mounts::trouble(&drive.mount, cx))
+            .flatten()
+            .or_else(|| computer.silent.contains(&drive.mount).then_some("it isn't answering"));
+        let usage = match (trouble, drive.space) {
+            (Some(trouble), _) => sentence(trouble),
+            (None, Some(space)) => format!("{} free of {}", fmt::size(space.free), fmt::size(space.total)),
+            (None, None) if computer.asking.contains(&drive.mount) => String::new(),
+            (None, None) => "Size unknown".to_string(),
+        };
         Self {
             fraction,
             bar: if fraction >= 0.9 { theme.error } else { theme.accent },
-            usage: match drive.space {
-                Some(space) => format!("{} free of {}", fmt::size(space.free), fmt::size(space.total)),
-                None => "Size unknown".to_string(),
-            },
+            usage,
+            usage_color: if trouble.is_some() { theme.error } else { theme.muted },
+            trouble: trouble.is_some(),
             details: details.join(" · "),
         }
     }
@@ -70,7 +83,7 @@ impl Browser {
         let view = self.view(cx);
         let drives = computer.drives.iter().enumerate().map(|(ix, drive)| {
             let selected = computer.selected == Some(ix);
-            let about = About::of(drive, &theme);
+            let about = About::of(drive, computer, &theme, cx);
             let item = div()
                 .id(("drive", ix))
                 .relative()
@@ -97,12 +110,13 @@ impl Browser {
                 // Where the keyboard opens the drive's menu.
                 .when(selected, |item| item.child(self.anchors.mark("drive")));
             let glyph = |side: f32| {
+                let glyph = icons::glyph(icons::drive(drive), px(side), &theme);
                 div()
                     .flex_shrink_0()
                     .flex()
                     .justify_center()
                     .text_color(if selected { theme.accent } else { theme.muted })
-                    .child(icons::glyph(icons::drive(drive), px(side), &theme))
+                    .child(if about.trouble { icons::flagged(glyph, px(side), &theme) } else { glyph })
             };
             match view {
                 View::Grid => drive_tile(item, drive, &about, selected, glyph(30.).w(px(36.)), &theme),
@@ -199,6 +213,12 @@ impl Browser {
     }
 }
 
+/// `words` as a sentence on its own: with a capital.
+fn sentence(words: &str) -> String {
+    let mut chars = words.chars();
+    chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default()
+}
+
 /// A tile of the Grid view: the icon, then the name over the bar and the space left.
 fn drive_tile(
     item: Stateful<Div>,
@@ -247,7 +267,7 @@ fn drive_tile(
                         ),
                 )
                 .child(about.meter(theme))
-                .child(div().text_size(px(12.)).text_color(theme.muted).child(about.usage.clone())),
+                .child(div().truncate().text_size(px(12.)).text_color(about.usage_color).child(about.usage.clone())),
         )
 }
 
@@ -288,7 +308,7 @@ fn drive_line(
                 .flex_col()
                 .gap_1()
                 .child(about.meter(theme))
-                .child(div().text_size(px(12.)).text_color(theme.muted).child(about.usage.clone())),
+                .child(div().truncate().text_size(px(12.)).text_color(about.usage_color).child(about.usage.clone())),
         )
 }
 
@@ -358,10 +378,28 @@ fn drive_row(
         .child(div().flex_1().min_w(px(table::NAME_MIN)).truncate().child(drive.name.clone()))
         .child(detail_cell(0).text_color(theme.muted).child(div().truncate().child(label)))
         .child(detail_cell(1).text_color(theme.muted).child(drives::describe_fs(&drive.fs_type)))
-        .child(detail_cell(2).child(used))
-        .child(detail_cell(3).text_color(theme.muted).child(size(drive.space.map(|s| s.used))))
-        .child(detail_cell(4).text_color(theme.muted).child(size(drive.space.map(|s| s.free))))
-        .child(detail_cell(5).text_color(theme.muted).child(size(drive.space.map(|s| s.total))))
+        .map(|row| match about.trouble {
+            // What's wrong takes the space columns: it says more than they would.
+            true => {
+                // The columns it takes, and the gaps between them.
+                let columns = &DETAILS[2..];
+                let width: f32 = columns.iter().map(|(_, width)| width).sum::<f32>() + 8. * (columns.len() - 1) as f32;
+                row.child(
+                    div()
+                        .w(px(width))
+                        .flex_shrink_0()
+                        .pl_4()
+                        .truncate()
+                        .text_color(about.usage_color)
+                        .child(about.usage.clone()),
+                )
+            }
+            false => row
+                .child(detail_cell(2).child(used))
+                .child(detail_cell(3).text_color(theme.muted).child(size(drive.space.map(|s| s.used))))
+                .child(detail_cell(4).text_color(theme.muted).child(size(drive.space.map(|s| s.free))))
+                .child(detail_cell(5).text_color(theme.muted).child(size(drive.space.map(|s| s.total)))),
+        })
         .child(
             div().flex_1().min_w_0().pl_4().truncate().text_color(theme.muted).child(drive.mount.display().to_string()),
         )

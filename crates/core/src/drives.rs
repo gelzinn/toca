@@ -1,12 +1,15 @@
 //! The drives the Computer view lists, and how full each one is.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     ffi::OsString,
     fs, io,
     os::fd::AsFd,
     path::{Path, PathBuf},
     process::Command,
+    sync::{LazyLock, Mutex, PoisonError, mpsc},
+    thread,
+    time::Duration,
 };
 
 use serde::Deserialize;
@@ -25,6 +28,13 @@ pub struct Drive {
     /// On a USB bus or a card reader, or marked removable: a drive that can be unplugged.
     pub external: bool,
     pub space: Option<Space>,
+}
+
+impl Drive {
+    /// A cloud account, mounted through rclone.
+    pub fn is_cloud(&self) -> bool {
+        crate::mounts::is_cloud(&self.fs_type)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,8 +63,9 @@ struct Mount {
     source: String,
 }
 
-/// The mounted drives, the system drive first. Reads mountinfo and the drives' labels, and asks
-/// each drive how full it is, which can block on a slow or gone drive: call it off the UI thread.
+/// The mounted drives, the system drive first, from mountinfo and the drives' labels, without
+/// their space: the drives themselves aren't asked anything, so one that doesn't answer can't
+/// hold up the list. [`measure`] asks each how full it is.
 pub fn load() -> Vec<Drive> {
     let mountinfo = crate::mounts::mountinfo();
     let user = std::env::var("USER").unwrap_or_default();
@@ -70,15 +81,7 @@ pub fn load() -> Vec<Drive> {
                 b"/home" => "Home".to_string(),
                 _ => mount.mount.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
             };
-            Drive {
-                name,
-                label,
-                space: space(&mount.mount).ok(),
-                fs_type: mount.fs_type,
-                mount: mount.mount,
-                system,
-                external,
-            }
+            Drive { name, label, space: None, fs_type: mount.fs_type, mount: mount.mount, system, external }
         })
         .collect()
 }
@@ -99,6 +102,51 @@ fn is_removable(source: &Path) -> bool {
         .iter()
         .any(|dir| fs::read_to_string(dir.join("removable")).is_ok_and(|v| v.trim() == "1"));
     on_removable_bus || flagged
+}
+
+/// What asking a drive how full it is came to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Measured {
+    Space(Space),
+    /// It said it couldn't: a mount whose program has gone, a share that's offline.
+    Failed,
+    /// No answer in time, or it's still on an earlier ask.
+    Slow,
+}
+
+/// The drives being asked how full they are, so one that doesn't answer is waited on by one
+/// thread, however often it's asked.
+static ASKING: LazyLock<Mutex<HashSet<PathBuf>>> = LazyLock::new(Default::default);
+
+/// How full the drive mounted at `mount` is, asked on a thread of its own and waited for up to
+/// `patience`. A cloud account the service is holding back, or a network share that's gone, can
+/// keep the call waiting for minutes; then it holds up nothing but that thread, and the drive
+/// isn't asked again until it answers.
+pub fn measure(mount: &Path, patience: Duration) -> Measured {
+    measure_with(mount, patience, space)
+}
+
+fn measure_with(mount: &Path, patience: Duration, ask: fn(&Path) -> io::Result<Space>) -> Measured {
+    let asking = || ASKING.lock().unwrap_or_else(PoisonError::into_inner);
+    if !asking().insert(mount.to_path_buf()) {
+        return Measured::Slow;
+    }
+    let (tx, rx) = mpsc::channel();
+    let path = mount.to_path_buf();
+    let spawned = thread::Builder::new().name("toca-statfs".into()).spawn(move || {
+        let answer = ask(&path);
+        ASKING.lock().unwrap_or_else(PoisonError::into_inner).remove(&path);
+        tx.send(answer).ok();
+    });
+    if spawned.is_err() {
+        asking().remove(mount);
+        return Measured::Failed;
+    }
+    match rx.recv_timeout(patience) {
+        Ok(Ok(space)) => Measured::Space(space),
+        Ok(Err(_)) => Measured::Failed,
+        Err(_) => Measured::Slow,
+    }
 }
 
 pub(crate) fn space(path: &Path) -> io::Result<Space> {
@@ -351,6 +399,38 @@ pub fn describe_fs(fs_type: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const SPACE: Space = Space { total: 100, used: 40, free: 60 };
+
+    fn quick(_: &Path) -> io::Result<Space> {
+        Ok(SPACE)
+    }
+
+    fn stuck(_: &Path) -> io::Result<Space> {
+        thread::sleep(Duration::from_millis(400));
+        Ok(SPACE)
+    }
+
+    fn gone(_: &Path) -> io::Result<Space> {
+        Err(io::Error::from(io::ErrorKind::NotConnected))
+    }
+
+    #[test]
+    fn measures_a_drive_that_answers() {
+        let patience = Duration::from_secs(2);
+        assert_eq!(measure_with(Path::new("/test/quick"), patience, quick), Measured::Space(SPACE));
+        assert_eq!(measure_with(Path::new("/test/gone"), patience, gone), Measured::Failed);
+    }
+
+    #[test]
+    fn gives_up_on_a_drive_that_doesnt_answer_and_waits_for_it_once() {
+        let mount = Path::new("/test/stuck");
+        assert_eq!(measure_with(mount, Duration::from_millis(50), stuck), Measured::Slow);
+        // Still on the first ask: not asked again, however quick the ask would be.
+        assert_eq!(measure_with(mount, Duration::from_secs(2), quick), Measured::Slow);
+        thread::sleep(Duration::from_millis(600));
+        assert_eq!(measure_with(mount, Duration::from_secs(2), quick), Measured::Space(SPACE));
+    }
 
     #[test]
     fn lists_only_drives_to_mount() {

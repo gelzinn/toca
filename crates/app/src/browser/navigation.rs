@@ -44,7 +44,14 @@ impl Browser {
                 self.load(dir, focus, cx);
             }
             Location::Computer => {
-                self.computer = Some(Computer { drives: Vec::new(), selected: None, loading: true, _load: None });
+                self.computer = Some(Computer {
+                    drives: Vec::new(),
+                    selected: None,
+                    loading: true,
+                    asking: HashSet::new(),
+                    silent: HashSet::new(),
+                    _load: None,
+                });
                 self.load_drives(cx);
                 cx.notify();
             }
@@ -67,31 +74,73 @@ impl Browser {
 
     /// Reads the drives again, keeping the selected one. With nothing selected yet, it lands on
     /// the drive the view came from, so going up from `/` selects the system drive.
+    /// The drives show at once, and each one's space as it comes: a drive that doesn't answer,
+    /// as a cloud account the service is holding back, holds up nothing else.
     pub(super) fn load_drives(&mut self, cx: &mut Context<Self>) {
         let Some(computer) = &mut self.computer else { return };
         let read = cx.background_spawn(async { drives::load() });
         computer._load = Some(cx.spawn(async move |this, cx| {
-            let drives = read.await;
-            this.update(cx, |this, cx| {
-                let dir = this.dir.clone();
-                let Some(computer) = &mut this.computer else { return };
-                let kept = computer.selected.and_then(|ix| computer.drives.get(ix)).map(|d| d.mount.clone());
-                let from = drives
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, d)| dir.starts_with(&d.mount))
-                    .max_by_key(|(_, d)| d.mount.components().count())
-                    .map(|(ix, _)| ix);
-                computer.selected = kept
-                    .and_then(|mount| drives.iter().position(|d| d.mount == mount))
-                    .or(from)
-                    .or((!drives.is_empty()).then_some(0));
-                computer.drives = drives;
-                computer.loading = false;
-                cx.notify();
-            })
-            .ok();
+            let mut drives = read.await;
+            let asked = this
+                .update(cx, |this, cx| {
+                    let dir = this.dir.clone();
+                    let Some(computer) = &mut this.computer else { return Vec::new() };
+                    // What was known of each drive's space shows until it's told again.
+                    for drive in &mut drives {
+                        drive.space = computer.drives.iter().find(|d| d.mount == drive.mount).and_then(|d| d.space);
+                    }
+                    let kept = computer.selected.and_then(|ix| computer.drives.get(ix)).map(|d| d.mount.clone());
+                    let from = drives
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, d)| dir.starts_with(&d.mount))
+                        .max_by_key(|(_, d)| d.mount.components().count())
+                        .map(|(ix, _)| ix);
+                    computer.selected = kept
+                        .and_then(|mount| drives.iter().position(|d| d.mount == mount))
+                        .or(from)
+                        .or((!drives.is_empty()).then_some(0));
+                    computer.asking = drives.iter().map(|d| d.mount.clone()).collect();
+                    let asked = drives.iter().map(|d| (d.mount.clone(), d.is_cloud())).collect();
+                    computer.drives = drives;
+                    computer.loading = false;
+                    cx.notify();
+                    asked
+                })
+                .unwrap_or_default();
+            let mut answers: futures::stream::FuturesUnordered<_> = (asked.into_iter())
+                .map(|(mount, cloud)| {
+                    let asking = mount.clone();
+                    let answer =
+                        cx.background_spawn(async move { drives::measure(&asking, toca_core::cloud::MOUNT_PATIENCE) });
+                    async move { (mount, cloud, answer.await) }
+                })
+                .collect();
+            while let Some((mount, cloud, answer)) = answers.next().await {
+                this.update(cx, |this, cx| this.measured(mount, cloud, answer, cx)).ok();
+            }
         }));
+    }
+
+    /// Takes how full the drive at `mount` is, or that it didn't say.
+    fn measured(&mut self, mount: PathBuf, cloud: bool, answer: drives::Measured, cx: &mut Context<Self>) {
+        if cloud {
+            cloud_mounts::measured(&mount, answer, cx);
+        }
+        let Some(computer) = &mut self.computer else { return };
+        computer.asking.remove(&mount);
+        match answer {
+            drives::Measured::Space(space) => {
+                computer.silent.remove(&mount);
+                if let Some(drive) = computer.drives.iter_mut().find(|d| d.mount == mount) {
+                    drive.space = Some(space);
+                }
+            }
+            _ => {
+                computer.silent.insert(mount);
+            }
+        }
+        cx.notify();
     }
 
     pub(super) fn load(&mut self, dir: PathBuf, focus: Focus, cx: &mut Context<Self>) {

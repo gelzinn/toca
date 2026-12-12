@@ -15,7 +15,7 @@ use toca_core::places::{self, Places};
 use crate::{
     bookmark_watch::Bookmarks,
     browser::Browser,
-    icons,
+    cloud_mounts, icons,
     mount_watch::Mounts,
     settings_page::{self, SettingsPage, SidebarLists},
     shortcuts::{Dismissed, Shortcuts},
@@ -47,7 +47,7 @@ pub struct Workspace {
     /// Where folders dragged from the list would go among the bookmarks: beside the one at
     /// this index, after it when the bool says so.
     bookmark_spot: Option<(usize, bool)>,
-    _mounts: [Subscription; 2],
+    _mounts: [Subscription; 3],
 }
 
 /// The gear at the foot of the sidebar: a click opens the settings page, and holding it down
@@ -92,6 +92,8 @@ impl Workspace {
         let mounts = cx.observe_global::<Mounts>(|this, cx| this.reload_places(cx));
         // So does a bookmark added or taken out, here or in another program.
         let bookmarks = cx.observe_global::<Bookmarks>(|this, cx| this.reload_places(cx));
+        // A cloud account in trouble is marked, and the mark goes once it's fine.
+        let accounts = cx.observe_global::<cloud_mounts::Known>(|_, cx| cx.notify());
         let mut this = Self {
             tabs: Vec::new(),
             active: 0,
@@ -103,7 +105,7 @@ impl Workspace {
             chooser: None,
             drives: drives::DriveWork::default(),
             bookmark_spot: None,
-            _mounts: [mounts, bookmarks],
+            _mounts: [mounts, bookmarks, accounts],
         };
         share_place_folders(&this.places, cx);
         this.load_unmounted(cx);

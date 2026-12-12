@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use gpui::{App, Div, Global, Hsla, Pixels, div, prelude::*};
+use gpui::{App, Div, Global, Hsla, Pixels, div, prelude::*, px};
 use toca_core::{listing::Entry, places::PlaceKind, theme::Hue};
 
 use crate::theme::Theme;
@@ -93,6 +93,13 @@ pub fn entry_in(entry: &Entry, theme: &Theme, cx: &App) -> (&'static str, Hsla) 
 pub fn glyph(glyph: &'static str, size: Pixels, theme: &Theme) -> Div {
     let offset = theme.ink.get(glyph).offset;
     div().relative().left(-size * offset).text_size(size).child(glyph)
+}
+
+/// `icon`, made by [`glyph`] at `size`, with a red dot on its upper corner: something is wrong
+/// with what it stands for.
+pub fn flagged(icon: Div, size: Pixels, theme: &Theme) -> Div {
+    let dot = (size * 0.5).max(px(6.)).min(px(10.));
+    icon.child(div().absolute().top(-dot * 0.3).right(-dot * 0.6).size(dot).rounded_full().bg(theme.error))
 }
 
 pub fn entry(entry: &Entry, theme: &Theme) -> (&'static str, Hsla) {

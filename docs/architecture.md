@@ -45,7 +45,7 @@ window, it moves to the core.
 | `file_ops.rs`, `clipboard.rs` | Changes on disk shared by every tab: copies and moves, the undo list, the clipboard |
 | `prefs.rs`, `layout.rs`, `theme.rs` | Settings, layout and theme as GPUI globals: a change shows in every tab |
 | `bookmark_watch.rs`, `mount_watch.rs`, `desktop_watch.rs` | Following bookmarks, drives and the desktop's theme as they change |
-| `cloud_mounts.rs` | Mounting the cloud accounts the sidebar shows, as toca starts and as one is signed in |
+| `cloud_mounts.rs` | Mounting the cloud accounts the sidebar shows, as toca starts and as one is signed in, and which accounts are in trouble, asked again every minute until they're fine |
 | `thumbs.rs`, `icons.rs`, `ink.rs` | Thumbnails in memory, file icons as Nerd Font glyphs, and where each glyph's drawing sits |
 | `portal.rs`, `dev_tools.rs` | The file chooser service; the terminals and editors found at startup |
 

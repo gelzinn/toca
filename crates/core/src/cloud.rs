@@ -69,6 +69,26 @@ pub enum Status {
 }
 
 impl Status {
+    /// What's wrong with the account, when something is, as said beside it: nothing while it's
+    /// fine or still being checked.
+    pub fn trouble(self) -> Option<&'static str> {
+        match self {
+            Status::SignedOut => Some("the sign-in expired or was taken back"),
+            Status::Unreachable => Some("couldn't reach it"),
+            Status::Limited => Some("the service is turning requests away for now"),
+            Status::Failed => Some("couldn't check the sign-in"),
+            Status::Checking | Status::SignedIn { .. } => None,
+        }
+    }
+
+    /// What a mounted account's space says of it: signed in, with the space, when the service
+    /// told rclone; nothing when rclone gave the petabyte with none of it used that it gives for
+    /// a space it doesn't know, which it also does when the service didn't answer it.
+    pub fn of_space(space: crate::drives::Space) -> Option<Status> {
+        (space.used > 0 && space.total < 1 << 50)
+            .then_some(Status::SignedIn { used: Some(space.used), total: Some(space.total) })
+    }
+
     /// Whether signing in again is what this account needs.
     pub fn needs_sign_in(self) -> bool {
         self == Status::SignedOut
@@ -123,15 +143,18 @@ pub fn check(name: &str) -> Status {
     if ok { parse_about(&stdout) } else { classify_failure(&stderr) }
 }
 
+/// How long a mounted account is given to say how full it is before the service is asked
+/// instead: rclone retries a request the service turned away, for minutes.
+pub const MOUNT_PATIENCE: Duration = Duration::from_secs(5);
+
 /// How an account is doing. Mounted, it's asked of the mount, whose connection works already,
-/// rather than of the service once more; the mount says nothing of the space when the service
-/// didn't answer it, and then the service is asked.
+/// rather than of the service once more; when the mount doesn't answer in time, or says nothing
+/// of the space, the service is asked.
 pub fn check_account(name: &str, mounted_at: Option<&std::path::Path>) -> Status {
-    // rclone gives a petabyte and none of it used for a space it doesn't know.
-    let known = |space: &crate::drives::Space| space.used > 0 && space.total < 1 << 50;
-    match mounted_at.and_then(|point| crate::drives::space(point).ok()).filter(known) {
-        Some(space) => Status::SignedIn { used: Some(space.used), total: Some(space.total) },
-        None => check(name),
+    let answer = mounted_at.map(|point| crate::drives::measure(point, MOUNT_PATIENCE));
+    match answer {
+        Some(crate::drives::Measured::Space(space)) => Status::of_space(space).unwrap_or_else(|| check(name)),
+        _ => check(name),
     }
 }
 

@@ -115,7 +115,8 @@ open, the request goes on to Folio's, or else GTK's.
 
 - **Computer** shows every drive and how full it is, as tiles, a list, or a table with the
   label, format, space used and free, size and where it's mounted. Drives show up and go away
-  as they're plugged in and out.
+  as they're plugged in and out. The drives show at once and each one's space as it comes, so
+  one that doesn't answer holds up nothing else.
 - **Its right-click menu**, or Ctrl+M, opens a drive, copies its path, shows or hides it in
   the sidebar and unmounts it. One on the empty space switches the view.
 - **Unmounting** from the sidebar takes the tabs inside the drive out first.
@@ -195,6 +196,9 @@ tabs; holding the gear down opens a quick menu of them instead.
   and what it lets toca do with your files. Each account signed in is a drive in the sidebar,
   to browse like any folder: toca mounts it through rclone, reads only what you open (no
   thumbnails, folder sizes or git status there), and its switch takes it out of the sidebar.
+  An account in trouble, one that stopped answering or that the service is turning away, gets
+  a red dot in the sidebar and in Computer, which says what's wrong; it's asked again every
+  minute, and the dot goes once it's fine.
   A sign-in that expired is one click from signing in again, at rclone's prompts in a
   terminal, and the page follows it finishing. Without rclone, a click installs it.
 - **The sidebar**: switch each folder of Places, each bookmark and each drive on or off, and
