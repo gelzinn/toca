@@ -1,6 +1,7 @@
 //! toca: a file manager window, the file chooser a program asks the desktop for, or the
 //! service that opens those choosers for xdg-desktop-portal, depending on how it's started.
 
+mod add_account;
 mod bookmark_watch;
 mod browser;
 mod clipboard;
@@ -93,6 +94,7 @@ fn main() -> ExitCode {
         file_ops::init(cx);
         context_menu::bind_keys(cx);
         shortcuts::bind_keys(cx);
+        add_account::bind_keys(cx);
         settings_page::bind_keys(cx);
         bind_question_keys(cx);
         bind_properties_keys(cx);

@@ -110,5 +110,8 @@ impl Render for Workspace {
             .when_some(self.shortcuts.as_ref(), |root, (view, _)| {
                 root.child(div().absolute().inset_0().child(view.clone()))
             })
+            .when_some(self.sign_in.as_ref(), |root, (sheet, _)| {
+                root.child(div().absolute().inset_0().child(sheet.clone()))
+            })
     }
 }

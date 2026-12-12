@@ -434,11 +434,6 @@ fn succeeds_within(command: &mut Command, limit: Duration) -> bool {
     }
 }
 
-/// The words that sign `name` in again, at rclone's prompts in a terminal.
-pub fn reconnect_command(name: &str) -> Vec<String> {
-    ["rclone", "config", "reconnect"].into_iter().map(String::from).chain([format!("{name}:")]).collect()
-}
-
 /// What installs rclone, asking for the password in a terminal: Omarchy's installer, or else
 /// pacman's.
 pub fn install_command() -> Vec<String> {
@@ -452,9 +447,6 @@ pub fn install_command() -> Vec<String> {
 
 /// Where rclone is put when it's installed, to follow it arriving.
 pub const INSTALLED_AT: &str = "/usr/bin/rclone";
-
-/// rclone's own walk through adding an account, at its prompts in a terminal.
-pub const ADD_COMMAND: [&str; 2] = ["rclone", "config"];
 
 /// The service's name as people know it.
 pub fn service(remote: &Remote) -> String {
@@ -869,10 +861,5 @@ mod tests {
                 .starts_with("the Google Drive API isn't on")
         );
         assert_eq!(said(""), "couldn't mount it");
-    }
-
-    #[test]
-    fn reconnects_by_the_account_name() {
-        assert_eq!(reconnect_command("my files"), ["rclone", "config", "reconnect", "my files:"]);
     }
 }

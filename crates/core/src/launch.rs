@@ -14,6 +14,11 @@ pub fn open(path: &Path) -> io::Result<()> {
     spawn_detached(Command::new("xdg-open").arg(path))
 }
 
+/// Opens a web address in the desktop's browser.
+pub fn open_link(link: &str) -> io::Result<()> {
+    spawn_detached(Command::new("xdg-open").arg(link))
+}
+
 /// Opens the user's terminal in `dir`: the one xdg-terminal-exec picks, which is where Omarchy
 /// sets it.
 pub fn open_terminal(dir: &Path) -> io::Result<()> {

@@ -29,6 +29,7 @@ use toca_core::{
 };
 
 use crate::{
+    add_account::For,
     cloud_mounts::{self, Known},
     file_watch, icons, keeping, layout,
     mount_watch::Mounts,
@@ -44,6 +45,9 @@ static GOOGLE_DRIVE: LazyLock<Arc<Image>> = LazyLock::new(|| {
 actions!(settings_page, [CloseSettings, NextSetting, PrevSetting, ToggleSetting]);
 
 pub struct Closed;
+
+/// An account to add, or to sign in again, on the sheet over the window.
+pub struct SignIn(pub For);
 
 /// A cloud account switched off: the window unmounts it as it does a drive, moving the tabs in
 /// it out first.
@@ -184,7 +188,7 @@ impl SettingsPage {
     }
 
     /// Asks rclone, off the window's thread, what it has, then checks each account's sign-in.
-    fn look_for_rclone(&self, cx: &mut Context<Self>) {
+    pub fn look_for_rclone(&self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             let found = cx.background_spawn(async { cloud::find() }).await;
             this.update(cx, |page, cx| page.found_rclone(found, cx)).ok();
@@ -385,7 +389,7 @@ impl SettingsPage {
             icon: Some(icons::PLUS),
             logo: None,
             title: "Add an account".into(),
-            about: "Google Drive, OneDrive, Dropbox and many more, set up at rclone's prompts in a terminal.".into(),
+            about: "Google Drive, OneDrive, Dropbox, Box or pCloud: you sign in in your browser.".into(),
             control: Control::Action("Add"),
         };
         let note = format!("Accounts toca reaches through rclone {}.", rclone.version);
@@ -579,9 +583,7 @@ impl SettingsPage {
             Row::Unmounted => sidebar::toggle_unmounted(),
             Row::Hidden(list, key) => sidebar::toggle(list, &key),
             Row::InstallRclone => return Self::in_terminal(&cloud::install_command()),
-            Row::AddAccount => {
-                return Self::in_terminal(&cloud::ADD_COMMAND.map(String::from));
-            }
+            Row::AddAccount => return cx.emit(SignIn(For::New)),
             Row::Account(name) => {
                 let status = self.cloud.statuses.get(&name).copied();
                 if matches!(status, Some(Status::SignedIn { .. })) {
@@ -591,7 +593,12 @@ impl SettingsPage {
                         self.flip_account(&name, cx);
                     }
                 } else if status.is_some_and(Status::needs_sign_in) {
-                    Self::in_terminal(&cloud::reconnect_command(&name));
+                    if let Some(Some(rclone)) = &self.cloud.rclone
+                        && let Some(remote) = rclone.remotes.iter().find(|remote| remote.name == name)
+                    {
+                        let label = cloud::label(remote, &rclone.remotes);
+                        cx.emit(SignIn(For::Again { name: name.clone(), label, kind: remote.kind.clone() }));
+                    }
                 } else if status != Some(Status::Checking) {
                     self.cloud.statuses.remove(&name);
                     self.check_accounts(cx);
@@ -712,6 +719,8 @@ fn homely(place: &Place) -> SharedString {
 impl EventEmitter<Closed> for SettingsPage {}
 
 impl EventEmitter<UnmountCloud> for SettingsPage {}
+
+impl EventEmitter<SignIn> for SettingsPage {}
 
 impl Focusable for SettingsPage {
     fn focus_handle(&self, _: &App) -> FocusHandle {

@@ -206,8 +206,11 @@ tabs; holding the gear down opens a quick menu of them instead.
   An account in trouble, one that stopped answering or that the service is turning away, gets
   a red dot in the sidebar and in Computer, which says what's wrong; it's asked again every
   minute, and the dot goes once it's fine.
-  A sign-in that expired is one click from signing in again, at rclone's prompts in a
-  terminal, and the page follows it finishing. Without rclone, a click installs it.
+  Adding an account, and signing one in again once its sign-in expired, happens on a sheet
+  over the window, with no terminal: Google Drive, OneDrive, Dropbox, Box or pCloud, rclone's
+  questions one at a time, and the sign-in on the service's own page, in your browser. Closing
+  the sheet halfway leaves nothing behind. Accounts of other services, such as S3, WebDAV or
+  SFTP, are set up with `rclone config` and show here too. Without rclone, a click installs it.
 - **Kept folders** (new since 0.1.0): a folder's menu keeps it in an account, Google Drive for
   instance: a copy goes there at once, then what's new or changed every 15 minutes, through a
   timer of your own systemd, so it goes on while toca is closed. What's deleted on the computer

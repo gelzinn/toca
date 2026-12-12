@@ -13,6 +13,7 @@ use gpui::{App, Context, Entity, Focusable, Subscription, Task, Window, actions,
 use toca_core::places::{self, Places};
 
 use crate::{
+    add_account::{self, AddAccount, For},
     bookmark_watch::Bookmarks,
     browser::Browser,
     cloud_mounts, icons,
@@ -39,7 +40,9 @@ pub struct Workspace {
     places: Places,
     shortcuts: Option<(Entity<Shortcuts>, Subscription)>,
     /// The settings page, in place of the tabs while it's open.
-    settings: Option<(Entity<SettingsPage>, [Subscription; 2])>,
+    settings: Option<(Entity<SettingsPage>, [Subscription; 3])>,
+    /// The sheet adding a cloud account, or signing one in again, over the settings page.
+    sign_in: Option<(Entity<AddAccount>, Subscription)>,
     gear: Gear,
     /// Set in the window `toca --choose` opens: the file chooser.
     chooser: Option<chooser::Chooser>,
@@ -100,6 +103,7 @@ impl Workspace {
             focus_active: false,
             places: places::load(),
             shortcuts: None,
+            sign_in: None,
             settings: None,
             gear: Gear::default(),
             chooser: None,
@@ -144,8 +148,39 @@ impl Workspace {
         let unmount = cx.subscribe(&page, |this, _, settings_page::UnmountCloud(point, label), cx| {
             this.unmount(point.clone(), label.clone(), cx)
         });
+        let sign_in = cx.subscribe_in(&page, window, |this, _, settings_page::SignIn(whom), window, cx| {
+            this.open_sign_in(whom.clone(), window, cx)
+        });
         page.read(cx).focus_handle(cx).focus(window, cx);
-        self.settings = Some((page, [closed, unmount]));
+        self.settings = Some((page, [closed, unmount, sign_in]));
+        cx.notify();
+    }
+
+    /// Opens the sheet adding an account, or signing one in again, over the window.
+    fn open_sign_in(&mut self, whom: For, window: &mut Window, cx: &mut Context<Self>) {
+        let sheet = cx.new(|cx| AddAccount::new(whom, window, cx));
+        let events = cx.subscribe_in(&sheet, window, |this, _, event: &add_account::Event, window, cx| match event {
+            add_account::Event::Dismissed => this.close_sign_in(window, cx),
+            // Settings reads the accounts again, as the one added was left out of them until now.
+            add_account::Event::Finished => {
+                if let Some((page, _)) = &this.settings {
+                    page.update(cx, |page, cx| page.look_for_rclone(cx));
+                }
+            }
+        });
+        if !sheet.read(cx).focus_handle(cx).contains_focused(window, cx) {
+            sheet.read(cx).focus_handle(cx).focus(window, cx);
+        }
+        self.sign_in = Some((sheet, events));
+        cx.notify();
+    }
+
+    fn close_sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sign_in = None;
+        match &self.settings {
+            Some((page, _)) => page.read(cx).focus_handle(cx).focus(window, cx),
+            None => self.focus_active = true,
+        }
         cx.notify();
     }
 
