@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard, OnceLock, PoisonError,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -18,102 +18,144 @@ use rayon::prelude::*;
 
 use crate::store;
 
-/// How far below a counted folder the totals of the folders inside are kept too, so opening
+/// How far below a counted folder the totals of every folder inside are kept too, so opening
 /// one of them, or one inside that, shows its folders' sizes without waiting.
 const DEPTH: usize = 2;
+
+/// Deeper than [`DEPTH`], a folder's total is kept when it holds this many entries or more:
+/// those are the ones slow to count again, and few enough to keep all the way down.
+const BIG: u64 = 1_000;
+
+/// How many entries of each folder on a spinning disk are read before the next folder's turn,
+/// so the small ones are all in before the large ones are counted whole.
+const FIRST_LOOK: u64 = 5_000;
 
 /// The most folders remembered; the least recently counted go first.
 const KEEP: usize = 100_000;
 
-/// What a folder holds, and what each folder inside it held, down to [`DEPTH`] levels.
-#[derive(Debug, Default, PartialEq, Eq)]
-pub struct Counted {
-    pub total: u64,
-    pub inside: Vec<(PathBuf, u64)>,
-}
+/// What takes the total of each folder worth remembering as soon as it's counted.
+type Keep<'a> = dyn Fn(&Path, u64) + Sync + 'a;
 
 /// Counts a folder: the sizes of the files in it and in every folder below it. Links aren't
 /// followed and other drives mounted inside aren't entered, so `/` doesn't count `/proc` or a
-/// backup disk. What can't be read is left out. `None` when `stop` is set midway, as when the
-/// folder is no longer on screen; a folder gone meanwhile holds nothing.
+/// backup disk. What can't be read is left out, and a folder gone meanwhile holds nothing.
+///
+/// `keep` gets the total of the folder, of every folder down to [`DEPTH`] levels below it, and
+/// of every folder deeper holding [`BIG`] entries or more, each as soon as it's counted, so what
+/// was counted isn't lost when the count stops midway. `None` when `stop` is set midway, as
+/// when the folder is no longer on screen, or once more than `limit` entries have been read.
 ///
 /// The folders below are read in parallel on the current rayon pool.
-pub fn count(folder: &Path, stop: &AtomicBool) -> Option<Counted> {
-    let Ok(metadata) = fs::symlink_metadata(folder) else { return Some(Counted::default()) };
-    walk(folder, 0, metadata.dev(), stop)
+fn count(folder: &Path, stop: &AtomicBool, limit: u64, keep: &Keep<'_>) -> Option<u64> {
+    let Ok(metadata) = fs::symlink_metadata(folder) else { return Some(0) };
+    let walk = Walk { device: metadata.dev(), stop, limit, read: AtomicU64::new(0), keep };
+    walk.walk(folder, 0).map(|tally| tally.bytes)
 }
 
-fn walk(folder: &Path, depth: usize, device: u64, stop: &AtomicBool) -> Option<Counted> {
-    let (mut total, folders) = read(folder, device, stop)?;
-    if depth == DEPTH {
-        total += folders.par_iter().map(|inner| sum(inner, device, stop)).sum::<Option<u64>>()?;
-        return Some(Counted { total, inside: Vec::new() });
-    }
-    let below = folders.par_iter().map(|inner| walk(inner, depth + 1, device, stop)).collect::<Option<Vec<_>>>()?;
-    let mut inside = Vec::new();
-    for (inner, counted) in folders.into_iter().zip(below) {
-        total += counted.total;
-        inside.push((inner, counted.total));
-        inside.extend(counted.inside);
-    }
-    Some(Counted { total, inside })
+#[derive(Clone, Copy, Default)]
+struct Tally {
+    bytes: u64,
+    entries: u64,
 }
 
-/// What a folder holds, without keeping what the folders in it held.
-fn sum(folder: &Path, device: u64, stop: &AtomicBool) -> Option<u64> {
-    let (total, folders) = read(folder, device, stop)?;
-    Some(total + folders.par_iter().map(|inner| sum(inner, device, stop)).sum::<Option<u64>>()?)
+impl std::ops::Add for Tally {
+    type Output = Tally;
+
+    fn add(self, other: Tally) -> Tally {
+        Tally { bytes: self.bytes + other.bytes, entries: self.entries + other.entries }
+    }
 }
 
-/// The sizes of a folder's own files and the folders in it on the same drive. The listing says
-/// which entries are folders, so only files and folders are looked up, and the folder is read
-/// to the end and closed before any folder in it is opened, which keeps one folder open per
-/// thread however deep the tree goes.
-fn read(folder: &Path, device: u64, stop: &AtomicBool) -> Option<(u64, Vec<PathBuf>)> {
-    if stop.load(Ordering::Relaxed) {
-        return None;
+/// One folder's count, as it goes down the folders inside.
+struct Walk<'a> {
+    device: u64,
+    stop: &'a AtomicBool,
+    limit: u64,
+    /// The entries read so far, to give up past `limit`.
+    read: AtomicU64,
+    keep: &'a Keep<'a>,
+}
+
+impl Walk<'_> {
+    fn walk(&self, folder: &Path, depth: usize) -> Option<Tally> {
+        let (own, folders) = self.read(folder)?;
+        let below = folders
+            .par_iter()
+            .map(|inner| self.walk(inner, depth + 1))
+            .try_reduce(Tally::default, |one, other| Some(one + other))?;
+        let tally = own + below;
+        if depth <= DEPTH || tally.entries >= BIG {
+            (self.keep)(folder, tally.bytes);
+        }
+        Some(tally)
     }
-    let mut total = 0;
-    let mut folders = Vec::new();
-    let Ok(entries) = fs::read_dir(folder) else { return Some((0, folders)) };
-    for entry in entries.flatten() {
-        let Ok(kind) = entry.file_type() else { continue };
-        if kind.is_dir() {
-            if entry.metadata().is_ok_and(|metadata| metadata.dev() == device) {
-                folders.push(entry.path());
+
+    /// The sizes of a folder's own files, and the folders in it on the same drive. The listing
+    /// says which entries are folders, so only files and folders are looked up, and the folder
+    /// is read to the end and closed before any folder in it is opened, which keeps one folder
+    /// open per thread however deep the tree goes.
+    fn read(&self, folder: &Path) -> Option<(Tally, Vec<PathBuf>)> {
+        if self.stop.load(Ordering::Relaxed) {
+            return None;
+        }
+        let mut tally = Tally::default();
+        let mut folders = Vec::new();
+        let Ok(entries) = fs::read_dir(folder) else { return Some((tally, folders)) };
+        for entry in entries.flatten() {
+            tally.entries += 1;
+            let Ok(kind) = entry.file_type() else { continue };
+            if kind.is_dir() {
+                if entry.metadata().is_ok_and(|metadata| metadata.dev() == self.device) {
+                    folders.push(entry.path());
+                }
+            } else if kind.is_file()
+                && let Ok(metadata) = entry.metadata()
+            {
+                tally.bytes += metadata.len();
             }
-        } else if kind.is_file()
-            && let Ok(metadata) = entry.metadata()
-        {
-            total += metadata.len();
+        }
+        if self.read.fetch_add(tally.entries, Ordering::Relaxed) + tally.entries > self.limit {
+            return None;
+        }
+        Some((tally, folders))
+    }
+}
+
+/// Counts `folders` one at a time, handing each total to `done`, but first only up to `limit`
+/// entries of each: the small ones are all counted then, and only after them the large ones,
+/// in full. For a spinning disk, which reads one folder at a time.
+fn small_first(folders: Vec<PathBuf>, stop: &AtomicBool, limit: u64, keep: &Keep<'_>, done: &(dyn Fn(PathBuf, u64) + Sync)) {
+    let mut large = Vec::new();
+    for folder in folders {
+        match count(&folder, stop, limit, keep) {
+            Some(total) => done(folder, total),
+            None if stop.load(Ordering::Relaxed) => return,
+            None => large.push(folder),
         }
     }
-    Some((total, folders))
+    for folder in large {
+        let Some(total) = count(&folder, stop, u64::MAX, keep) else { return };
+        done(folder, total);
+    }
 }
 
 /// Counts `folders` in the background, remembers what each holds, and hands each total to
 /// `done` as soon as that folder is counted, so small folders don't wait for a large one.
-/// Setting `stop` ends the counts midway, and nothing more is handed over or remembered.
+/// Setting `stop` ends the counts midway, and nothing more is handed over; what was counted
+/// below them by then stays remembered.
 pub fn spawn(folders: Vec<PathBuf>, stop: Arc<AtomicBool>, done: impl Fn(PathBuf, u64) + Send + Sync + 'static) {
     let done = Arc::new(done);
-    let start = move |folders: Vec<PathBuf>, pool: &rayon::ThreadPool| {
-        if folders.is_empty() {
-            return;
-        }
-        let (stop, done) = (stop.clone(), done.clone());
-        pool.spawn(move || {
-            folders.par_iter().for_each(|folder| {
-                if let Some(counted) = count(folder, &stop) {
-                    remember(folder, &counted);
-                    done(folder.clone(), counted.total);
-                }
-            });
-        });
-    };
     pools().fast.spawn(move || {
         let (spinning, other): (Vec<_>, Vec<_>) = folders.into_iter().partition(|folder| spins(folder));
-        start(other, &pools().fast);
-        start(spinning, &pools().spinning);
+        if !spinning.is_empty() {
+            let (stop, done) = (stop.clone(), done.clone());
+            pools().spinning.spawn(move || small_first(spinning, &stop, FIRST_LOOK, &remember, &*done));
+        }
+        other.par_iter().for_each(|folder| {
+            if let Some(total) = count(folder, &stop, u64::MAX, &remember) {
+                done(folder.clone(), total);
+            }
+        });
     });
 }
 
@@ -228,6 +270,8 @@ struct Remembered {
 #[derive(Debug, Default)]
 pub struct Cache {
     folders: HashMap<PathBuf, Remembered>,
+    /// What was counted since the last save, which the next one writes.
+    fresh: Vec<(PathBuf, Remembered)>,
 }
 
 const HEADER: &[u8] = b"toca folder sizes 1\n";
@@ -238,7 +282,9 @@ impl Cache {
     }
 
     pub fn put(&mut self, folder: PathBuf, size: u64, counted: u64) {
-        self.folders.insert(folder, Remembered { size, counted });
+        let remembered = Remembered { size, counted };
+        self.fresh.push((folder.clone(), remembered));
+        self.folders.insert(folder, remembered);
     }
 
     pub fn len(&self) -> usize {
@@ -249,13 +295,11 @@ impl Cache {
         self.folders.is_empty()
     }
 
-    /// Takes in another window's counts, keeping whichever count of a folder is newer.
-    fn merge(&mut self, other: Cache) {
-        for (folder, theirs) in other.folders {
-            let ours = self.folders.entry(folder).or_insert(theirs);
-            if theirs.counted > ours.counted {
-                *ours = theirs;
-            }
+    /// Takes in another count of a folder, another window's perhaps, if it's newer.
+    fn take(&mut self, folder: PathBuf, theirs: Remembered) {
+        let ours = self.folders.entry(folder).or_insert(theirs);
+        if theirs.counted > ours.counted {
+            *ours = theirs;
         }
     }
 
@@ -304,7 +348,8 @@ impl Cache {
                 let counted = u64::from_le_bytes(take(&mut bytes, 8)?.try_into().ok()?);
                 let length = u32::from_le_bytes(take(&mut bytes, 4)?.try_into().ok()?);
                 let path = take(&mut bytes, length as usize)?;
-                cache.put(PathBuf::from(std::ffi::OsStr::from_bytes(path)), size, counted);
+                let folder = PathBuf::from(std::ffi::OsStr::from_bytes(path));
+                cache.folders.insert(folder, Remembered { size, counted });
             }
             Some(cache)
         }
@@ -335,30 +380,48 @@ pub fn preload() {
     let _ = std::thread::Builder::new().name("toca-sizes-load".into()).spawn(|| drop(remembered()));
 }
 
-fn remember(folder: &Path, counted: &Counted) {
+fn remember(folder: &Path, total: u64) {
     let now = now();
-    let mut cache = remembered();
-    cache.put(folder.to_path_buf(), counted.total, now);
-    for (inner, total) in &counted.inside {
-        cache.put(inner.clone(), *total, now);
-    }
+    remembered().put(folder.to_path_buf(), total, now);
 }
 
-/// Writes what's remembered to disk in the background, merged with what other windows wrote
-/// meanwhile. Called once a folder's counts are done, as a window can close at any time.
+/// Writes what was counted since the last save to disk in the background, merged with what
+/// other windows wrote meanwhile. Called once a folder's counts are done, and when they stop,
+/// as a window can close at any time.
 pub fn save() {
+    // One save waiting behind the one writing is enough: it writes whatever came in by then.
+    static WAITING: AtomicBool = AtomicBool::new(false);
+    if WAITING.swap(true, Ordering::AcqRel) {
+        return;
+    }
     pools().fast.spawn(|| {
         static SAVING: Mutex<()> = Mutex::new(());
         let _one_at_a_time = SAVING.lock().unwrap_or_else(PoisonError::into_inner);
+        WAITING.store(false, Ordering::Release);
+        let fresh = std::mem::take(&mut remembered().fresh);
+        if fresh.is_empty() {
+            return;
+        }
         let file = file();
-        let on_disk = Cache::load(&file);
-        let bytes = {
+        let mut merged = Cache::load(&file);
+        for (folder, remembered) in &fresh {
+            merged.take(folder.clone(), *remembered);
+        }
+        merged.trim(KEEP);
+        if store::replace(&file, merged.encode()).is_err() {
+            remembered().fresh.extend(fresh);
+            return;
+        }
+        // The counts on disk, other windows' among them, take the place of those here, with
+        // what was counted meanwhile on top: the lock is held only for that.
+        let replaced = {
             let mut cache = remembered();
-            cache.merge(on_disk);
-            cache.trim(KEEP);
-            cache.encode()
+            for (folder, remembered) in &cache.fresh {
+                merged.take(folder.clone(), *remembered);
+            }
+            std::mem::replace(&mut cache.folders, merged.folders)
         };
-        let _ = store::replace(&file, bytes);
+        drop(replaced);
     });
 }
 
@@ -385,6 +448,21 @@ mod tests {
         total
     }
 
+    /// A count to the end, and what it kept, by path below `folder`.
+    fn kept(folder: &Path, stop: &AtomicBool) -> (Option<u64>, Vec<(PathBuf, u64)>) {
+        let kept = Mutex::new(Vec::new());
+        let total = count(folder, stop, u64::MAX, &|inner, total| {
+            kept.lock().unwrap().push((inner.strip_prefix(folder).unwrap().to_path_buf(), total));
+        });
+        let mut kept = kept.into_inner().unwrap();
+        kept.sort();
+        (total, kept)
+    }
+
+    fn total(folder: &Path) -> Option<u64> {
+        count(folder, &AtomicBool::new(false), u64::MAX, &|_, _| {})
+    }
+
     #[test]
     fn counts_what_folders_hold() {
         let dir = tempfile::tempdir().unwrap();
@@ -393,11 +471,10 @@ mod tests {
         fs::write(dir.path().join("a/one.txt"), [0; 100]).unwrap();
         fs::write(dir.path().join("a/b/two.txt"), [0; 1000]).unwrap();
         symlink(dir.path().join("a"), dir.path().join("again")).unwrap();
-        let go = AtomicBool::new(false);
-        assert_eq!(count(dir.path(), &go).unwrap().total, 1110, "the link to a is not counted twice");
-        assert_eq!(count(&dir.path().join("a"), &go).unwrap().total, 1100);
-        assert_eq!(count(&dir.path().join("gone"), &go), Some(Counted::default()));
-        assert_eq!(count(dir.path(), &AtomicBool::new(true)), None);
+        assert_eq!(total(dir.path()), Some(1110), "the link to a is not counted twice");
+        assert_eq!(total(&dir.path().join("a")), Some(1100));
+        assert_eq!(total(&dir.path().join("gone")), Some(0));
+        assert_eq!(kept(dir.path(), &AtomicBool::new(true)), (None, Vec::new()));
     }
 
     #[test]
@@ -415,16 +492,73 @@ mod tests {
                 }
             }
         }
-        let counted = count(dir.path(), &AtomicBool::new(false)).unwrap();
-        assert_eq!(counted.total, plain(dir.path()));
-        // Each folder one or two levels down is kept, with what it holds, and none deeper.
-        let mut kept: Vec<_> = counted.inside.iter().map(|(p, _)| p.strip_prefix(dir.path()).unwrap()).collect();
-        kept.sort();
-        let expected: Vec<&Path> = ["a", "a/b", "a/g", "h", "h/i", "k"].iter().map(Path::new).collect();
-        assert_eq!(kept, expected);
-        for (folder, total) in &counted.inside {
-            assert_eq!(*total, plain(folder), "{}", folder.display());
+        let (total, kept) = kept(dir.path(), &AtomicBool::new(false));
+        assert_eq!(total, Some(plain(dir.path())));
+        // The folder and each folder one or two levels down is kept, with what it holds, and
+        // none of the small ones deeper.
+        let paths: Vec<&Path> = kept.iter().map(|(folder, _)| folder.as_path()).collect();
+        let expected: Vec<&Path> = ["", "a", "a/b", "a/g", "h", "h/i", "k"].iter().map(Path::new).collect();
+        assert_eq!(paths, expected);
+        for (folder, total) in &kept {
+            assert_eq!(*total, plain(&dir.path().join(folder)), "{}", folder.display());
         }
+    }
+
+    #[test]
+    fn keeps_large_folders_at_any_depth() {
+        let dir = tempfile::tempdir().unwrap();
+        let deep = dir.path().join("a/b/c/d");
+        fs::create_dir_all(deep.join("e")).unwrap();
+        for n in 0..BIG {
+            fs::write(deep.join(format!("{n}")), [0; 2]).unwrap();
+        }
+        let (_, kept) = kept(dir.path(), &AtomicBool::new(false));
+        let paths: Vec<&Path> = kept.iter().map(|(folder, _)| folder.as_path()).collect();
+        let expected: Vec<&Path> = ["", "a", "a/b", "a/b/c", "a/b/c/d"].iter().map(Path::new).collect();
+        assert_eq!(paths, expected, "a/b/c holds d's entries, and e is small");
+        assert_eq!(kept[4].1, 2 * BIG);
+    }
+
+    #[test]
+    fn keeps_what_was_counted_before_a_stop() {
+        let dir = tempfile::tempdir().unwrap();
+        for folder in ["a", "b"] {
+            fs::create_dir(dir.path().join(folder)).unwrap();
+            fs::write(dir.path().join(folder).join("x"), [0; 5]).unwrap();
+        }
+        let stop = AtomicBool::new(false);
+        let kept = Mutex::new(Vec::new());
+        // One thread, so the other folder can't be read while the first is being kept.
+        let one = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
+        let whole = one.install(|| {
+            count(dir.path(), &stop, u64::MAX, &|folder, total| {
+                kept.lock().unwrap().push((folder.to_path_buf(), total));
+                stop.store(true, Ordering::Relaxed);
+            })
+        });
+        assert_eq!(whole, None);
+        let kept = kept.into_inner().unwrap();
+        assert_eq!(kept.len(), 1, "the first folder counted is kept, then the count stops");
+        assert_eq!(kept[0].1, 5);
+    }
+
+    #[test]
+    fn counts_small_folders_before_large_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let large = dir.path().join("large");
+        fs::create_dir_all(large.join("inner")).unwrap();
+        for n in 0..20 {
+            fs::write(large.join("inner").join(format!("{n}")), [0; 1]).unwrap();
+        }
+        let small = dir.path().join("small");
+        fs::create_dir(&small).unwrap();
+        fs::write(small.join("x"), [0; 3]).unwrap();
+        let done = Mutex::new(Vec::new());
+        let folders = vec![large.clone(), small.clone()];
+        small_first(folders, &AtomicBool::new(false), 10, &|_, _| {}, &|folder, total| {
+            done.lock().unwrap().push((folder, total));
+        });
+        assert_eq!(done.into_inner().unwrap(), [(small, 3), (large, 20)]);
     }
 
     #[test]
@@ -438,14 +572,15 @@ mod tests {
         assert_eq!(read.get(Path::new("/home/x")), Some(7));
         assert_eq!(read.len(), 2);
 
+        assert_eq!(cache.fresh.len(), 2, "what's counted waits for the next save");
+        assert!(read.fresh.is_empty(), "what's read was saved");
+
         let encoded = cache.encode();
         assert!(Cache::decode(&encoded[..encoded.len() - 1]).is_empty(), "cut short");
         assert!(Cache::decode(b"something else").is_empty());
 
-        let mut other = Cache::default();
-        other.put(PathBuf::from("/home/x"), 9, 30);
-        other.put(odd.clone(), 1, 5);
-        cache.merge(other);
+        cache.take(PathBuf::from("/home/x"), Remembered { size: 9, counted: 30 });
+        cache.take(odd.clone(), Remembered { size: 1, counted: 5 });
         assert_eq!(cache.get(Path::new("/home/x")), Some(9), "theirs is newer");
         assert_eq!(cache.get(&odd), Some(42), "ours is newer");
 

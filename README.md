@@ -36,12 +36,14 @@ sidebar of places, driven from the keyboard, following the desktop's theme as it
 - **For developers.** Open a terminal or an editor (Cursor, Zed, VS Code, or Omarchy's own)
   on a folder, copy paths, and see git's state for every file and the branch in the toolbar.
 - **Bookmarks.** Ctrl+D, the right-click menu, or a folder dragged by its icon or name onto
-  the sidebar puts it in Bookmarks, and the menu takes it out again. They're GTK's bookmarks, so other file managers and the
-  desktop's file choosers list them too, and the sidebar follows a change made in any of them.
+  the sidebar puts it in Bookmarks, and the menu takes it out again. They're GTK's bookmarks,
+  so other file managers and the desktop's file choosers list them too, and the sidebar
+  follows a change made in any of them.
 - **Preferences.** The gear at the foot of the sidebar turns on what costs more work: folder
   sizes, counted through every folder inside in the background, all folders at once, and
   remembered, so a folder shows its last size the moment it's listed while it's counted again
-  (off until asked for), and git's state for files.
+  (off until asked for), and git's state for files. What was counted is kept even when you
+  leave before the count ends, and on a spinning disk the small folders come in first.
 - **Careful with files.** Deleting goes to the trash other file managers restore from; only
   Delete inside the trash, or Shift+Delete, deletes for good, and both ask first, except
   Shift+Delete in the trash, which is the answer already. A copy never replaces a file, a

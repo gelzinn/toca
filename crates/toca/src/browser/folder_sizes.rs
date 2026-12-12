@@ -3,7 +3,7 @@
 use super::*;
 
 /// The counts started for the folder open now. Dropping it, as leaving the folder does, stops
-/// them midway and lets their results go.
+/// them midway and lets their results go; the folders below them counted by then are saved.
 pub(super) struct SizeJob {
     stop: Arc<AtomicBool>,
     counts: smol::channel::Sender<(PathBuf, u64)>,
@@ -13,6 +13,7 @@ pub(super) struct SizeJob {
 impl Drop for SizeJob {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
+        sizes::save();
     }
 }
 
