@@ -148,8 +148,11 @@ chmod +x "$run/bin/xdg-terminal-exec" "$run/bin/ghostty"
 # lists it in the copied mount table, or fails as FUSE would without its device when
 # LOOK_MOUNT=fails; LOOK_MOUNT=gone lists gdrive's but takes its folder away, a mount that no
 # longer answers. A mount told to read only is listed as one. fusermount3 takes a mount out
-# again, or refuses as for a file open in it when LOOK_UNMOUNT=busy. systemctl only
-# notes what it was asked, so no test starts or enables a unit of the user's.
+# again, or refuses as for a file open in it when LOOK_UNMOUNT=busy. `lsf` lists the top of
+# an account's folder, and `copy` copies a folder into it, saying each file it copied as rclone
+# does, or fails as a full Drive when LOOK_COPY=fails. systemctl only notes what it was asked,
+# so no test starts or enables a unit of the user's, except that starting a kept folder's runs
+# one, as its timer would: `toca --keep`, the app's own binary, in the app's surroundings.
 rclone_conf=$root/target/look-rclone.conf
 : >"$rclone_conf"
 [ "${LOOK_RCLONE:-}" = read-only ] && echo "signed-in read-only" >"$rclone_conf"
@@ -170,6 +173,21 @@ config)
     printf '[gdrive]\ntype = drive\nscope = %s\nclient_secret = XXX\ntoken = XXX\n\n[fotos]\ntype = onedrive\ndrive_type = personal\ntoken = XXX\n\n[arquivo]\ntype = s3\nprovider = AWS\nsecret_access_key = XXX\n' "$scope" ;;
   file) printf 'Configuration file is stored at:\n%s\n' "@CONF@" ;;
   esac ;;
+lsf)
+  dir="$XDG_RUNTIME_DIR/toca/cloud/Google Drive"
+  [ "$2" = fotos: ] && dir="$XDG_RUNTIME_DIR/toca/cloud/OneDrive"
+  [ -d "$dir" ] && ls -p "$dir" ;;
+copy)
+  if [ "${LOOK_COPY:-}" = fails ]; then
+    echo "ERROR : googleapi: Error 403: The user's Drive storage quota has been exceeded., storageQuotaExceeded" >&2
+    exit 1
+  fi
+  account=${3%%:*}
+  dir="$XDG_RUNTIME_DIR/toca/cloud/Google Drive"
+  [ "$account" = fotos ] && dir="$XDG_RUNTIME_DIR/toca/cloud/OneDrive"
+  mkdir -p "$dir/${3#*:}"
+  cp -r "$2/." "$dir/${3#*:}/"
+  (cd "$2" && find . -type f) | sed 's|^\./||; s|$|: Copied (new)|; s|^|INFO  : |' >&2 ;;
 about)
   case "$2" in
   gdrive:)
@@ -232,7 +250,16 @@ cat "@MOUNTINFO@.new" >"@MOUNTINFO@"
 rm -f "@MOUNTINFO@.new"
 FUSERMOUNT
 sed -i "s|@LAUNCHED@|$launched|; s|@MOUNTINFO@|$mountinfo|g" "$run/bin/fusermount3"
-printf '#!/bin/sh\necho "systemctl $*" >>"%s"\n' "$launched" >"$run/bin/systemctl"
+cat >"$run/bin/systemctl" <<'SYSTEMCTL'
+#!/bin/sh
+echo "systemctl $*" >>"@LAUNCHED@"
+case "$*" in
+"--user start --no-block toca-keep-"*.service)
+  id=${4#toca-keep-}
+  "$(readlink "/proc/$PPID/exe")" --keep "${id%.service}" >>"@LAUNCHED@" 2>&1 & ;;
+esac
+SYSTEMCTL
+sed -i "s|@LAUNCHED@|$launched|" "$run/bin/systemctl"
 chmod +x "$run/bin/rclone" "$run/bin/fusermount3" "$run/bin/systemctl"
 cat >"$run/bin/lsblk" <<'LSBLK'
 #!/bin/sh
