@@ -131,6 +131,8 @@ pub struct Place {
     pub label: String,
     pub path: PathBuf,
     pub kind: PlaceKind,
+    /// A drive that can be unplugged, which looks like one.
+    pub removable: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -169,17 +171,17 @@ pub fn load() -> Places {
     let mountinfo = crate::mounts::mountinfo();
     let user = std::env::var("USER").unwrap_or_default();
 
-    let mut folders = vec![Place { label: "Home".into(), path: home.clone(), kind: PlaceKind::Home }];
+    let mut folders = vec![Place { label: "Home".into(), path: home.clone(), kind: PlaceKind::Home, removable: false }];
     folders.extend(user_folders(&user_dirs, &home).into_iter().filter(|p| p.path.is_dir()));
     let trash = trash_files();
-    folders.push(Place { label: "Trash".into(), path: trash, kind: PlaceKind::Trash });
+    folders.push(Place { label: "Trash".into(), path: trash, kind: PlaceKind::Trash, removable: false });
 
     // A bookmark that repeats a folder above would only list it twice.
     let bookmarks =
         parse_bookmarks(&bookmarks).into_iter().filter(|b| !folders.iter().any(|f| f.path == b.path)).collect();
 
     let mut drives = parse_mounts(&mountinfo, &user);
-    drives.insert(0, Place { label: "File System".into(), path: "/".into(), kind: PlaceKind::Root });
+    drives.insert(0, Place { label: "File System".into(), path: "/".into(), kind: PlaceKind::Root, removable: false });
     arrange_drives(&mut drives, &fs::read(drives_file()).unwrap_or_default());
 
     Places { folders, bookmarks, drives, sidebar: crate::sidebar::Sidebar::load() }
@@ -217,7 +219,7 @@ fn user_folders(text: &str, home: &Path) -> Vec<Place> {
                 None => PathBuf::from(value),
             };
             let normalized: PathBuf = path.components().collect();
-            (normalized != home).then(|| Place { label: label.to_string(), path, kind: *kind })
+            (normalized != home).then(|| Place { label: label.to_string(), path, kind: *kind, removable: false })
         })
         .collect()
 }
@@ -387,7 +389,7 @@ fn parse_bookmarks(text: &str) -> Vec<Place> {
                 .map(str::to_string)
                 .or_else(|| path.file_name().map(|n| n.to_string_lossy().into_owned()))
                 .unwrap_or_else(|| path.display().to_string());
-            Some(Place { label, path, kind: PlaceKind::Bookmark })
+            Some(Place { label, path, kind: PlaceKind::Bookmark, removable: false })
         })
         .collect()
 }
@@ -403,16 +405,19 @@ fn parse_mounts(mountinfo: &str, user: &str) -> Vec<Place> {
             // Field 5 is the mount point, with spaces and other bytes escaped as octal; the
             // filesystem's type comes first past the " - ".
             let path = path_from_bytes(decode_escapes(line.split(' ').nth(4)?, b'\\', 3, 8));
-            let cloud = line
-                .split_once(" - ")
-                .is_some_and(|(_, rest)| rest.split(' ').next().is_some_and(crate::mounts::is_cloud));
+            let (fs_type, source) = line.split_once(" - ").map_or(("", ""), |(_, rest)| {
+                let mut fields = rest.split(' ');
+                (fields.next().unwrap_or(""), fields.next().unwrap_or(""))
+            });
+            let cloud = crate::mounts::is_cloud(fs_type);
             let mine = cloud
                 || (!user.is_empty() && path.starts_with(&media) && path != media)
                 || path.starts_with("/media/")
                 || path.starts_with("/mnt/");
             let label = path.file_name()?.to_string_lossy().into_owned();
             let kind = if cloud { PlaceKind::Cloud } else { PlaceKind::Drive };
-            mine.then_some(Place { label, path, kind })
+            let removable = mine && !cloud && crate::drives::is_removable(Path::new(source));
+            mine.then_some(Place { label, path, kind, removable })
         })
         .collect();
     drives.dedup_by(|a, b| a.path == b.path);
@@ -531,7 +536,8 @@ mod tests {
         assert_eq!(back, text);
         assert_eq!(moved_bookmark(text, Path::new("/gone"), Path::new("/a")), None);
 
-        let drive = |path: &str| Place { label: path.into(), path: path.into(), kind: PlaceKind::Drive };
+        let drive =
+            |path: &str| Place { label: path.into(), path: path.into(), kind: PlaceKind::Drive, removable: false };
         let mut drives = [drive("/"), drive("/run/media/me/HD"), drive("/mnt/new"), drive("/run/media/me/USB")];
         arrange_drives(&mut drives, b"/run/media/me/USB\n/away\n/\n");
         let paths: Vec<_> = drives.iter().map(|drive| drive.label.as_str()).collect();
@@ -541,7 +547,12 @@ mod tests {
     #[test]
     fn arranges_places() {
         use PlaceKind::*;
-        let place = |kind, label: &str| Place { label: label.into(), path: PathBuf::from(format!("/{label}")), kind };
+        let place = |kind, label: &str| Place {
+            label: label.into(),
+            path: PathBuf::from(format!("/{label}")),
+            kind,
+            removable: false,
+        };
         let folders = [place(Home, "Home"), place(Downloads, "Downloads"), place(Trash, "Trash")];
         let labels = |arrangement: Arrangement| -> Vec<String> {
             arrangement

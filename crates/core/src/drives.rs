@@ -88,7 +88,7 @@ pub fn load() -> Vec<Drive> {
 
 /// Whether the device behind `source` can be unplugged. A disk mounted under the media folder
 /// isn't necessarily one: udisks mounts internal disks there too. The bus it hangs from says.
-fn is_removable(source: &Path) -> bool {
+pub(crate) fn is_removable(source: &Path) -> bool {
     let Some(name) = fs::canonicalize(source).ok().and_then(|dev| dev.file_name().map(ToOwned::to_owned)) else {
         return false;
     };

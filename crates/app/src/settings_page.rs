@@ -488,7 +488,7 @@ impl SettingsPage {
         let hideable = |list: List, place: &Place| Line {
             row: Row::Hidden(list, place.path.clone().into_os_string()),
             alarm: false,
-            icon: Some(icons::place(place.kind)),
+            icon: Some(icons::place_of(place)),
             service: None,
             title: place.label.clone().into(),
             about: homely(place),

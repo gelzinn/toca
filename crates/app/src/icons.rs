@@ -215,9 +215,11 @@ pub fn service_mark(kind: &str, size: Pixels, theme: &Theme) -> Div {
 }
 
 /// A place's icon: its kind's, or its service's for a cloud account.
+/// A place in the sidebar, as the Computer view draws it when it's a drive.
 pub fn place_of(place: &toca_core::places::Place) -> &'static str {
     match place.kind {
         PlaceKind::Cloud => service_named(&place.label),
+        PlaceKind::Drive if place.removable => USB_DRIVE,
         kind => self::place(kind),
     }
 }
@@ -231,9 +233,9 @@ pub fn place(kind: PlaceKind) -> &'static str {
         PlaceKind::Videos => "\u{f03d}",
         PlaceKind::Music => "\u{f001}",
         PlaceKind::Bookmark => "\u{f07b}",
-        PlaceKind::Drive => "\u{f0a0}",
+        PlaceKind::Drive => HARDDISK,
         PlaceKind::Cloud => CLOUD,
-        PlaceKind::Root => "\u{f0a0}",
+        PlaceKind::Root => HARDDISK,
         PlaceKind::Trash => "\u{f1f8}",
     }
 }
