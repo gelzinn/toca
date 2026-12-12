@@ -12,11 +12,14 @@ sidebar of places, driven from the keyboard, following the desktop's theme as it
   mirrors the places on the left. It starts closed: Space or its button in the toolbar opens
   it, for every tab of the window. Both sidebars resize by dragging their inner
   edge and keep their widths; a double-click on the edge puts one back as it was.
-- **Three views.** Details is a table whose columns sort, List gives each entry a larger icon
-  and a line about it, and Grid lays out large thumbnails. The buttons on the right of the
-  toolbar switch between them, sort by name, size, date or type (with folders first or mixed
-  in), narrow the folder to images, videos, audio, documents, archives or code, and size the
-  icons. The window keeps the view, the icon size and the order for next time.
+- **Three views.** Details is a table whose headings sort, List is the same table with larger
+  icons and each file's kind under its name, and Grid lays out large thumbnails. Beside the
+  name, the options button picks the columns: type, size, date modified and date created.
+  The buttons on the right of the toolbar switch between the views, sort by any column,
+  narrow the folder to images, videos, audio, documents, archives or code, and size the icons
+  of the List and Grid views. Folders and files are ordered together, so the newest file comes
+  first by date; by type, folders come first. The window keeps the view, the columns, the
+  icon size and the order for next time.
 - **An address bar.** Each step of the path is a button; a click anywhere else in the bar
   turns it into the full path, selected, to copy or to replace with where to go (`~`, `..`
   and paths of files work too).

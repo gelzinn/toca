@@ -91,6 +91,7 @@ impl Browser {
             respect_gitignore: !self.show_hidden,
             ..Default::default()
         };
+        let mimes = self.mimes.clone();
         let Some(state) = self.search.as_mut() else { return };
         state.cancel.store(true, Ordering::Relaxed);
         let cancel = Arc::new(AtomicBool::new(false));
@@ -122,7 +123,10 @@ impl Browser {
             // The walk runs on its own threads rather than the app's pool: a search from the
             // home folder can take seconds, and the pool has other work to do meanwhile.
             std::thread::spawn(move || {
-                search::search(&root, &query, options, &cancel, |batch| {
+                search::search(&root, &query, options, &cancel, |mut batch| {
+                    for hit in &mut batch {
+                        hit.entry.type_name = listing::type_name(&hit.entry, &mimes.mime);
+                    }
                     let _ = tx.unbounded_send(batch);
                 })
             });

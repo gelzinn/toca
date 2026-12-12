@@ -1,6 +1,11 @@
 //! File types by name, from the shared-mime-info database every Linux desktop installs.
 
-use std::{collections::HashMap, fs, path::PathBuf};
+use std::{
+    collections::HashMap,
+    fs,
+    path::PathBuf,
+    sync::{Mutex, PoisonError},
+};
 
 #[derive(Debug, Default)]
 pub struct MimeDb {
@@ -122,7 +127,18 @@ impl MimeDb {
 }
 
 /// What a type is called, in English ("JPEG image"), from its shared-mime-info definition.
+/// Each type's file is read once, and the answer kept for every list after.
 pub fn describe(mime: &str) -> Option<String> {
+    static KNOWN: Mutex<Option<HashMap<String, Option<String>>>> = Mutex::new(None);
+    if let Some(known) = KNOWN.lock().unwrap_or_else(PoisonError::into_inner).get_or_insert_default().get(mime) {
+        return known.clone();
+    }
+    let described = read_description(mime);
+    KNOWN.lock().unwrap_or_else(PoisonError::into_inner).get_or_insert_default().insert(mime.into(), described.clone());
+    described
+}
+
+fn read_description(mime: &str) -> Option<String> {
     if mime.contains("..") || mime.matches('/').count() != 1 {
         return None;
     }

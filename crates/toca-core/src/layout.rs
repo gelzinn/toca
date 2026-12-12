@@ -16,12 +16,80 @@ const PREVIEW_RANGE: (f32, f32) = (220., 720.);
 /// Icon sizes go from 0, the smallest, to this.
 pub const ZOOM_MAX: u8 = 2;
 
+/// A column the list can show beside the name, which is always there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Column {
+    Type,
+    Size,
+    Modified,
+    Created,
+}
+
+impl Column {
+    /// In the order they stand, left to right.
+    pub const ALL: [Column; 4] = [Column::Type, Column::Size, Column::Modified, Column::Created];
+
+    pub fn label(self) -> &'static str {
+        self.sort_key().label()
+    }
+
+    /// The order a click on the column's heading puts the list in.
+    pub fn sort_key(self) -> SortKey {
+        match self {
+            Column::Type => SortKey::Type,
+            Column::Size => SortKey::Size,
+            Column::Modified => SortKey::Modified,
+            Column::Created => SortKey::Created,
+        }
+    }
+
+    fn bit(self) -> u8 {
+        1 << self as u8
+    }
+}
+
+/// The columns shown, by default the size and when each was changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Columns(u8);
+
+impl Default for Columns {
+    fn default() -> Self {
+        Self(Column::Size.bit() | Column::Modified.bit())
+    }
+}
+
+impl Columns {
+    pub fn shows(self, column: Column) -> bool {
+        self.0 & column.bit() != 0
+    }
+
+    pub fn toggle(&mut self, column: Column) {
+        self.0 ^= column.bit();
+    }
+
+    pub fn shown(self) -> impl Iterator<Item = Column> {
+        Column::ALL.into_iter().filter(move |column| self.shows(*column))
+    }
+
+    /// The words for them in the layout file, as `type,size`; unknown words are skipped.
+    fn parse(value: &str) -> Self {
+        let columns = Column::ALL.into_iter().filter(|column| {
+            value.split(',').any(|word| word.trim() == column.sort_key().word())
+        });
+        Self(columns.fold(0, |bits, column| bits | column.bit()))
+    }
+
+    fn words(self) -> String {
+        self.shown().map(|column| column.sort_key().word()).collect::<Vec<_>>().join(",")
+    }
+}
+
 /// How the list shows a folder.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum View {
     /// A row per entry with a larger icon, its name, and a line about it.
     List,
-    /// A table: name, size and modification time in columns that sort.
+    /// A table: the name, and the columns picked, under headings that sort.
     #[default]
     Details,
     /// Tiles with large thumbnails, filling the width.
@@ -56,6 +124,7 @@ pub struct Layout {
     pub zoom: u8,
     pub sort: Sort,
     pub thumbnails: bool,
+    pub columns: Columns,
 }
 
 impl Default for Layout {
@@ -67,6 +136,7 @@ impl Default for Layout {
             zoom: 1,
             sort: Sort::default(),
             thumbnails: true,
+            columns: Columns::default(),
         }
     }
 }
@@ -86,8 +156,8 @@ impl Layout {
                 "zoom" => layout.zoom = value.parse::<u8>().map_or(layout.zoom, |z| z.min(ZOOM_MAX)),
                 "sort" => layout.sort.key = SortKey::from_word(value).unwrap_or(layout.sort.key),
                 "descending" => layout.sort.descending = flag(value).unwrap_or(layout.sort.descending),
-                "folders_first" => layout.sort.folders_first = flag(value).unwrap_or(layout.sort.folders_first),
                 "thumbnails" => layout.thumbnails = flag(value).unwrap_or(layout.thumbnails),
+                "columns" => layout.columns = Columns::parse(value),
                 _ => {}
             }
         }
@@ -96,15 +166,15 @@ impl Layout {
 
     pub fn to_text(self) -> String {
         format!(
-            "sidebar={}\npreview={}\nview={}\nzoom={}\nsort={}\ndescending={}\nfolders_first={}\nthumbnails={}\n",
+            "sidebar={}\npreview={}\nview={}\nzoom={}\nsort={}\ndescending={}\nthumbnails={}\ncolumns={}\n",
             self.sidebar.round(),
             self.preview.round(),
             self.view.word(),
             self.zoom,
             self.sort.key.word(),
             self.sort.descending,
-            self.sort.folders_first,
             self.thumbnails,
+            self.columns.words(),
         )
     }
 }
@@ -136,10 +206,14 @@ mod tests {
             preview: 410.,
             view: View::Grid,
             zoom: 2,
-            sort: Sort { key: SortKey::Modified, descending: true, folders_first: false },
+            sort: Sort { key: SortKey::Created, descending: true },
             thumbnails: false,
+            columns: Columns::parse("created,type"),
         };
         assert_eq!(Layout::parse(&layout.to_text()), layout);
+        assert!(layout.columns.shows(Column::Type) && !layout.columns.shows(Column::Size));
+        let none = Layout { columns: Columns::parse(""), ..layout };
+        assert_eq!(Layout::parse(&none.to_text()).columns.shown().count(), 0, "only the name");
     }
 
     #[test]
@@ -149,6 +223,8 @@ mod tests {
             Layout::parse("sidebar=wide\npreview=NaN\nview=cards\nzoom=x\nsort=colour\ndescending=yes\nother=3"),
             Layout::default()
         );
+        // Folders used to have a switch of their own, now only the order by type has them first.
+        assert_eq!(Layout::parse("folders_first=false"), Layout::default());
         let clamped = Layout::parse("sidebar = 5\npreview=99999\nzoom=9");
         assert_eq!((clamped.sidebar, clamped.preview, clamped.zoom), (140., 720., ZOOM_MAX));
     }

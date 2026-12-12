@@ -28,7 +28,7 @@ impl MenuBuilder {
         hint: Option<&'static str>,
         action: impl Fn(&mut Browser, &mut Window, &mut Context<Browser>) + 'static,
     ) {
-        self.items.push(MenuItem::Entry { label: label.into(), hint: hint.map(Into::into), checked: None });
+        self.items.push(MenuItem::Entry { label: label.into(), hint: hint.map(Into::into), checked: None, enabled: true });
         self.actions.push(Some(Rc::new(action)));
     }
 
@@ -40,8 +40,25 @@ impl MenuBuilder {
         hint: Option<&'static str>,
         action: impl Fn(&mut Browser, &mut Window, &mut Context<Browser>) + 'static,
     ) {
-        self.items.push(MenuItem::Entry { label: label.into(), hint: hint.map(Into::into), checked: Some(checked) });
+        self.items.push(MenuItem::Entry {
+            label: label.into(),
+            hint: hint.map(Into::into),
+            checked: Some(checked),
+            enabled: true,
+        });
         self.actions.push(Some(Rc::new(action)));
+    }
+
+    /// The entry added last shows, faded, but can't be picked: it doesn't apply now.
+    pub(super) fn disable_last(&mut self) {
+        if let Some(MenuItem::Entry { enabled, .. }) = self.items.last_mut() {
+            *enabled = false;
+        }
+    }
+
+    pub(super) fn heading(&mut self, label: impl Into<SharedString>) {
+        self.items.push(MenuItem::Heading(label.into()));
+        self.actions.push(None);
     }
 
     pub(super) fn separator(&mut self) {
@@ -258,15 +275,14 @@ impl Browser {
         menu.separator();
         menu.check("Ascending", !sort.descending, None, |this, _, cx| this.change_sort(cx, |s| s.descending = false));
         menu.check("Descending", sort.descending, None, |this, _, cx| this.change_sort(cx, |s| s.descending = true));
-        menu.separator();
-        menu.check("Folders First", sort.folders_first, None, |this, _, cx| {
-            this.change_sort(cx, |s| s.folders_first = !s.folders_first)
-        });
         self.show_menu(menu, Self::below(position), Anchor::TopLeft, window, cx);
     }
 
+    /// How the list draws the entries. The icons' size is for the List and Grid views, the
+    /// columns for the table and the List view: each shows faded where it doesn't apply.
     pub(super) fn open_options_menu(&mut self, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let saved = layout::saved(cx);
+        let view = self.view(cx);
         let mut menu = MenuBuilder::default();
         for (zoom, label, hint) in
             [(0, "Small Icons", "Ctrl+-"), (1, "Medium Icons", "Ctrl+0"), (2, "Large Icons", "Ctrl+=")]
@@ -275,12 +291,26 @@ impl Browser {
                 layout::change(cx, |saved| saved.zoom = zoom);
                 cx.notify();
             });
+            if view == View::Details {
+                menu.disable_last();
+            }
         }
         menu.separator();
         menu.check("Thumbnails", saved.thumbnails, None, |_, _, cx| {
             layout::change(cx, |saved| saved.thumbnails = !saved.thumbnails);
             cx.notify();
         });
+        menu.separator();
+        menu.heading("Columns");
+        for column in Column::ALL {
+            menu.check(column.label(), saved.columns.shows(column), None, move |_, _, cx| {
+                layout::change(cx, |saved| saved.columns.toggle(column));
+                cx.notify();
+            });
+            if view == View::Grid {
+                menu.disable_last();
+            }
+        }
         self.show_menu(menu, Self::below(position), Anchor::TopLeft, window, cx);
     }
 

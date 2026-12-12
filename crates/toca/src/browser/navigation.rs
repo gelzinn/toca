@@ -100,8 +100,10 @@ impl Browser {
         cx.notify();
         let read = cx.background_spawn({
             let dir = dir.clone();
+            let mimes = self.mimes.clone();
             async move {
                 listing::read_dir(&dir).map(|mut entries| {
+                    listing::name_types(&mut entries, &mimes.mime);
                     listing::sort_entries(&mut entries, sort);
                     entries
                 })

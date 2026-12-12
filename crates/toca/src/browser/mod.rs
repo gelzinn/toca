@@ -10,7 +10,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 use futures::StreamExt;
@@ -28,7 +28,7 @@ use toca_core::{
     fmt,
     git::{self, FileState, RepoStatus},
     launch,
-    layout::{View, ZOOM_MAX},
+    layout::{Column, View, ZOOM_MAX},
     listing::{self, Entry, Filter, Sort, SortKey},
     ops::{self, Mode},
     places,
@@ -79,8 +79,10 @@ use self::{
     find::Search,
     folder_sizes::SizeJob,
     items::icon_column,
+    list::LIST_ICON,
     menus::Menu,
     repo::git_color,
+    table::{NAME_MIN, git_letter},
     view::{GRID_EXTRA, GRID_ICON, GRID_TILE, LIST_HEIGHT, ROW_HEIGHT},
 };
 

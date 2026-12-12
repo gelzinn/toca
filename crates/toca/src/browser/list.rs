@@ -1,4 +1,4 @@
-//! The List view: a larger icon, the name, and a line about the entry.
+//! The List view: a larger icon, the name with the kind of file under it, and the columns.
 
 use super::*;
 
@@ -6,7 +6,7 @@ use super::*;
 pub(super) const LIST_ICON: [f32; 3] = [24., 32., 44.];
 
 impl Browser {
-    /// The List view: a larger icon, the name, and a line with the size and the date.
+    /// The List view: the table's columns, with larger icons and the kind of file under the name.
     pub(super) fn render_list_rows(
         &mut self,
         range: Range<usize>,
@@ -22,14 +22,9 @@ impl Browser {
                 let selected = self.is_selected(ix);
                 let git = self.git_state(&entry.name);
                 let ignored = git == Some(FileState::Ignored);
-                let modified = entry.modified.map(|t| fmt::modified(t, &self.now)).unwrap_or_default();
-                let about = match entry.is_dir() {
-                    true => match self.folder_size_text(entry, cx) {
-                        Some(size) => format!("Folder  ·  {size}  ·  {modified}"),
-                        None => format!("Folder  ·  {modified}"),
-                    },
-                    false => format!("{}  ·  {modified}", fmt::size(entry.size)),
-                };
+                // Under the name, what kind of file it is, unless a column already says so.
+                let about = (!saved.columns.shows(Column::Type)).then(|| entry.type_name.clone());
+                let cells = self.column_cells(entry, true, &theme, cx);
                 let row = div()
                     .id(ix)
                     .w_full()
@@ -50,23 +45,18 @@ impl Browser {
                     .child(
                         div()
                             .flex_1()
-                            .min_w_0()
+                            .min_w(px(NAME_MIN))
                             .flex()
                             .flex_col()
                             .child(name)
-                            .child(div().text_size(px(12.)).text_color(theme.muted).truncate().child(about)),
+                            .children(about.map(|about| {
+                                div().text_size(px(12.)).text_color(theme.muted).truncate().child(about)
+                            })),
                     )
                     .when_some(git.filter(|s| *s != FileState::Ignored), |row, state| {
-                        row.child(
-                            div()
-                                .w(px(14.))
-                                .flex_shrink_0()
-                                .text_size(px(11.))
-                                .font_weight(gpui::FontWeight::BOLD)
-                                .text_color(git_color(state, &theme))
-                                .child(state.letter()),
-                        )
+                        row.child(git_letter(state, &theme))
                     })
+                    .children(cells)
             })
             .collect()
     }

@@ -226,8 +226,12 @@ impl Render for Browser {
                                 }
                             }),
                         )
-                        .when(self.computer.is_none() && view == View::Details, |this| {
-                            this.child(self.render_header(cx))
+                        .when(self.computer.is_none() && view != View::Grid, |this| {
+                            let icon = match view {
+                                View::List => LIST_ICON[zoom],
+                                _ => 20.,
+                            };
+                            this.child(self.render_header(icon, cx))
                         })
                         .child(body)
                         .child({

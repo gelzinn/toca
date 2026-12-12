@@ -15,13 +15,23 @@ pub enum MenuEvent {
 }
 
 pub enum MenuItem {
-    /// `checked` is set for a choice: a mark shows the one in effect.
+    /// `checked` is set for a choice: a mark shows the one in effect. One that isn't `enabled`
+    /// shows faded and can't be picked, for a choice that doesn't apply now.
     Entry {
         label: SharedString,
         hint: Option<SharedString>,
         checked: Option<bool>,
+        enabled: bool,
     },
+    /// A title over the entries after it.
+    Heading(SharedString),
     Separator,
+}
+
+impl MenuItem {
+    fn pickable(&self) -> bool {
+        matches!(self, MenuItem::Entry { enabled: true, .. })
+    }
 }
 
 pub struct ContextMenu {
@@ -45,8 +55,7 @@ impl ContextMenu {
 
     /// Moves the highlight to the next entry in `direction`, past separators, wrapping around.
     fn step(&mut self, direction: isize, cx: &mut Context<Self>) {
-        let entries: Vec<usize> =
-            (0..self.items.len()).filter(|&i| matches!(self.items[i], MenuItem::Entry { .. })).collect();
+        let entries: Vec<usize> = (0..self.items.len()).filter(|&i| self.items[i].pickable()).collect();
         if entries.is_empty() {
             return;
         }
@@ -69,7 +78,44 @@ impl Render for ContextMenu {
         let any_checks = self.items.iter().any(|item| matches!(item, MenuItem::Entry { checked: Some(_), .. }));
         let rows = self.items.iter().enumerate().map(|(ix, item)| match item {
             MenuItem::Separator => div().my_1().h(px(1.)).bg(theme.border).into_any_element(),
-            MenuItem::Entry { label, hint, checked } => {
+            MenuItem::Heading(label) => div()
+                .h(px(24.))
+                .mx_1()
+                .px_2()
+                .flex()
+                .items_end()
+                .pb_0p5()
+                .text_size(px(11.))
+                .text_color(theme.muted)
+                .child(label.clone())
+                .into_any_element(),
+            MenuItem::Entry { label, hint, checked, enabled: false } => div()
+                .h(px(28.))
+                .mx_1()
+                .px_2()
+                .gap_6()
+                .flex()
+                .items_center()
+                .justify_between()
+                .text_color(theme.muted.opacity(0.6))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .when(any_checks, |row| {
+                            row.child(
+                                div()
+                                    .w(px(12.))
+                                    .flex_shrink_0()
+                                    .child(if *checked == Some(true) { icons::CHECK } else { "" }),
+                            )
+                        })
+                        .child(label.clone()),
+                )
+                .children(hint.clone().map(|hint| div().text_size(px(11.)).child(hint)))
+                .into_any_element(),
+            MenuItem::Entry { label, hint, checked, enabled: true } => {
                 let selected = self.selected == Some(ix);
                 div()
                     .id(ix)

@@ -8,7 +8,10 @@ use std::{
     time::SystemTime,
 };
 
-use crate::natural::natural_cmp;
+use crate::{
+    mime::{self, MimeDb},
+    natural::natural_cmp,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -25,8 +28,14 @@ pub struct Entry {
     pub name: String,
     pub path: PathBuf,
     pub kind: Kind,
+    /// A file's size. A folder's own is nothing: what it holds is counted apart, when asked.
     pub size: u64,
     pub modified: Option<SystemTime>,
+    /// When the file was made, where the filesystem keeps it.
+    pub created: Option<SystemTime>,
+    /// What kind of file it is, in words ("PNG image", "Folder"), once [`name_types`] has
+    /// read the type database for it; empty until then.
+    pub type_name: String,
     pub hidden: bool,
     pub symlink: bool,
     pub executable: bool,
@@ -80,8 +89,10 @@ impl Entry {
             name,
             path,
             kind,
-            size: metadata.len(),
+            size: if kind == Kind::Dir { 0 } else { metadata.len() },
             modified: metadata.modified().ok(),
+            created: metadata.created().ok(),
+            type_name: String::new(),
             symlink,
             executable: kind == Kind::File && metadata.permissions().mode() & 0o111 != 0,
         })
@@ -101,24 +112,47 @@ pub fn read_dir(dir: &Path) -> io::Result<Vec<Entry>> {
     Ok(entries)
 }
 
+/// What kind of file `entry` is, in words: the type's description from the database, its
+/// name when it has none, or the extension's.
+pub fn type_name(entry: &Entry, db: &MimeDb) -> String {
+    match entry.kind {
+        Kind::Dir => "Folder".into(),
+        Kind::Other if entry.symlink => "Broken link".into(),
+        Kind::Other => "Special file".into(),
+        Kind::File => match db.for_name(&entry.name) {
+            Some(mime) => mime::describe(mime).unwrap_or_else(|| mime.to_string()),
+            None => entry.extension().map_or_else(|| "File".into(), |ext| format!("{} file", ext.to_uppercase())),
+        },
+    }
+}
+
+/// Fills in what kind of file each entry is, for the Type column and the order by type.
+pub fn name_types(entries: &mut [Entry], db: &MimeDb) {
+    for entry in entries {
+        entry.type_name = type_name(entry, db);
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SortKey {
     #[default]
     Name,
     Size,
-    Modified,
     Type,
+    Modified,
+    Created,
 }
 
 impl SortKey {
-    pub const ALL: [SortKey; 4] = [SortKey::Name, SortKey::Size, SortKey::Modified, SortKey::Type];
+    pub const ALL: [SortKey; 5] = [SortKey::Name, SortKey::Size, SortKey::Type, SortKey::Modified, SortKey::Created];
 
     pub fn label(self) -> &'static str {
         match self {
             SortKey::Name => "Name",
             SortKey::Size => "Size",
-            SortKey::Modified => "Modified",
             SortKey::Type => "Type",
+            SortKey::Modified => "Modified",
+            SortKey::Created => "Created",
         }
     }
 
@@ -127,8 +161,9 @@ impl SortKey {
         match self {
             SortKey::Name => "name",
             SortKey::Size => "size",
-            SortKey::Modified => "modified",
             SortKey::Type => "type",
+            SortKey::Modified => "modified",
+            SortKey::Created => "created",
         }
     }
 
@@ -137,30 +172,25 @@ impl SortKey {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Sort {
     pub key: SortKey,
     pub descending: bool,
-    pub folders_first: bool,
 }
 
-impl Default for Sort {
-    fn default() -> Self {
-        Self { key: SortKey::Name, descending: false, folders_first: true }
-    }
-}
-
-/// With `folders_first`, folders come first whatever the key and direction: flipping the order
-/// of files shouldn't send the folders to the bottom of a long list.
+/// Folders and files are ordered together by the key, so the newest file can come before a
+/// folder. Only by type do folders come first, as a type of their own, whichever way the
+/// types run.
 pub fn sort_entries(entries: &mut [Entry], sort: Sort) {
     entries.sort_by(|a, b| {
-        let folders = if sort.folders_first { b.is_dir().cmp(&a.is_dir()) } else { Ordering::Equal };
+        let folders = if sort.key == SortKey::Type { b.is_dir().cmp(&a.is_dir()) } else { Ordering::Equal };
         folders.then_with(|| {
             let order = match sort.key {
                 SortKey::Name => Ordering::Equal,
                 SortKey::Size => a.size.cmp(&b.size),
+                SortKey::Type => natural_cmp(&a.type_name, &b.type_name),
                 SortKey::Modified => a.modified.cmp(&b.modified),
-                SortKey::Type => a.extension().cmp(&b.extension()),
+                SortKey::Created => a.created.cmp(&b.created),
             }
             .then_with(|| natural_cmp(&a.name, &b.name));
             if sort.descending { order.reverse() } else { order }
@@ -306,7 +336,7 @@ mod tests {
         let mut entries = read_dir(dir.path()).unwrap();
         sort_entries(&mut entries, Sort::default());
 
-        assert_eq!(names(&entries), ["link", "src", ".env", "a.txt", "broken"]);
+        assert_eq!(names(&entries), [".env", "a.txt", "broken", "link", "src"]);
         let by = |n: &str| entries.iter().find(|e| e.name == n).unwrap();
         assert!(by("link").is_dir() && by("link").symlink);
         assert_eq!(by("a.txt").size, 5);
@@ -315,28 +345,63 @@ mod tests {
     }
 
     #[test]
-    fn folders_stay_first_when_descending() {
+    fn folders_come_first_only_by_type() {
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir(dir.path().join("b")).unwrap();
-        fs::write(dir.path().join("small"), "1").unwrap();
-        fs::write(dir.path().join("big"), "1234567").unwrap();
+        fs::write(dir.path().join("small.txt"), "1").unwrap();
+        fs::write(dir.path().join("big.png"), "1234567").unwrap();
         let mut entries = read_dir(dir.path()).unwrap();
-        sort_entries(&mut entries, Sort { key: SortKey::Size, descending: true, folders_first: true });
-        assert_eq!(names(&entries), ["b", "big", "small"]);
+        let mut db = MimeDb::default();
+        db.add("50:image/png:*.png\n50:text/plain:*.txt\n");
+        name_types(&mut entries, &db);
+        // A folder holds nothing of its own, so it goes with the smallest files.
+        sort_entries(&mut entries, Sort { key: SortKey::Size, descending: true });
+        assert_eq!(names(&entries), ["big.png", "small.txt", "b"]);
+        sort_entries(&mut entries, Sort { key: SortKey::Name, descending: false });
+        assert_eq!(names(&entries), ["b", "big.png", "small.txt"]);
+        for descending in [false, true] {
+            sort_entries(&mut entries, Sort { key: SortKey::Type, descending });
+            assert_eq!(entries[0].name, "b", "folders first either way");
+        }
+        let by = |n: &str| entries.iter().find(|e| e.name == n).unwrap().type_name.clone();
+        assert_eq!(by("b"), "Folder");
+        assert!(!by("big.png").is_empty());
     }
 
     #[test]
-    fn extensions() {
-        let entry = |name: &str| Entry {
+    fn names_types_the_database_doesnt_know() {
+        let db = MimeDb::default();
+        let file = |name: &str| Entry { name: name.into(), ..entry(name) };
+        assert_eq!(type_name(&file("notes.xyz"), &db), "XYZ file");
+        assert_eq!(type_name(&file("Makefile"), &db), "File");
+    }
+
+    #[test]
+    fn orders_by_when_files_were_made() {
+        let mut entries: Vec<Entry> = ["old", "new", "unknown"].iter().map(|n| entry(n)).collect();
+        entries[0].created = Some(SystemTime::UNIX_EPOCH);
+        entries[1].created = Some(SystemTime::now());
+        sort_entries(&mut entries, Sort { key: SortKey::Created, descending: true });
+        assert_eq!(names(&entries), ["new", "old", "unknown"]);
+    }
+
+    fn entry(name: &str) -> Entry {
+        Entry {
             name: name.into(),
             path: name.into(),
             kind: Kind::File,
             size: 0,
             modified: None,
+            created: None,
+            type_name: String::new(),
             hidden: false,
             symlink: false,
             executable: false,
-        };
+        }
+    }
+
+    #[test]
+    fn extensions() {
         assert_eq!(entry("Photo.JPG").extension().as_deref(), Some("jpg"));
         assert_eq!(entry(".bashrc").extension(), None);
         assert_eq!(entry(".config.toml").extension().as_deref(), Some("toml"));
@@ -352,19 +417,6 @@ mod tests {
         fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
         let entries = read_dir(dir.path()).unwrap();
         assert!(entries[0].executable);
-    }
-
-    #[test]
-    fn folders_first_or_mixed_in() {
-        let dir = tempfile::tempdir().unwrap();
-        fs::create_dir(dir.path().join("b")).unwrap();
-        fs::write(dir.path().join("a.txt"), "").unwrap();
-        fs::write(dir.path().join("c.txt"), "").unwrap();
-        let mut entries = read_dir(dir.path()).unwrap();
-        sort_entries(&mut entries, Sort::default());
-        assert_eq!(names(&entries), ["b", "a.txt", "c.txt"]);
-        sort_entries(&mut entries, Sort { folders_first: false, ..Sort::default() });
-        assert_eq!(names(&entries), ["a.txt", "b", "c.txt"]);
     }
 
     #[test]
