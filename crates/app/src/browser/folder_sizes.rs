@@ -33,7 +33,7 @@ impl Browser {
     /// folder only adds the folders that are new, so one that keeps changing doesn't keep a big
     /// count from finishing.
     pub(super) fn count_folders(&mut self, cx: &mut Context<Self>) {
-        if !prefs::get(cx).folder_sizes || self.computer.is_some() {
+        if !prefs::get(cx).folder_sizes || self.computer.is_some() || self.in_cloud {
             self.forget_sizes();
             return;
         }

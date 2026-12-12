@@ -125,7 +125,43 @@ pub fn entry(entry: &Entry, theme: &Theme) -> (&'static str, Hsla) {
 
 /// A drive in the Computer view: plugged-in drives look like one.
 pub fn drive(drive: &toca_core::drives::Drive) -> &'static str {
-    if drive.external { USB_DRIVE } else { HARDDISK }
+    if drive.fs_type == "fuse.rclone" {
+        service_named(&drive.name)
+    } else if drive.external {
+        USB_DRIVE
+    } else {
+        HARDDISK
+    }
+}
+
+const GOOGLE_DRIVE: &str = "\u{f02b6}";
+const ONEDRIVE: &str = "\u{f03ca}";
+const DROPBOX: &str = "\u{f01e3}";
+const BOX: &str = "\u{f00d4}";
+
+/// A cloud service's mark, by rclone's name for the service, or a cloud for one without.
+pub fn service(kind: &str) -> &'static str {
+    match kind {
+        "drive" => GOOGLE_DRIVE,
+        "onedrive" => ONEDRIVE,
+        "dropbox" => DROPBOX,
+        "box" => BOX,
+        _ => CLOUD,
+    }
+}
+
+/// A cloud service's mark, by the name a mounted account's folder has.
+pub fn service_named(name: &str) -> &'static str {
+    let known = [("Google Drive", GOOGLE_DRIVE), ("OneDrive", ONEDRIVE), ("Dropbox", DROPBOX), ("Box", BOX)];
+    known.into_iter().find(|(service, _)| name.starts_with(service)).map_or(CLOUD, |(_, glyph)| glyph)
+}
+
+/// A place's icon: its kind's, or its service's for a cloud account.
+pub fn place_of(place: &toca_core::places::Place) -> &'static str {
+    match place.kind {
+        PlaceKind::Cloud => service_named(&place.label),
+        kind => self::place(kind),
+    }
 }
 
 pub fn place(kind: PlaceKind) -> &'static str {
@@ -138,6 +174,7 @@ pub fn place(kind: PlaceKind) -> &'static str {
         PlaceKind::Music => "\u{f001}",
         PlaceKind::Bookmark => "\u{f07b}",
         PlaceKind::Drive => "\u{f0a0}",
+        PlaceKind::Cloud => CLOUD,
         PlaceKind::Root => "\u{f0a0}",
         PlaceKind::Trash => "\u{f1f8}",
     }

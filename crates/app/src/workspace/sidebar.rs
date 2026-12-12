@@ -64,7 +64,7 @@ impl Workspace {
     /// the same place.
     fn icon_column(&self, theme: &Theme) -> Pixels {
         let places = self.places.folders.iter().chain(&self.places.bookmarks).chain(&self.places.drives);
-        let widest = theme.ink.widest(places.map(|place| icons::place(place.kind)).chain([icons::COMPUTER]));
+        let widest = theme.ink.widest(places.map(icons::place_of).chain([icons::COMPUTER]));
         px(16.).max(theme.text_size * widest)
     }
 
@@ -178,7 +178,7 @@ impl Workspace {
                 let middle_path = place.path.clone();
                 let menu_place = place.clone();
                 let target = place.clone();
-                let glyph = icons::place(place.kind);
+                let glyph = icons::place_of(place);
                 let drag = PlaceDrag { section, place: place.clone(), index: i };
                 let accent = theme.accent;
                 div()
@@ -244,7 +244,7 @@ impl Workspace {
                             .flex_shrink_0()
                             .justify_center()
                             .text_color(if active { theme.accent } else { theme.muted })
-                            .child(icons::glyph(icons::place(place.kind), theme.text_size, &theme)),
+                            .child(icons::glyph(icons::place_of(place), theme.text_size, &theme)),
                     )
                     .child(div().min_w_0().truncate().child(place.label.clone()))
             }))

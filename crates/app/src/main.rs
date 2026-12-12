@@ -4,6 +4,7 @@
 mod bookmark_watch;
 mod browser;
 mod clipboard;
+mod cloud_mounts;
 mod context_menu;
 mod desktop_watch;
 mod dev_tools;
@@ -85,7 +86,10 @@ fn main() -> ExitCode {
 
         match start {
             Start::Choose(exchange) => workspace::open_chooser(exchange, cx),
-            Start::Browse(arg) => open_browser(arg, cx),
+            Start::Browse(arg) => {
+                cloud_mounts::start(cx);
+                open_browser(arg, cx)
+            }
         }
 
         // Screenshots of the window (scripts/look) need it to close by itself.

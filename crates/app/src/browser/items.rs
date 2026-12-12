@@ -113,7 +113,11 @@ impl Browser {
             .items_center()
             .justify_center()
             .when(self.ops.read(cx).is_cut(&entry.path), |frame| frame.opacity(0.35));
-        let thumb = if thumbnails { self.thumbs.update(cx, |thumbs, cx| thumbs.get(entry, size, cx)) } else { None };
+        let thumb = if thumbnails && !self.in_cloud {
+            self.thumbs.update(cx, |thumbs, cx| thumbs.get(entry, size, cx))
+        } else {
+            None
+        };
         match thumb {
             // A small thumbnail fills its square; a large one keeps the picture's shape.
             Some(image) if side <= 20. => {

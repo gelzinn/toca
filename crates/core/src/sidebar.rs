@@ -1,7 +1,8 @@
 //! What the sidebar lists beyond Places: the bookmarks and drives hidden from it, and whether it
 //! lists the drives that aren't mounted. A hidden bookmark stays in GTK's file, for the other
 //! programs that list it, and a hidden drive stays in the Computer view. Kept in the state
-//! folder as lines of `bookmark <path>`, `drive <path or UUID>` and `unmounted`.
+//! folder as lines of `bookmark <path>`, `drive <path or UUID>`, `cloud <account>` and
+//! `unmounted`. A cloud account hidden from it isn't mounted.
 
 use std::{
     ffi::{OsStr, OsString},
@@ -18,6 +19,8 @@ pub enum List {
     Bookmarks,
     /// Named by where a drive is mounted, or by its filesystem's UUID while it isn't.
     Drives,
+    /// Named by the account's name in rclone.
+    Cloud,
 }
 
 impl List {
@@ -25,6 +28,7 @@ impl List {
         match self {
             List::Bookmarks => b"bookmark",
             List::Drives => b"drive",
+            List::Cloud => b"cloud",
         }
     }
 }
@@ -51,7 +55,8 @@ impl Sidebar {
             }
             let Some(space) = line.iter().position(|&byte| byte == b' ') else { continue };
             let (word, key) = line.split_at(space);
-            let Some(list) = [List::Bookmarks, List::Drives].into_iter().find(|list| list.word() == word) else {
+            let Some(list) = [List::Bookmarks, List::Drives, List::Cloud].into_iter().find(|list| list.word() == word)
+            else {
                 continue;
             };
             let key = OsStr::from_bytes(&key[1..]);
@@ -101,6 +106,15 @@ pub fn file() -> PathBuf {
 /// Hides `key` from `list`, or shows it again.
 pub fn toggle(list: List, key: &OsStr) -> io::Result<()> {
     change(|sidebar| sidebar.flip(list, key))
+}
+
+/// Hides `key` from `list`, if it isn't hidden already.
+pub fn hide(list: List, key: &OsStr) -> io::Result<()> {
+    change(|sidebar| {
+        if !sidebar.hides(list, key) {
+            sidebar.flip(list, key);
+        }
+    })
 }
 
 /// Lists the drives that aren't mounted, or stops.

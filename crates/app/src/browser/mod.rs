@@ -225,6 +225,9 @@ pub struct Browser {
     remembered: HashMap<PathBuf, String>,
     error: Option<SharedString>,
     loading: bool,
+    /// The folder is in a cloud account: what's in it is fetched to be read, so nothing is read
+    /// that wasn't asked for, such as thumbnails, folder sizes or git status.
+    in_cloud: bool,
     now: Zoned,
     scroll: UniformListScrollHandle,
     scrollbar: Scrollbar,
@@ -310,6 +313,7 @@ impl Browser {
             remembered: HashMap::new(),
             error: None,
             loading: true,
+            in_cloud: false,
             now: fmt::now(),
             scroll: UniformListScrollHandle::new(),
             scrollbar: Scrollbar::default(),

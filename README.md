@@ -192,9 +192,11 @@ tabs; holding the gear down opens a quick menu of them instead.
 - **Git status**: the state of each file in a repository.
 - **Cloud** (new since 0.1.0, in the next release): the accounts rclone has, such as Google
   Drive or OneDrive, each with whether its sign-in still works, how much of its space is used,
-  and what it lets toca do with your files. A sign-in that expired is one click from signing
-  in again, at rclone's prompts in a terminal, and the page follows it finishing. Without
-  rclone, a click installs it.
+  and what it lets toca do with your files. Each account signed in is a drive in the sidebar,
+  to browse like any folder: toca mounts it through rclone, reads only what you open (no
+  thumbnails, folder sizes or git status there), and its switch takes it out of the sidebar.
+  A sign-in that expired is one click from signing in again, at rclone's prompts in a
+  terminal, and the page follows it finishing. Without rclone, a click installs it.
 - **The sidebar**: switch each folder of Places, each bookmark and each drive on or off, and
   whether it lists the drives that aren't mounted.
 
@@ -262,7 +264,7 @@ lists each file.
 
 Keeping folders in a cloud account (Google Drive, OneDrive and the others rclone reaches),
 either as a copy beside the one on the computer or sent there to free the space. The Settings
-page already shows the accounts and signs them in.
+page already shows the accounts, signs them in, and puts each in the sidebar to browse.
 
 ## Working on it
 

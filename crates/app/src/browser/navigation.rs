@@ -129,6 +129,7 @@ impl Browser {
         let watched = self._watch.as_ref().is_some_and(|(watched, ..)| *watched == dir);
         self.dir = dir;
         self.loading = false;
+        self.in_cloud = toca_core::cloud::holds(&self.dir);
         self.now = fmt::now();
         match result {
             Ok(entries) => {

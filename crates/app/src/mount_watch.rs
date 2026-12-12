@@ -23,6 +23,7 @@ pub fn start(cx: &mut App) {
     cx.set_global(Mounts::default());
     let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
     let plugged = follow_plugs(tx.clone());
+    let made_up = std::env::var_os("TOCA_MOUNTINFO").and_then(|file| follow_made_up(file.into(), tx.clone()));
     let watcher = std::thread::Builder::new().name("mount-watch".into()).spawn(move || {
         let Ok(mountinfo) = std::fs::File::open("/proc/self/mountinfo") else { return };
         while toca_core::drives::wait_for_mount_change(&mountinfo).is_ok() {
@@ -36,7 +37,7 @@ pub fn start(cx: &mut App) {
         return;
     }
     cx.spawn(async move |cx| {
-        let _plugged = plugged;
+        let _watchers = (plugged, made_up);
         while rx.next().await.is_some() {
             cx.background_executor().timer(SETTLE).await;
             while rx.try_recv().is_ok() {}
@@ -44,6 +45,26 @@ pub fn start(cx: &mut App) {
         }
     })
     .detach();
+}
+
+/// The made-up mount table a test lists its drives with changes as a file does, which the
+/// kernel's doesn't.
+fn follow_made_up(
+    file: std::path::PathBuf,
+    tx: futures::channel::mpsc::UnboundedSender<()>,
+) -> Option<RecommendedWatcher> {
+    let followed = file.clone();
+    let mut watcher = RecommendedWatcher::new(
+        move |event: notify::Result<notify::Event>| {
+            if event.is_ok_and(|event| !event.kind.is_access() && event.paths.contains(&followed)) {
+                let _ = tx.unbounded_send(());
+            }
+        },
+        notify::Config::default(),
+    )
+    .ok()?;
+    watcher.watch(file.parent()?, RecursiveMode::NonRecursive).ok()?;
+    Some(watcher)
 }
 
 /// udev links each filesystem it finds by its UUID once a drive is plugged in, and takes the

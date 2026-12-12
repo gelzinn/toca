@@ -3,17 +3,18 @@
 
 use std::{
     cell::RefCell,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     ffi::{OsStr, OsString},
     path::{Path, PathBuf},
     rc::Rc,
+    sync::{Arc, LazyLock},
     time::Duration,
 };
 
 use futures::StreamExt;
 use gpui::{
-    App, AppContext, Bounds, Context, EventEmitter, FocusHandle, Focusable, KeyBinding, Pixels, ScrollHandle,
-    SharedString, Window, actions, canvas, div, point, prelude::*, px,
+    App, AppContext, Bounds, Context, EventEmitter, FocusHandle, Focusable, Image, ImageFormat, KeyBinding, Pixels,
+    ScrollHandle, SharedString, Window, actions, canvas, div, img, point, prelude::*, px,
 };
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use toca_core::{
@@ -27,7 +28,12 @@ use toca_core::{
     sidebar::{self, List, Sidebar},
 };
 
-use crate::{icons, layout, prefs, theme::Theme};
+use crate::{cloud_mounts, icons, layout, prefs, theme::Theme};
+
+/// Google Drive's mark, in its own colours.
+static GOOGLE_DRIVE: LazyLock<Arc<Image>> = LazyLock::new(|| {
+    Arc::new(Image::from_bytes(ImageFormat::Svg, include_bytes!("../assets/google-drive.svg").to_vec()))
+});
 
 actions!(settings_page, [CloseSettings, NextSetting, PrevSetting, ToggleSetting]);
 
@@ -90,6 +96,8 @@ enum Control {
 struct Line {
     row: Row,
     icon: Option<&'static str>,
+    /// A mark in its own colours, drawn in place of `icon`.
+    logo: Option<Arc<Image>>,
     title: SharedString,
     about: SharedString,
     control: Control,
@@ -115,6 +123,8 @@ struct Cloud {
     /// Follows rclone arriving, or its config changing, so an install or a sign-in finished
     /// in a terminal shows here.
     watch: Option<(PathBuf, RecommendedWatcher)>,
+    /// The accounts being mounted now.
+    mounting: HashSet<String>,
 }
 
 /// A save writes beside a file and renames it over; one look covers both.
@@ -194,10 +204,66 @@ impl SettingsPage {
                 if round < page.cloud.round && !matches!(status, Status::SignedIn { .. }) {
                     return page.check_account(name, cx);
                 }
-                page.cloud.statuses.insert(name, status);
+                page.cloud.statuses.insert(name.clone(), status);
+                if matches!(status, Status::SignedIn { .. }) {
+                    page.mount(&name, cx);
+                }
                 cx.notify();
             })
             .ok();
+        })
+        .detach();
+    }
+
+    /// Mounts the account `name`, once its sign-in works, unless it's kept out of the sidebar or
+    /// is mounted already.
+    fn mount(&mut self, name: &str, cx: &mut Context<Self>) {
+        let Some(Some(rclone)) = &self.cloud.rclone else { return };
+        let Some(remote) = rclone.remotes.iter().find(|remote| remote.name == name) else { return };
+        if !self.in_sidebar(name) || rclone.mounted.contains_key(name) || !self.cloud.mounting.insert(name.to_string())
+        {
+            return;
+        }
+        let mounting = cloud_mounts::mount(remote.clone(), rclone.remotes.clone(), cx);
+        let name = name.to_string();
+        cx.spawn(async move |this, cx| {
+            mounting.await;
+            let mounted = cx.background_spawn(async { cloud::mounted() }).await;
+            this.update(cx, |page, cx| {
+                page.cloud.mounting.remove(&name);
+                if let Some(Some(rclone)) = &mut page.cloud.rclone {
+                    rclone.mounted = mounted;
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn in_sidebar(&self, name: &str) -> bool {
+        !self.lists.places.sidebar.hides(List::Cloud, OsStr::new(name))
+    }
+
+    /// Takes a signed-in account out of the sidebar, unmounting it, or puts it back.
+    fn flip_account(&mut self, name: &str, cx: &mut Context<Self>) {
+        let shown = self.in_sidebar(name);
+        if let Err(error) = sidebar::toggle(List::Cloud, OsStr::new(name)) {
+            return log::warn!("couldn't change the sidebar: {error}");
+        }
+        self.lists.places.sidebar = Sidebar::load();
+        if !shown {
+            return self.mount(name, cx);
+        }
+        let Some(Some(rclone)) = &mut self.cloud.rclone else { return };
+        let Some(point) = rclone.mounted.remove(name) else { return };
+        cx.background_spawn(async move {
+            let unmounted = drives::unmount_command(&point).status().is_ok_and(|status| status.success());
+            if unmounted {
+                let _ = std::fs::remove_dir(&point);
+            } else {
+                log::warn!("couldn't unmount {}", point.display());
+            }
         })
         .detach();
     }
@@ -245,6 +311,7 @@ impl SettingsPage {
         let note = |title: &str, about: &str| Line {
             row: Row::Note,
             icon: Some(icons::CLOUD),
+            logo: None,
             title: title.to_string().into(),
             about: about.to_string().into(),
             control: Control::Note("".into()),
@@ -255,6 +322,7 @@ impl SettingsPage {
                 let install = Line {
                     row: Row::InstallRclone,
                     icon: Some(icons::CLOUD),
+                    logo: None,
                     title: "Install rclone".into(),
                     about: "Opens a terminal to install it, which asks for your password. This page follows \
                             when it's done."
@@ -268,7 +336,8 @@ impl SettingsPage {
             }
             Some(Some(rclone)) => rclone,
         };
-        let mut accounts: Vec<Line> = rclone.remotes.iter().map(|remote| self.account_line(remote)).collect();
+        let mut accounts: Vec<Line> =
+            rclone.remotes.iter().map(|remote| self.account_line(remote, &rclone.remotes)).collect();
         if !rclone.listed {
             accounts.push(note(
                 "Couldn't list the accounts",
@@ -278,6 +347,7 @@ impl SettingsPage {
         let add = Line {
             row: Row::AddAccount,
             icon: Some(icons::PLUS),
+            logo: None,
             title: "Add an account".into(),
             about: "Google Drive, OneDrive, Dropbox and many more, set up at rclone's prompts in a terminal.".into(),
             control: Control::Action("Add"),
@@ -286,8 +356,10 @@ impl SettingsPage {
         (note.into(), vec![(None, accounts), (None, vec![add])])
     }
 
-    fn account_line(&self, remote: &Remote) -> Line {
+    fn account_line(&self, remote: &Remote, all: &[Remote]) -> Line {
         let status = self.cloud.statuses.get(&remote.name).copied().unwrap_or(Status::Checking);
+        let shown = self.in_sidebar(&remote.name);
+        let mounting = self.cloud.mounting.contains(&remote.name);
         let state = match status {
             Status::Checking => "checking its sign-in".to_string(),
             Status::SignedIn { used: Some(used), total: Some(total) } => {
@@ -301,15 +373,22 @@ impl SettingsPage {
         };
         let control = match status {
             Status::Checking => Control::Note("Checking…".into()),
-            Status::SignedIn { .. } => Control::Note("Signed in".into()),
+            Status::SignedIn { .. } if mounting => Control::Note("Mounting…".into()),
+            Status::SignedIn { .. } => Control::Switch(shown),
             Status::Unreachable => Control::Action("Check again"),
             Status::SignedOut | Status::Failed => Control::Action("Sign in again"),
         };
+        let place = match status {
+            Status::SignedIn { .. } if shown => " · in the sidebar",
+            Status::SignedIn { .. } => " · not in the sidebar",
+            _ => "",
+        };
         Line {
             row: Row::Account(remote.name.clone()),
-            icon: Some(icons::CLOUD),
-            title: remote.name.clone().into(),
-            about: format!("{} · {state}. {}", cloud::service(remote), cloud::reach(remote)).into(),
+            icon: Some(icons::service(&remote.kind)),
+            logo: (remote.kind == "drive").then(|| GOOGLE_DRIVE.clone()),
+            title: cloud::label(remote, all).into(),
+            about: format!("{} · {state}{place}. {}", remote.name, cloud::reach(remote)).into(),
             control,
         }
     }
@@ -335,6 +414,7 @@ impl SettingsPage {
             .map(|switch| Line {
                 row: Row::Setting(switch.flip),
                 icon: None,
+                logo: None,
                 title: switch.title.into(),
                 about: switch.about.into(),
                 control: Control::Switch((switch.on)(&settings)),
@@ -348,6 +428,7 @@ impl SettingsPage {
             .map(|(place, on)| Line {
                 row: Row::Place(place.kind),
                 icon: Some(icons::place(place.kind)),
+                logo: None,
                 about: homely(&place),
                 title: place.label.into(),
                 control: Control::Switch(on),
@@ -356,12 +437,21 @@ impl SettingsPage {
         let hideable = |list: List, place: &Place| Line {
             row: Row::Hidden(list, place.path.clone().into_os_string()),
             icon: Some(icons::place(place.kind)),
+            logo: None,
             title: place.label.clone().into(),
             about: homely(place),
             control: Control::Switch(!shown.hides(list, place.path.as_os_str())),
         };
         let bookmarks = self.lists.places.bookmarks.iter().map(|place| hideable(List::Bookmarks, place)).collect();
-        let drives = self.lists.places.drives.iter().map(|place| hideable(List::Drives, place)).collect();
+        // A cloud account comes and goes from the sidebar with its switch under Cloud.
+        let drives = self
+            .lists
+            .places
+            .drives
+            .iter()
+            .filter(|place| place.kind != PlaceKind::Cloud)
+            .map(|place| hideable(List::Drives, place))
+            .collect();
         let not_mounted = self
             .lists
             .unmounted
@@ -369,6 +459,7 @@ impl SettingsPage {
             .map(|drive| Line {
                 row: Row::Hidden(List::Drives, drive.key.clone()),
                 icon: Some(icons::place(PlaceKind::Drive)),
+                logo: None,
                 title: drive.label.clone().into(),
                 about: format!("{} · {}", drives::describe_fs(&drive.fs_type), fmt::size(drive.size)).into(),
                 control: Control::Switch(!shown.hides(List::Drives, &drive.key)),
@@ -377,6 +468,7 @@ impl SettingsPage {
         let unmounted = vec![Line {
             row: Row::Unmounted,
             icon: None,
+            logo: None,
             title: "Show unmounted drives".into(),
             about: "List the drives that aren't mounted under Drives, dimmed: a click mounts one and opens it. \
                     Drives inside the computer may ask for your password first."
@@ -437,7 +529,11 @@ impl SettingsPage {
             }
             Row::Account(name) => {
                 let status = self.cloud.statuses.get(&name).copied();
-                if status.is_some_and(Status::needs_sign_in) {
+                if matches!(status, Some(Status::SignedIn { .. })) {
+                    if !self.cloud.mounting.contains(&name) {
+                        self.flip_account(&name, cx);
+                    }
+                } else if status.is_some_and(Status::needs_sign_in) {
                     Self::in_terminal(&cloud::reconnect_command(&name));
                 } else if status != Some(Status::Checking) {
                     self.cloud.statuses.remove(&name);
@@ -551,13 +647,11 @@ impl Render for SettingsPage {
                 .on_click(cx.listener(move |this, _, _, cx| this.flip(at, cx)))
                 .child(canvas(move |bounds, _, _| rows.borrow_mut()[at] = bounds, |_, _, _, _| {}).absolute().inset_0())
                 .children(line.icon.map(|glyph| {
-                    div()
-                        .w(px(18.))
-                        .flex()
-                        .flex_shrink_0()
-                        .justify_center()
-                        .text_color(theme.muted)
-                        .child(icons::glyph(glyph, theme.text_size, &theme))
+                    let mark = div().w(px(18.)).flex().flex_shrink_0().justify_center().text_color(theme.muted);
+                    match line.logo {
+                        Some(logo) => mark.child(img(logo).w(px(17.)).h(px(15.))),
+                        None => mark.child(icons::glyph(glyph, theme.text_size, &theme)),
+                    }
                 }))
                 .child(
                     div()

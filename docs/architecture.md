@@ -45,6 +45,7 @@ window, it moves to the core.
 | `file_ops.rs`, `clipboard.rs` | Changes on disk shared by every tab: copies and moves, the undo list, the clipboard |
 | `prefs.rs`, `layout.rs`, `theme.rs` | Settings, layout and theme as GPUI globals: a change shows in every tab |
 | `bookmark_watch.rs`, `mount_watch.rs`, `desktop_watch.rs` | Following bookmarks, drives and the desktop's theme as they change |
+| `cloud_mounts.rs` | Mounting the cloud accounts the sidebar shows, as toca starts and as one is signed in |
 | `thumbs.rs`, `icons.rs`, `ink.rs` | Thumbnails in memory, file icons as Nerd Font glyphs, and where each glyph's drawing sits |
 | `portal.rs`, `dev_tools.rs` | The file chooser service; the terminals and editors found at startup |
 
@@ -59,7 +60,7 @@ window, it moves to the core.
 | `places`, `drives`, `mounts` | The sidebar's places and bookmarks, the drives, and the mount table |
 | `thumbnails`, `preview`, `facts` | Thumbnails in the shared cache, what the preview and the properties show |
 | `git`, `launch`, `chooser` | Git's state, handing files to other programs, and the portal's requests |
-| `cloud` | Cloud accounts through rclone: which it has, what each may do, and whether its sign-in works |
+| `cloud` | Cloud accounts through rclone: which it has, what each may do, whether its sign-in works, and mounting each as a drive |
 | `address`, `fmt` | Paths as the address bar shows them, and sizes and dates in words |
 | `settings`, `layout`, `sidebar`, `theme`, `store` | What's remembered, the Omarchy theme, and where it's all kept |
 

@@ -17,6 +17,8 @@ pub enum PlaceKind {
     Music,
     Bookmark,
     Drive,
+    /// A cloud account, mounted through rclone.
+    Cloud,
     Root,
     Trash,
 }
@@ -44,6 +46,7 @@ impl PlaceKind {
             PlaceKind::Trash => "trash",
             PlaceKind::Bookmark => "bookmark",
             PlaceKind::Drive => "drive",
+            PlaceKind::Cloud => "cloud",
             PlaceKind::Root => "root",
         }
     }
@@ -163,7 +166,7 @@ pub fn load() -> Places {
     let home = home();
     let user_dirs = fs::read_to_string(config_home().join("user-dirs.dirs")).unwrap_or_default();
     let bookmarks = fs::read_to_string(config_home().join("gtk-3.0/bookmarks")).unwrap_or_default();
-    let mountinfo = fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
+    let mountinfo = crate::mounts::mountinfo();
     let user = std::env::var("USER").unwrap_or_default();
 
     let mut folders = vec![Place { label: "Home".into(), path: home.clone(), kind: PlaceKind::Home }];
@@ -345,19 +348,26 @@ fn parse_bookmarks(text: &str) -> Vec<Place> {
 }
 
 /// Removable and manually mounted drives: whatever is mounted under the user's media folder,
-/// `/media` or `/mnt`. System mounts (`/boot`, `/home`, tmpfs) stay out of the sidebar.
+/// `/media` or `/mnt`, and cloud accounts rclone mounted anywhere. System mounts (`/boot`,
+/// `/home`, tmpfs) stay out of the sidebar.
 fn parse_mounts(mountinfo: &str, user: &str) -> Vec<Place> {
     let media = PathBuf::from(format!("/run/media/{user}"));
     let mut drives: Vec<Place> = mountinfo
         .lines()
         .filter_map(|line| {
-            // Field 5 is the mount point, with spaces and other bytes escaped as octal.
+            // Field 5 is the mount point, with spaces and other bytes escaped as octal; the
+            // filesystem's type comes first past the " - ".
             let path = path_from_bytes(decode_escapes(line.split(' ').nth(4)?, b'\\', 3, 8));
-            let mine = (!user.is_empty() && path.starts_with(&media) && path != media)
+            let cloud = line
+                .split_once(" - ")
+                .is_some_and(|(_, rest)| rest.split(' ').next().is_some_and(crate::mounts::is_cloud));
+            let mine = cloud
+                || (!user.is_empty() && path.starts_with(&media) && path != media)
                 || path.starts_with("/media/")
                 || path.starts_with("/mnt/");
             let label = path.file_name()?.to_string_lossy().into_owned();
-            mine.then_some(Place { label, path, kind: PlaceKind::Drive })
+            let kind = if cloud { PlaceKind::Cloud } else { PlaceKind::Drive };
+            mine.then_some(Place { label, path, kind })
         })
         .collect();
     drives.dedup_by(|a, b| a.path == b.path);
@@ -440,10 +450,14 @@ mod tests {
         let info = "36 1 0:32 / / rw - btrfs /dev/x rw\n\
                     90 36 8:34 / /run/media/u/My\\040HD rw - ntfs3 /dev/sdc2 rw\n\
                     91 36 8:35 / /boot rw - vfat /dev/sda1 rw\n\
-                    92 36 8:36 / /mnt/backup rw - ext4 /dev/sdd1 rw\n";
+                    92 36 8:36 / /mnt/backup rw - ext4 /dev/sdd1 rw\n\
+                    93 36 0:70 / /run/user/1000/toca/cloud/Google\\040Drive rw - fuse.rclone gdrive: rw\n";
         let drives = parse_mounts(info, "u");
-        let got: Vec<_> = drives.iter().map(|p| p.label.as_str()).collect();
-        assert_eq!(got, ["My HD", "backup"]);
+        let got: Vec<_> = drives.iter().map(|p| (p.label.as_str(), p.kind)).collect();
+        assert_eq!(
+            got,
+            [("My HD", PlaceKind::Drive), ("backup", PlaceKind::Drive), ("Google Drive", PlaceKind::Cloud)]
+        );
     }
 
     #[test]

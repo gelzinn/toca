@@ -39,6 +39,19 @@ impl Browser {
                     cx.emit(BrowserEvent::Unmount(point.clone(), label.clone()))
                 });
             }
+            PlaceKind::Cloud => {
+                menu.separator();
+                let (point, label) = (place.path.clone(), place.label.clone());
+                menu.entry("Remove from Sidebar", None, move |_, _, cx| {
+                    // Kept out of the sidebar, the account isn't mounted again when toca starts.
+                    if let Some(name) = toca_core::cloud::mounted_at(&point)
+                        && let Err(error) = sidebar::hide(List::Cloud, std::ffi::OsStr::new(&name))
+                    {
+                        log::warn!("couldn't change the sidebar: {error}");
+                    }
+                    cx.emit(BrowserEvent::Unmount(point.clone(), label.clone()))
+                });
+            }
             PlaceKind::Root => {}
             kind => {
                 menu.separator();

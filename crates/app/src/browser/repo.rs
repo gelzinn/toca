@@ -6,7 +6,7 @@ impl Browser {
     /// Asks git about the folder's repository, after every read of the folder: a file saved or
     /// a commit made in a terminal shows on the next change the folder sees.
     pub(super) fn refresh_git(&mut self, cx: &mut Context<Self>) {
-        if !prefs::get(cx).git_status {
+        if !prefs::get(cx).git_status || self.in_cloud {
             self._git = None;
             self.git = None;
             self.git_states.clear();

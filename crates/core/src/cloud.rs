@@ -31,6 +31,8 @@ pub struct Rclone {
     pub listed: bool,
     /// Where rclone keeps its config, to follow a sign-in finishing.
     pub config: Option<PathBuf>,
+    /// The accounts mounted, by name, and where.
+    pub mounted: HashMap<String, PathBuf>,
 }
 
 /// An account rclone reaches, which it calls a remote.
@@ -77,7 +79,7 @@ pub fn find() -> Option<Rclone> {
         Some(remotes) => (remotes, true),
         None => (Vec::new(), false),
     };
-    Some(Rclone { version, remotes, listed, config: config_file() })
+    Some(Rclone { version, remotes, listed, config: config_file(), mounted: mounted() })
 }
 
 /// The accounts in rclone's config, with the settings toca reads; None when rclone can't list
@@ -115,6 +117,87 @@ pub fn check(name: &str) -> Status {
         };
     }
     if ok { parse_about(&stdout) } else { classify_failure(&stderr) }
+}
+
+/// Where toca mounts the accounts: in the session's runtime folder, as the desktop's own online
+/// accounts are, so nothing is left in the home folder and it's all gone at logout.
+pub fn mount_root() -> PathBuf {
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|dir| dir.is_absolute());
+    let runtime = runtime.unwrap_or_else(|| PathBuf::from(format!("/run/user/{}", rustix::process::getuid().as_raw())));
+    runtime.join("toca/cloud")
+}
+
+/// Where `remote` is mounted: a folder named for its service, which the sidebar shows as the
+/// drive's name, with the account's name too when another account is of the same service.
+pub fn mount_point(remote: &Remote, all: &[Remote]) -> PathBuf {
+    mount_root().join(label(remote, all).replace('/', "-"))
+}
+
+/// What an account is called: its service's name, with the account's own name too when
+/// another account is of the same service.
+pub fn label(remote: &Remote, all: &[Remote]) -> String {
+    let service = service(remote);
+    let shared = all.iter().any(|other| other.name != remote.name && self::service(other) == service);
+    if shared { format!("{service} ({})", remote.name) } else { service }
+}
+
+/// The accounts mounted now, by rclone's name for each, and where.
+pub fn mounted() -> HashMap<String, PathBuf> {
+    crate::mounts::Table::read()
+        .cloud()
+        .filter_map(|mount| Some((mount.source.strip_suffix(':')?.to_string(), mount.point.clone())))
+        .collect()
+}
+
+/// Whether `path` is in a cloud account toca mounted, or another rclone mount: reading what's
+/// there fetches it over the network.
+pub fn holds(path: &std::path::Path) -> bool {
+    crate::mounts::Table::read().at(path).is_some_and(|mount| crate::mounts::is_cloud(&mount.fs_type))
+}
+
+/// The account mounted at `point`, if one is.
+pub fn mounted_at(point: &std::path::Path) -> Option<String> {
+    mounted().into_iter().find(|(_, at)| at == point).map(|(name, _)| name)
+}
+
+/// Mounts `remote` at its mount point, in the background of the session: rclone stays to serve
+/// it after toca closes. Files read are kept in rclone's cache, so opening one again doesn't
+/// fetch it again, and an account that can only read is mounted to only read.
+pub fn mount(remote: &Remote, all: &[Remote]) -> Result<PathBuf, &'static str> {
+    let point = mount_point(remote, all);
+    std::fs::create_dir_all(&point).map_err(|_| "couldn't make the folder to mount it in")?;
+    let target = format!("{}:", remote.name);
+    let mut command = rclone(["mount", target.as_str()]);
+    command.arg(&point).args(["--daemon", "--vfs-cache-mode", "full"]);
+    if read_only(remote) {
+        command.arg("--read-only");
+    }
+    // The rclone left serving the mount would hold pipes open for as long as it runs, so
+    // nothing it says is read: only whether the mount came up.
+    command.stdout(Stdio::null()).stderr(Stdio::null());
+    if succeeds_within(&mut command, Duration::from_secs(60)) {
+        Ok(point)
+    } else {
+        let _ = std::fs::remove_dir(&point);
+        Err("couldn't mount it")
+    }
+}
+
+/// Runs `command` for at most `limit`, stopping it then: whether it ended in success.
+fn succeeds_within(command: &mut Command, limit: Duration) -> bool {
+    let Ok(mut child) = command.spawn() else { return false };
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) if started.elapsed() < limit => thread::sleep(Duration::from_millis(100)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return false;
+            }
+        }
+    }
 }
 
 /// The words that sign `name` in again, at rclone's prompts in a terminal.
@@ -437,6 +520,18 @@ mod tests {
         let none_yet = "Configuration file doesn't exist, but rclone will use this path:\n/home/u/.rclone.conf\n";
         assert_eq!(parse_config_file(none_yet), Some(PathBuf::from("/home/u/.rclone.conf")));
         assert_eq!(parse_config_file(""), None);
+    }
+
+    #[test]
+    fn mounts_each_account_in_a_folder_named_for_its_service() {
+        let work = Remote { name: "work".into(), ..drive(None) };
+        let photos = Remote { name: "photos".into(), kind: "onedrive".into(), ..drive(None) };
+        let alone = [drive(None), photos.clone()];
+        assert_eq!(mount_point(&drive(None), &alone), mount_root().join("Google Drive"));
+        assert_eq!(mount_point(&photos, &alone), mount_root().join("OneDrive"));
+        let two = [drive(None), work.clone()];
+        assert_eq!(mount_point(&work, &two), mount_root().join("Google Drive (work)"));
+        assert!(mount_root().ends_with("toca/cloud"));
     }
 
     #[test]

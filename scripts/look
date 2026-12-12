@@ -116,6 +116,10 @@ done
 # Mounting and unmounting only note what they were asked, whether or not the tools are
 # installed, so a test never mounts a disk or takes one away from the user. lsblk lists made-up
 # disks instead of the machine's.
+# The mount table toca reads is a copy of the real one, which the stand-ins below add cloud
+# accounts to and take them from.
+mountinfo=$run/mountinfo
+cat /proc/self/mountinfo >"$mountinfo"
 for program in udisksctl umount; do
   printf '#!/bin/sh\necho "%s $*" >>"%s"\n' "$program" "$launched" >"$run/bin/$program"
   chmod +x "$run/bin/$program"
@@ -130,9 +134,10 @@ printf '#!/bin/sh\necho "ghostty $*" >>"%s"\n[ -z "${LOOK_GHOSTTY_FAILS:-}" ]\n'
 chmod +x "$run/bin/xdg-terminal-exec" "$run/bin/ghostty"
 # rclone never reaches a real account: its stand-in has three made-up ones, gdrive signed out
 # until "signed-in" is written into its config, target/look-rclone.conf, fotos signed in and
-# arquivo offline. LOOK_RCLONE=missing makes it as if rclone weren't installed, and =none
-# leaves it with no accounts. systemctl only notes what it was asked, so no test starts or
-# enables a unit of the user's.
+# arquivo offline. LOOK_RCLONE=signed-in signs gdrive in from the start, =missing makes it as
+# if rclone weren't installed, and =none leaves it with no accounts. Mounting one fills its folder with made-up files and lists it in
+# the copied mount table; fusermount3 takes it out again. systemctl only notes what it was
+# asked, so no test starts or enables a unit of the user's.
 rclone_conf=$root/target/look-rclone.conf
 : >"$rclone_conf"
 cat >"$run/bin/rclone" <<'RCLONE'
@@ -152,17 +157,39 @@ config)
 about)
   case "$2" in
   gdrive:)
-    if grep -q signed-in "@CONF@"; then echo '{"total":16106127360,"used":7992958976}'; exit 0; fi
+    if grep -q signed-in "@CONF@" || [ "${LOOK_RCLONE:-}" = signed-in ]; then echo '{"total":16106127360,"used":7992958976}'; exit 0; fi
     echo "Failed to about: couldn't fetch token: invalid_grant: maybe token expired?" >&2
     exit 1 ;;
   fotos:) echo '{"total":5368709120,"used":1288490188}' ;;
   *) echo 'Failed to about: dial tcp: lookup s3.amazonaws.com: no such host' >&2; exit 1 ;;
   esac ;;
+mount)
+  remote=$2
+  point=
+  shift 2
+  for arg; do
+    case $arg in --*) ;; *) [ -z "$point" ] && point=$arg ;; esac
+  done
+  mkdir -p "$point/Documentos/Contratos" "$point/Fotos de 2024" "$point/Projetos" || exit 1
+  printf 'Lista de compras\n' >"$point/Documentos/lista.txt"
+  printf 'Orçamento\n' >"$point/Documentos/Orçamento 2025.csv"
+  : >"$point/Apresentação.pdf"
+  printf '999 1 0:99 / %s rw,nosuid,nodev - fuse.rclone %s rw,user_id=1000\n' \
+    "$(printf '%s' "$point" | sed 's/ /\\040/g')" "$remote" >>"@MOUNTINFO@" ;;
 esac
 RCLONE
-sed -i "s|@LAUNCHED@|$launched|; s|@CONF@|$rclone_conf|g" "$run/bin/rclone"
+sed -i "s|@LAUNCHED@|$launched|; s|@CONF@|$rclone_conf|g; s|@MOUNTINFO@|$mountinfo|g" "$run/bin/rclone"
+cat >"$run/bin/fusermount3" <<'FUSERMOUNT'
+#!/bin/sh
+echo "fusermount3 $*" >>"@LAUNCHED@"
+point=$(printf '%s' "$2" | sed 's/ /\\040/g')
+grep -vF " $point " "@MOUNTINFO@" >"@MOUNTINFO@.new"
+cat "@MOUNTINFO@.new" >"@MOUNTINFO@"
+rm -f "@MOUNTINFO@.new"
+FUSERMOUNT
+sed -i "s|@LAUNCHED@|$launched|; s|@MOUNTINFO@|$mountinfo|g" "$run/bin/fusermount3"
 printf '#!/bin/sh\necho "systemctl $*" >>"%s"\n' "$launched" >"$run/bin/systemctl"
-chmod +x "$run/bin/rclone" "$run/bin/systemctl"
+chmod +x "$run/bin/rclone" "$run/bin/fusermount3" "$run/bin/systemctl"
 cat >"$run/bin/lsblk" <<'LSBLK'
 #!/bin/sh
 cat <<'JSON'
@@ -180,11 +207,12 @@ LSBLK
 chmod +x "$run/bin/lsblk"
 # toca keeps its panes' widths in the state folder, so the app gets one of its own; the Omarchy
 # theme lives there too, and is linked in to be read as it is.
+# The session's runtime folder is the private one too, where cloud accounts are mounted.
 mkdir -p "$root/target/look-state"
 ln -sfn "${XDG_STATE_HOME:-$HOME/.local/state}/omarchy" "$root/target/look-state/omarchy"
 env -u DISPLAY -u HYPRLAND_INSTANCE_SIGNATURE WAYLAND_DISPLAY="$sock" XDG_CURRENT_DESKTOP=sway \
   XDG_CACHE_HOME="$run/cache" XDG_DATA_HOME="$root/target/look-data" \
-  XDG_STATE_HOME="$root/target/look-state" PATH="$run/bin:$PATH" \
+  XDG_STATE_HOME="$root/target/look-state" PATH="$run/bin:$PATH" TOCA_MOUNTINFO="$mountinfo" XDG_RUNTIME_DIR="$run" \
   ${config:+XDG_CONFIG_HOME=$config} \
   TOCA_EXIT_AFTER=$((wait_s + 3 + $(wc -w <<<"$keys"))) "$bin" "$@" >"$app_log" 2>&1 &
 app_pid=$!

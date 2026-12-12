@@ -18,9 +18,26 @@ pub(crate) struct Mount {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Table(Vec<Mount>);
 
+/// The mount table as the kernel writes it, or the made-up one in the file `TOCA_MOUNTINFO`
+/// names, which tests list their own drives with.
+pub(crate) fn mountinfo() -> String {
+    let file = std::env::var_os("TOCA_MOUNTINFO").map_or_else(|| PathBuf::from("/proc/self/mountinfo"), PathBuf::from);
+    fs::read_to_string(file).unwrap_or_default()
+}
+
+/// rclone's mounts of cloud accounts.
+pub(crate) fn is_cloud(fs_type: &str) -> bool {
+    fs_type == "fuse.rclone"
+}
+
 impl Table {
     pub fn read() -> Self {
-        Self::parse(&fs::read_to_string("/proc/self/mountinfo").unwrap_or_default())
+        Self::parse(&mountinfo())
+    }
+
+    /// The cloud accounts mounted, by where.
+    pub fn cloud(&self) -> impl Iterator<Item = &Mount> {
+        self.0.iter().filter(|mount| is_cloud(&mount.fs_type))
     }
 
     pub fn parse(mountinfo: &str) -> Self {

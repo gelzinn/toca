@@ -56,7 +56,7 @@ struct Mount {
 /// The mounted drives, the system drive first. Reads mountinfo and the drives' labels, and asks
 /// each drive how full it is, which can block on a slow or gone drive: call it off the UI thread.
 pub fn load() -> Vec<Drive> {
-    let mountinfo = fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
+    let mountinfo = crate::mounts::mountinfo();
     let user = std::env::var("USER").unwrap_or_default();
     let labels = labels();
     parse(&mountinfo, &user)
@@ -159,6 +159,7 @@ fn parse(mountinfo: &str, user: &str) -> Vec<Mount> {
             let source = fields.get(dash + 2)?.to_string();
             let listed = mount == Path::new("/")
                 || mount == Path::new("/home")
+                || crate::mounts::is_cloud(&fs_type)
                 || (!user.is_empty() && mount.starts_with(&media) && mount != media)
                 || mount.starts_with("/media/")
                 || mount.starts_with("/mnt/");
@@ -294,17 +295,25 @@ pub fn mounted_at(device: &Path) -> Option<PathBuf> {
 /// with, and `umount` for anything else, such as a network share.
 pub fn unmount_command(point: &Path) -> Command {
     let table = crate::mounts::Table::read();
-    unmount_args(point, table.at(point).filter(|mount| mount.point == point).map(|mount| mount.source.as_str()))
+    let mount = table.at(point).filter(|mount| mount.point == point);
+    unmount_args(point, mount.map(|mount| (mount.source.as_str(), mount.fs_type.as_str())))
 }
 
-fn unmount_args(point: &Path, source: Option<&str>) -> Command {
-    match source.filter(|source| source.starts_with("/dev/")) {
-        Some(device) => {
+/// udisks for a device; FUSE's own unmounter for what a user mounted through FUSE, such as a
+/// cloud account, which `umount` would only unmount for root; `umount` for the rest.
+fn unmount_args(point: &Path, mount: Option<(&str, &str)>) -> Command {
+    match mount {
+        Some((device, _)) if device.starts_with("/dev/") => {
             let mut command = Command::new("udisksctl");
             command.args(["unmount", "--block-device", device]);
             command
         }
-        None => {
+        Some((_, fs_type)) if fs_type.starts_with("fuse.") => {
+            let mut command = Command::new("fusermount3");
+            command.arg("-u").arg(point);
+            command
+        }
+        _ => {
             let mut command = Command::new("umount");
             command.arg(point);
             command
@@ -334,6 +343,7 @@ pub fn describe_fs(fs_type: &str) -> String {
         "xfs" => "XFS".into(),
         "nfs" | "nfs4" => "NFS".into(),
         "cifs" | "smb3" => "SMB".into(),
+        fs_type if crate::mounts::is_cloud(fs_type) => "Cloud".into(),
         other => other.into(),
     }
 }
@@ -381,10 +391,17 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(
-            argv(unmount_args(Path::new("/run/media/u/HD"), Some("/dev/sdc2"))),
+            argv(unmount_args(Path::new("/run/media/u/HD"), Some(("/dev/sdc2", "ntfs3")))),
             ["udisksctl", "unmount", "--block-device", "/dev/sdc2"]
         );
-        assert_eq!(argv(unmount_args(Path::new("/mnt/share"), Some("//nas/share"))), ["umount", "/mnt/share"]);
+        assert_eq!(
+            argv(unmount_args(Path::new("/mnt/share"), Some(("//nas/share", "cifs")))),
+            ["umount", "/mnt/share"]
+        );
+        assert_eq!(
+            argv(unmount_args(Path::new("/run/user/1000/toca/cloud/Google Drive"), Some(("gdrive:", "fuse.rclone")))),
+            ["fusermount3", "-u", "/run/user/1000/toca/cloud/Google Drive"]
+        );
         assert_eq!(argv(mount_command(Path::new("/dev/sda1"))), ["udisksctl", "mount", "--block-device", "/dev/sda1"]);
     }
 
@@ -396,7 +413,8 @@ mod tests {
                     91 36 259:1 / /boot rw - vfat /dev/nvme1n1p1 rw\n\
                     90 36 8:34 / /run/media/u/My\\040HD rw shared:5 - ntfs3 /dev/sdc2 rw\n\
                     92 36 8:36 / /mnt/backup rw - ext4 /dev/sdd1 rw\n\
-                    93 36 0:50 / /run/media/u rw - tmpfs tmpfs rw\n";
+                    93 36 0:50 / /run/media/u rw - tmpfs tmpfs rw\n\
+                    94 36 0:70 / /run/user/1000/toca/cloud/Google\\040Drive rw - fuse.rclone gdrive: rw\n";
         let got: Vec<_> = parse(info, "u").into_iter().map(|m| (m.mount, m.fs_type)).collect();
         assert_eq!(
             got,
@@ -404,6 +422,7 @@ mod tests {
                 (PathBuf::from("/"), "btrfs".to_string()),
                 (PathBuf::from("/mnt/backup"), "ext4".to_string()),
                 (PathBuf::from("/run/media/u/My HD"), "ntfs3".to_string()),
+                (PathBuf::from("/run/user/1000/toca/cloud/Google Drive"), "fuse.rclone".to_string()),
             ]
         );
     }
