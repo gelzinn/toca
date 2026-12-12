@@ -182,6 +182,7 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-alt-t", OpenTerminal, list),
         KeyBinding::new("ctrl-alt-e", OpenInEditor, list),
         KeyBinding::new("ctrl-shift-c", CopyPath, list),
+        KeyBinding::new("ctrl-m", OpenMenu, list),
         KeyBinding::new("shift-f10", OpenMenu, list),
         KeyBinding::new("menu", OpenMenu, list),
         KeyBinding::new("ctrl-shift-f", OpenFilterMenu, list),

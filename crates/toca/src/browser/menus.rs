@@ -103,7 +103,7 @@ impl MenuBuilder {
 }
 
 impl Browser {
-    /// The menu from the keyboard (Shift+F10 or the Menu key): under the selected row, or at
+    /// The menu from the keyboard (Ctrl+M, Shift+F10 or the Menu key): under the selected row, or at
     /// the top of the list when nothing is selected.
     pub(super) fn open_menu_from_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.computer.is_some() {

@@ -113,7 +113,7 @@ sidebar of places, driven from the keyboard, following the desktop's theme as it
 | Space, F3 | Show or hide the preview |
 | Ctrl+H | Hidden and git-ignored files, also in the options menu; remembered, and off at first |
 | F5 | Reload |
-| Shift+F10, Menu, right click | The selection's menu, or the folder's: arrows, Enter and Esc in it |
+| Ctrl+M, Shift+F10, Menu, right click | The selection's menu, or the folder's: arrows, Enter and Esc in it |
 | Ctrl+T, Ctrl+W | New tab, close tab |
 | Ctrl+Tab, Ctrl+Shift+Tab | Next and previous tab |
 | Ctrl+Alt+T | Terminal here |
