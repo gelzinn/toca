@@ -325,13 +325,16 @@ impl Browser {
 
     pub(super) fn open_filter_menu(&mut self, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let mut menu = MenuBuilder::default();
+        menu.heading("Show");
         for filter in Filter::ALL {
             menu.check(filter.label(), self.filter == filter, None, move |this, _, cx| this.set_filter(filter, cx));
             if filter == Filter::Folders {
                 menu.separator();
+                menu.heading("File Type");
             }
         }
         menu.separator();
+        menu.heading("Include");
         menu.check("Hidden Files", self.show_hidden, Some("Ctrl+H"), |this, _, cx| this.toggle_hidden(cx));
         self.show_menu(menu, Self::below(position), Anchor::TopLeft, window, cx);
     }
