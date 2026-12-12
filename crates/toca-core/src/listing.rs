@@ -10,6 +10,7 @@ use std::{
 
 use crate::{
     mime::{self, MimeDb},
+    mounts,
     natural::natural_cmp,
 };
 
@@ -70,19 +71,26 @@ impl Entry {
         }
     }
 
-    fn from_dir_entry(dirent: &fs::DirEntry) -> io::Result<Self> {
+    fn from_dir_entry(dirent: &fs::DirEntry, windows: bool) -> io::Result<Self> {
         let symlink = dirent.file_type()?.is_symlink();
         let metadata = if symlink { None } else { Some(dirent.metadata()?) };
-        Self::build(dirent.path(), symlink, metadata)
+        Self::build(dirent.path(), symlink, metadata, windows)
     }
 
     /// The entry for one path, for results that don't come from reading a whole folder.
     pub fn from_path(path: &Path) -> io::Result<Self> {
-        let symlink = fs::symlink_metadata(path)?.file_type().is_symlink();
-        Self::build(path.to_path_buf(), symlink, None)
+        Self::from_path_on(path, path.parent().is_some_and(on_ntfs))
     }
 
-    fn build(path: PathBuf, symlink: bool, metadata: Option<fs::Metadata>) -> io::Result<Self> {
+    /// The entry for one path, already known to be on an NTFS drive with `windows`, or not.
+    pub(crate) fn from_path_on(path: &Path, windows: bool) -> io::Result<Self> {
+        let symlink = fs::symlink_metadata(path)?.file_type().is_symlink();
+        Self::build(path.to_path_buf(), symlink, None, windows)
+    }
+
+    /// With `windows`, the entry is on an NTFS drive, and Windows' hidden attribute hides it
+    /// as a leading dot does.
+    fn build(path: PathBuf, symlink: bool, metadata: Option<fs::Metadata>, windows: bool) -> io::Result<Self> {
         let name =
             path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
         // A symlink shows what it points to: a link to a folder opens like a folder. A broken
@@ -99,7 +107,7 @@ impl Entry {
             Kind::Other
         };
         Ok(Self {
-            hidden: name.starts_with('.'),
+            hidden: name.starts_with('.') || (windows && hidden_by_windows(&path)),
             name,
             path,
             kind,
@@ -118,13 +126,37 @@ impl Entry {
 /// being read is left out rather than failing the whole folder.
 pub fn read_dir(dir: &Path) -> io::Result<Vec<Entry>> {
     let mut entries = Vec::new();
+    let windows = on_ntfs(dir);
     for dirent in fs::read_dir(dir)? {
         let Ok(dirent) = dirent else { continue };
-        if let Ok(entry) = Entry::from_dir_entry(&dirent) {
+        if let Ok(entry) = Entry::from_dir_entry(&dirent, windows) {
             entries.push(entry);
         }
     }
     Ok(entries)
+}
+
+/// Whether what's in `dir` is on an NTFS drive, where files carry Windows' attributes. Only
+/// the mount table is read, and the folder's real path asked for only when an NTFS drive is
+/// mounted at all.
+fn on_ntfs(dir: &Path) -> bool {
+    let table = mounts::Table::read();
+    table.has_ntfs() && fs::canonicalize(dir).is_ok_and(|dir| table.on_ntfs(&dir))
+}
+
+/// Windows' attribute for files it doesn't show.
+const WINDOWS_HIDDEN: u32 = 0x2;
+
+/// Whether Windows hides `path`. NTFS drivers, the kernel's and ntfs-3g, show a file's
+/// attributes as the extended attribute `system.ntfs_attrib_be`, a big-endian u32. Asked only
+/// on an NTFS drive; a file without it isn't hidden.
+pub(crate) fn hidden_by_windows(path: &Path) -> bool {
+    let mut attributes = [0u8; 4];
+    matches!(rustix::fs::lgetxattr(path, "system.ntfs_attrib_be", &mut attributes), Ok(4)) && hidden_in(attributes)
+}
+
+fn hidden_in(attributes: [u8; 4]) -> bool {
+    u32::from_be_bytes(attributes) & WINDOWS_HIDDEN != 0
 }
 
 /// What kind of file `entry` is, in words: the type's description from the database, its
@@ -394,6 +426,15 @@ mod tests {
 
     fn names(entries: &[Entry]) -> Vec<&str> {
         entries.iter().map(|e| e.name.as_str()).collect()
+    }
+
+    #[test]
+    fn windows_hides_by_its_attribute() {
+        assert!(hidden_in(0x2u32.to_be_bytes()), "hidden");
+        assert!(hidden_in(0x16u32.to_be_bytes()), "hidden, system, folder: $RECYCLE.BIN");
+        assert!(!hidden_in(0x10u32.to_be_bytes()), "a plain folder");
+        assert!(!hidden_in(0x24u32.to_be_bytes()), "system and archive, but not hidden");
+        assert!(!hidden_by_windows(Path::new("/proc/self")), "no attribute is no attribute");
     }
 
     #[test]

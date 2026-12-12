@@ -185,7 +185,7 @@ pub fn wait_for_mount_change(mountinfo: &fs::File) -> io::Result<()> {
 /// How a filesystem type reads to someone who isn't reading `mount` output.
 pub fn describe_fs(fs_type: &str) -> String {
     match fs_type {
-        "ntfs" | "ntfs3" | "fuseblk" => "NTFS".into(),
+        fs_type if crate::mounts::is_ntfs(fs_type) => "NTFS".into(),
         "vfat" => "FAT32".into(),
         "exfat" => "exFAT".into(),
         "btrfs" => "Btrfs".into(),

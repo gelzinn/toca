@@ -12,6 +12,7 @@ pub mod launch;
 pub mod layout;
 pub mod listing;
 pub mod mime;
+mod mounts;
 pub mod natural;
 pub mod ops;
 pub mod places;

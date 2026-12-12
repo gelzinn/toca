@@ -16,7 +16,7 @@ use std::{
 
 use rayon::prelude::*;
 
-use crate::store;
+use crate::{mounts, store};
 
 /// How far below a counted folder the totals of every folder inside are kept too, so opening
 /// one of them, or one inside that, shows its folders' sizes without waiting.
@@ -205,49 +205,10 @@ fn spins(folder: &Path) -> bool {
     }
     let spinning = fs::canonicalize(folder)
         .ok()
-        .and_then(|folder| {
-            let mounts = fs::read_to_string("/proc/self/mountinfo").ok()?;
-            mount_source(&mounts, &folder)
-        })
+        .and_then(|folder| mounts::Table::read().at(&folder).map(|mount| mount.source.clone()))
         .is_some_and(|source| rotational(Path::new("/sys/class/block"), Path::new(&source)));
     KNOWN.lock().unwrap_or_else(PoisonError::into_inner).get_or_insert_default().insert(device, spinning);
     spinning
-}
-
-/// The device mounted where `folder` is, from `/proc/self/mountinfo`: the deepest mount point
-/// above it, and of mounts on the same point, the last.
-fn mount_source(mountinfo: &str, folder: &Path) -> Option<String> {
-    let mut found: Option<(usize, String)> = None;
-    for line in mountinfo.lines() {
-        let Some((mount, rest)) = line.split_once(" - ") else { continue };
-        let Some(point) = mount.split(' ').nth(4) else { continue };
-        let Some(source) = rest.split(' ').nth(1) else { continue };
-        let point = PathBuf::from(unescape(point));
-        let depth = point.components().count();
-        if folder.starts_with(&point) && found.as_ref().is_none_or(|(deepest, _)| depth >= *deepest) {
-            found = Some((depth, unescape(source)));
-        }
-    }
-    found.map(|(_, source)| source)
-}
-
-/// The mount table writes a space, tab, newline or backslash in a path as an octal escape.
-fn unescape(field: &str) -> String {
-    let mut out = Vec::with_capacity(field.len());
-    let bytes = field.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'\\'
-            && let Some(code) = field.get(i + 1..i + 4).and_then(|octal| u8::from_str_radix(octal, 8).ok())
-        {
-            out.push(code);
-            i += 4;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// Whether the kernel calls a block device rotational. A partition has no flag of its own and
@@ -597,20 +558,6 @@ mod tests {
         assert_eq!(cache.len(), 3);
         assert_eq!(cache.get(Path::new("/f9")), Some(9));
         assert_eq!(cache.get(&odd), None, "the oldest go first");
-    }
-
-    #[test]
-    fn finds_the_device_behind_a_folder() {
-        let mountinfo = "\
-22 1 254:0 / / rw,relatime shared:1 - btrfs /dev/mapper/root rw
-40 22 254:0 /@home /home rw,relatime shared:2 - btrfs /dev/mapper/root rw
-61 22 8:34 / /run/media/me/My\\040Disk rw,relatime shared:3 - ntfs3 /dev/sdc2 rw
-62 61 0:60 / /run/media/me/My\\040Disk rw,relatime shared:4 - tmpfs tmpfs rw";
-        let source = |path: &str| mount_source(mountinfo, Path::new(path));
-        assert_eq!(source("/home/me/www").as_deref(), Some("/dev/mapper/root"));
-        assert_eq!(source("/run/media/me/My Disk/films").as_deref(), Some("tmpfs"), "the later mount covers");
-        assert_eq!(source("/run/media/me/My Diskette").as_deref(), Some("/dev/mapper/root"), "whole names only");
-        assert_eq!(unescape("a\\134b\\011c"), "a\\b\tc");
     }
 
     #[test]

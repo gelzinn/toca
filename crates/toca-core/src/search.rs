@@ -1,6 +1,7 @@
 //! Finding files by name under a folder, as you type.
 
 use std::{
+    fs,
     path::Path,
     sync::{
         Arc, Mutex,
@@ -11,7 +12,11 @@ use std::{
 
 use ignore::{WalkBuilder, WalkState};
 
-use crate::{listing::Entry, natural::natural_cmp};
+use crate::{
+    listing::{self, Entry},
+    mounts,
+    natural::natural_cmp,
+};
 
 #[derive(Clone, Debug)]
 pub struct Hit {
@@ -104,6 +109,15 @@ pub fn search(
             on_batch(batch);
         }
     };
+    // On an NTFS drive, what Windows hides is hidden as a leading dot is: left out, and not
+    // walked into, until hidden files are shown.
+    let mounts = mounts::Table::read();
+    let windows_root = if mounts.has_ntfs() { fs::canonicalize(root).ok() } else { None };
+    let on_ntfs = |path: &Path| {
+        windows_root
+            .as_ref()
+            .is_some_and(|real| path.strip_prefix(root).is_ok_and(|rest| mounts.on_ntfs(&real.join(rest))))
+    };
     let walker = WalkBuilder::new(root)
         .hidden(!options.show_hidden)
         .git_ignore(options.respect_gitignore)
@@ -117,6 +131,7 @@ pub fn search(
     let root: Arc<Path> = root.into();
     walker.run(|| {
         let root = root.clone();
+        let on_ntfs = &on_ntfs;
         let flush = &flush;
         let pending = &pending;
         let found = &found;
@@ -129,6 +144,10 @@ pub fn search(
                 return WalkState::Continue;
             }
             let path = dirent.path();
+            let windows = on_ntfs(path);
+            if windows && !options.show_hidden && listing::hidden_by_windows(path) {
+                return WalkState::Skip;
+            }
             let name = dirent.file_name().to_string_lossy();
             let folder = path
                 .parent()
@@ -136,7 +155,7 @@ pub fn search(
                 .map(|p| p.to_string_lossy().into_owned())
                 .unwrap_or_default();
             if let Some(score) = query.score(&name, &folder)
-                && let Ok(entry) = Entry::from_path(path)
+                && let Ok(entry) = Entry::from_path_on(path, windows)
             {
                 found.fetch_add(1, Ordering::Relaxed);
                 pending.lock().unwrap_or_else(|e| e.into_inner()).0.push(Hit { entry, folder, score });
