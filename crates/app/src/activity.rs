@@ -82,7 +82,8 @@ pub struct Shown {
     pub label: String,
     /// How far it's got, when that's known.
     pub part: Option<f32>,
-    /// "42% · 3 min", or how much has come when there's no knowing of how much.
+    /// The time left, "3 min", or how far it's got until that's known, "42%", or how much has
+    /// come when there's no knowing of how much.
     pub detail: Option<String>,
     pub stop: Option<Rc<dyn Fn(&mut App)>>,
 }
@@ -161,9 +162,10 @@ pub fn shown(cx: &App) -> Vec<Shown> {
         .map(|going| {
             let activity = &going.activity;
             let part = (activity.total > 0).then(|| (activity.done as f64 / activity.total as f64).min(1.) as f32);
+            // The row filling up says how far; the words say how long, once that's known.
             let detail = match part {
                 Some(part) => Some(match going.left(now) {
-                    Some(left) => format!("{:.0}% · {}", part * 100., fmt::span(left)),
+                    Some(left) => fmt::span(left),
                     None => format!("{:.0}%", part * 100.),
                 }),
                 None => match activity.unit {

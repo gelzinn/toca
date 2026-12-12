@@ -161,8 +161,8 @@ open, the request goes on to Folio's, or else GTK's.
   parent-folder button. They move there, or are copied with Ctrl held as they're let go, and
   Ctrl+Z puts them back.
 - **What's going on, beside the gear.** Copies and moves, downloads, folders kept in a cloud
-  account being sent, and deletions each get a card at the foot of the sidebar, with a bar
-  that goes from 0 to 100% and the time left, where there's a count to go by. The latest is in
+  account being sent, and deletions each get a row at the foot of the sidebar that fills up
+  from 0 to 100% as it goes, with the time left, where there's a count to go by. The latest is in
   front; the pointer over the stack spreads them out, each with a button to stop it where it
   can be stopped.
 - **Careful with files.**

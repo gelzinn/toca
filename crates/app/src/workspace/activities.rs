@@ -94,73 +94,68 @@ impl Workspace {
     }
 }
 
-/// One thing going on: what it is, how far it's got, and a way to stop it, spread out, for
-/// those that can be stopped.
+/// One thing going on, in a row of the sidebar's own tone that fills up as it goes: what it
+/// is, the time left, and a way to stop it, spread out, for those that can be stopped.
 fn card(at: usize, item: Shown, open: bool, theme: &Theme) -> AnyElement {
     let (from, to) = (Place::of(at, !open), Place::of(at, open));
     let key = SharedString::from(item.key.clone());
     let stop = item.stop.clone().filter(|_| open);
-    let label =
-        div().min_w_0().truncate().text_size(px(11.)).line_height(px(13.)).text_color(theme.fg).child(item.label);
+    let radius = theme.small_radius();
+    let tint = theme.accent.opacity(0.25);
     let fill = match item.part {
-        Some(part) => div().h_full().w(relative(part)).bg(theme.accent).into_any_element(),
-        // Nothing to count it by: a short bar runs along, as the status bar's does.
+        Some(part) => div().absolute().top_0().left_0().h_full().w(relative(part)).rounded(radius).bg(tint),
+        // Nothing to count it by: a stretch of it runs along, as the status bar's bar does.
+        None => div().absolute().top_0().h_full().w(relative(0.35)).rounded(radius).bg(tint),
+    };
+    let fill = match item.part {
+        Some(_) => fill.into_any_element(),
         None => {
-            let run = Animation::new(Duration::from_millis(1100)).repeat().with_easing(ease_in_out);
-            div()
-                .absolute()
-                .top_0()
-                .h_full()
-                .w(relative(0.3))
-                .bg(theme.accent)
-                .with_animation(ElementId::Name(format!("sweep-{key}").into()), run, |bar, done| {
-                    bar.left(relative(-0.3 + 1.3 * done))
-                })
-                .into_any_element()
+            let run = Animation::new(Duration::from_millis(1400)).repeat().with_easing(ease_in_out);
+            fill.with_animation(ElementId::Name(format!("sweep-{key}").into()), run, |bar, done| {
+                bar.left(relative(-0.35 + 1.35 * done))
+            })
+            .into_any_element()
         }
     };
-    let track = div().relative().flex_1().h(px(2.)).rounded_full().bg(theme.border).overflow_hidden().child(fill);
-    let progress = div()
+    let line = div()
+        .relative()
+        .size_full()
+        .pl_2()
+        .pr_1p5()
         .flex()
         .items_center()
-        .gap_1p5()
-        .h(px(11.))
-        .child(track)
-        .children(item.detail.map(|detail| {
-            div().flex_shrink_0().text_size(px(10.)).line_height(px(11.)).text_color(theme.muted).child(detail)
-        }))
+        .gap_2()
+        .text_size(theme.text_size - px(1.))
+        .child(div().flex_1().min_w_0().truncate().text_color(theme.fg).child(item.label))
+        .children(item.detail.map(|detail| div().flex_shrink_0().text_color(theme.muted).child(detail)))
         .children(stop.map(|stop| {
             let (muted, fg, hover) = (theme.muted, theme.fg, theme.hover);
             div()
                 .id(ElementId::Name(format!("stop-{key}").into()))
                 .flex_shrink_0()
-                .size(px(12.))
+                .size(px(18.))
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(3.))
+                .rounded(radius)
                 .text_color(muted)
                 .cursor_pointer()
                 .hover(move |style| style.bg(hover).text_color(fg))
                 .on_click(move |_, _, cx| stop(cx))
-                .child(icons::glyph(icons::CLOSE, px(8.), theme))
+                .child(icons::glyph(icons::CLOSE, px(10.), theme))
         }));
     let spread = Animation::new(SPREAD).with_easing(ease_out_quint());
     div()
         .id(ElementId::Name(format!("activity-{key}").into()))
         .absolute()
         .h(px(CARD))
-        .px_2()
-        .flex()
-        .flex_col()
-        .justify_center()
-        .gap(px(2.))
-        .rounded(theme.small_radius())
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.bg)
-        .child(label)
-        .child(progress)
+        .rounded(radius)
+        .overflow_hidden()
+        // Opaque, so the cards spread out over the sidebar's rows hide them.
+        .bg(theme.surface)
+        .child(div().absolute().top_0().left_0().size_full().rounded(radius).bg(theme.hover))
+        .child(fill)
+        .child(line)
         .with_animation(ElementId::Name(format!("place-{key}-{open}").into()), spread, move |card, delta| {
             let place = from.toward(to, delta);
             card.bottom(px(place.bottom)).left(px(place.inset)).right(px(place.inset)).opacity(place.opacity)
