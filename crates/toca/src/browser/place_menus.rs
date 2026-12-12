@@ -50,6 +50,7 @@ impl Browser {
         for (place, shown) in folders {
             let kind = place.kind;
             menu.check(place.label, shown, None, move |_, _, cx| layout::change(cx, |saved| saved.places.toggle(kind)));
+            menu.icon_last(icons::place(kind));
         }
         self.show_menu(menu, position, Anchor::TopLeft, window, cx);
     }

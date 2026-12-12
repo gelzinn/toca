@@ -22,6 +22,8 @@ pub enum MenuItem {
         hint: Option<SharedString>,
         checked: Option<bool>,
         enabled: bool,
+        /// What it stands for, as the sidebar draws it, before the label.
+        icon: Option<&'static str>,
     },
     /// A title over the entries after it.
     Heading(SharedString),
@@ -76,6 +78,33 @@ impl Render for ContextMenu {
         let theme = cx.global::<Theme>().clone();
         // Choices line their labels up after the column where the mark goes.
         let any_checks = self.items.iter().any(|item| matches!(item, MenuItem::Entry { checked: Some(_), .. }));
+        // Icons, like the marks, line up in a column of their own when any entry has one.
+        let any_icons = self.items.iter().any(|item| matches!(item, MenuItem::Entry { icon: Some(_), .. }));
+        let front = |checked: Option<bool>, icon: Option<&'static str>, label: &SharedString, mark: gpui::Hsla| {
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .when(any_checks, |row| {
+                    row.child(div().w(px(12.)).flex_shrink_0().text_color(mark).child(if checked == Some(true) {
+                        icons::CHECK
+                    } else {
+                        ""
+                    }))
+                })
+                .when(any_icons, |row| {
+                    row.child(
+                        div()
+                            .w(px(16.))
+                            .flex_shrink_0()
+                            .flex()
+                            .justify_center()
+                            .text_color(theme.muted)
+                            .children(icon.map(|icon| icons::glyph(icon, theme.text_size, &theme))),
+                    )
+                })
+                .child(label.clone())
+        };
         let rows = self.items.iter().enumerate().map(|(ix, item)| match item {
             MenuItem::Separator => div().my_1().h(px(1.)).bg(theme.border).into_any_element(),
             MenuItem::Heading(label) => div()
@@ -89,7 +118,7 @@ impl Render for ContextMenu {
                 .text_color(theme.muted)
                 .child(label.clone())
                 .into_any_element(),
-            MenuItem::Entry { label, hint, checked, enabled: false } => div()
+            MenuItem::Entry { label, hint, checked, enabled: false, icon } => div()
                 .h(px(28.))
                 .mx_1()
                 .px_2()
@@ -98,23 +127,10 @@ impl Render for ContextMenu {
                 .items_center()
                 .justify_between()
                 .text_color(theme.muted.opacity(0.6))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .when(any_checks, |row| {
-                            row.child(div().w(px(12.)).flex_shrink_0().child(if *checked == Some(true) {
-                                icons::CHECK
-                            } else {
-                                ""
-                            }))
-                        })
-                        .child(label.clone()),
-                )
+                .child(front(*checked, *icon, label, theme.muted.opacity(0.6)))
                 .children(hint.clone().map(|hint| div().text_size(px(11.)).child(hint)))
                 .into_any_element(),
-            MenuItem::Entry { label, hint, checked, enabled: true } => {
+            MenuItem::Entry { label, hint, checked, enabled: true, icon } => {
                 let selected = self.selected == Some(ix);
                 div()
                     .id(ix)
@@ -135,22 +151,7 @@ impl Render for ContextMenu {
                         }
                     }))
                     .on_click(cx.listener(move |_, _, _, cx| cx.emit(MenuEvent::Confirm(ix))))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .when(any_checks, |row| {
-                                row.child(
-                                    div()
-                                        .w(px(12.))
-                                        .flex_shrink_0()
-                                        .text_color(theme.accent)
-                                        .child(if *checked == Some(true) { icons::CHECK } else { "" }),
-                                )
-                            })
-                            .child(label.clone()),
-                    )
+                    .child(front(*checked, *icon, label, theme.accent))
                     .children(hint.clone().map(|hint| div().text_size(px(11.)).text_color(theme.muted).child(hint)))
                     .into_any_element()
             }

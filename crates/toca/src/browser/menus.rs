@@ -52,6 +52,7 @@ impl MenuBuilder {
             hint: hint.map(Into::into),
             checked: None,
             enabled: true,
+            icon: None,
         });
         self.actions.push(Some(Rc::new(action)));
     }
@@ -69,8 +70,16 @@ impl MenuBuilder {
             hint: hint.map(Into::into),
             checked: Some(checked),
             enabled: true,
+            icon: None,
         });
         self.actions.push(Some(Rc::new(action)));
+    }
+
+    /// The entry added last shows `glyph` before its label.
+    pub(super) fn icon_last(&mut self, glyph: &'static str) {
+        if let Some(MenuItem::Entry { icon, .. }) = self.items.last_mut() {
+            *icon = Some(glyph);
+        }
     }
 
     /// The entry added last shows, faded, but can't be picked: it doesn't apply now.
