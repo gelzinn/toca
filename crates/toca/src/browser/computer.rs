@@ -211,7 +211,8 @@ fn drive_line(
 
 /// The Details view's columns beside the name, with their widths; the place it's mounted takes
 /// what's left after the name.
-const DETAILS: [(&str, f32); 5] = [("Label", 130.), ("Format", 70.), ("Used", 150.), ("Free", 84.), ("Size", 84.)];
+const DETAILS: [(&str, f32); 6] =
+    [("Label", 130.), ("Format", 70.), ("Usage", 150.), ("Used", 84.), ("Free", 84.), ("Size", 84.)];
 
 /// A column's cell: the sizes line up on the right.
 fn detail_cell(ix: usize) -> Div {
@@ -275,8 +276,9 @@ fn drive_row(
         .child(detail_cell(0).text_color(theme.muted).child(div().truncate().child(label)))
         .child(detail_cell(1).text_color(theme.muted).child(drives::describe_fs(&drive.fs_type)))
         .child(detail_cell(2).child(used))
-        .child(detail_cell(3).text_color(theme.muted).child(size(drive.space.map(|s| s.free))))
-        .child(detail_cell(4).text_color(theme.muted).child(size(drive.space.map(|s| s.total))))
+        .child(detail_cell(3).text_color(theme.muted).child(size(drive.space.map(|s| s.used))))
+        .child(detail_cell(4).text_color(theme.muted).child(size(drive.space.map(|s| s.free))))
+        .child(detail_cell(5).text_color(theme.muted).child(size(drive.space.map(|s| s.total))))
         .child(
             div().flex_1().min_w_0().pl_4().truncate().text_color(theme.muted).child(drive.mount.display().to_string()),
         )
