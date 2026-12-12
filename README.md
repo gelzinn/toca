@@ -70,6 +70,8 @@ sidebar of places, driven from the keyboard, following the desktop's theme as it
 | Alt+Enter | Show a search result in its folder |
 | Ctrl+click, Shift+click | Add one to the selection, or select from the last one clicked |
 | Shift+arrows, Shift+Home, Shift+End, Ctrl+A | Select several from the keyboard, or all |
+| Ctrl+arrows, then Ctrl+Space | Move without letting go of the selection, and add the row there |
+| Ctrl+Shift+I | Invert the selection |
 | F2, Ctrl+R | Rename |
 | Delete | Move to the trash; in the trash, delete for good, after asking |
 | Shift+Delete | Delete for good: asks first, except in the trash |

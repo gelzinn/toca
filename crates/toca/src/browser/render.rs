@@ -119,6 +119,20 @@ impl Render for Browser {
             .on_action(cx.listener(|this, _: &ExtendNext, _, cx| this.extend(this.columns.max(1) as isize, cx)))
             .on_action(cx.listener(|this, _: &ExtendPrev, _, cx| this.extend(-(this.columns.max(1) as isize), cx)))
             .on_action(cx.listener(|this, _: &SelectAll, _, cx| this.choose_all(cx)))
+            .on_action(cx.listener(|this, _: &CursorNext, _, cx| this.move_cursor(this.columns.max(1) as isize, cx)))
+            .on_action(cx.listener(|this, _: &CursorPrev, _, cx| this.move_cursor(-(this.columns.max(1) as isize), cx)))
+            .on_action(cx.listener(|this, _: &CursorLeft, _, cx| {
+                if this.columns > 1 {
+                    this.move_cursor(-1, cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &CursorRight, _, cx| {
+                if this.columns > 1 {
+                    this.move_cursor(1, cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ToggleSelected, _, cx| this.toggle_cursor(cx)))
+            .on_action(cx.listener(|this, _: &InvertSelection, _, cx| this.invert_selection(cx)))
             .on_action(cx.listener(|this, _: &ExtendFirst, _, cx| this.extend_to(0, cx)))
             .on_action(cx.listener(|this, _: &ExtendLast, _, cx| this.extend_to(usize::MAX, cx)))
             .on_action(cx.listener(|this, _: &ExtendLeft, _, cx| {

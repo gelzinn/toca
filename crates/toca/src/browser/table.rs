@@ -53,6 +53,8 @@ impl Browser {
                     .flex()
                     .items_center()
                     .rounded(theme.small_radius())
+                    .border_1()
+                    .border_color(if self.is_cursor(ix) { theme.accent.opacity(0.6) } else { gpui::transparent_black() })
                     .when(selected, |row| row.bg(theme.selection))
                     .when(!selected, |row| row.hover(|row| row.bg(theme.hover)))
                     .when(entry.hidden || ignored, |row| row.opacity(0.6))

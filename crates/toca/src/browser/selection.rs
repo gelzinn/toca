@@ -222,6 +222,57 @@ impl Browser {
         }
     }
 
+    /// Ctrl and an arrow: the cursor moves and the selection stays, for Ctrl+Space to add rows
+    /// that aren't next to each other. A row selected by hand stays selected as it's left.
+    pub(super) fn move_cursor(&mut self, delta: isize, cx: &mut Context<Self>) {
+        if !self.picks_many() {
+            return self.step(delta, cx);
+        }
+        if self.chosen.is_empty()
+            && let Some(kept) = self
+                .selected_entry()
+                .filter(|e| self.choosable(e) && self.anchor.as_ref() == Some(&e.path))
+                .map(|e| e.path.clone())
+        {
+            self.chosen.push(kept);
+        }
+        let last = self.row_count().saturating_sub(1) as isize;
+        let next = self.selected_row().map_or(0, |row| row as isize + delta);
+        self.place_cursor(next.clamp(0, last) as usize, cx);
+    }
+
+    /// Ctrl+Space: the row under the cursor joins the selection, or leaves it.
+    pub(super) fn toggle_cursor(&mut self, cx: &mut Context<Self>) {
+        if let Some(row) = self.selected_row()
+            && self.picks_many()
+        {
+            self.toggle_chosen(row, cx);
+        }
+    }
+
+    /// Ctrl+Shift+I: what isn't selected is, and what is isn't.
+    pub(super) fn invert_selection(&mut self, cx: &mut Context<Self>) {
+        if !self.picks_many() {
+            return;
+        }
+        let selected: HashSet<PathBuf> = self.selected_paths().into_iter().collect();
+        self.chosen = (0..self.row_count())
+            .filter_map(|row| self.row_entry(row))
+            .filter(|e| self.choosable(e) && !selected.contains(&e.path))
+            .map(|e| e.path.clone())
+            .collect();
+        if self.chosen.is_empty() {
+            self.deselect(cx);
+        }
+        cx.notify();
+    }
+
+    /// Whether row `ix` is where the cursor is while several are selected: it's framed, so
+    /// Ctrl+Space shows where it acts.
+    pub(super) fn is_cursor(&self, ix: usize) -> bool {
+        !self.chosen.is_empty() && self.selected_row() == Some(ix)
+    }
+
     /// Ctrl+A: everything listed that can be selected.
     pub(super) fn choose_all(&mut self, cx: &mut Context<Self>) {
         if !self.picks_many() {

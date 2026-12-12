@@ -28,6 +28,8 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
         &[
             ("Ctrl+Click  Shift+Click", "Select several"),
             ("Shift+Arrows  Ctrl+A", "Select several, or all"),
+            ("Ctrl+Arrows  Ctrl+Space", "Pick rows apart from each other"),
+            ("Ctrl+Shift+I", "Invert the selection"),
             ("F2  Ctrl+R", "Rename"),
             ("Delete", "Move to the trash; in it, delete for good"),
             ("Shift+Delete", "Delete for good"),
