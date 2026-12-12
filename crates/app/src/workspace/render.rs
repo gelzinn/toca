@@ -19,8 +19,12 @@ impl Render for Workspace {
         if std::mem::take(&mut self.focus_active) {
             browser.read(cx).focus_handle(cx).focus(window, cx);
         }
-        if let Some((sheet, _)) = self.cloud_trash.as_ref().filter(|_| std::mem::take(&mut self.focus_cloud_trash)) {
-            sheet.read(cx).focus_handle(cx).focus(window, cx);
+        if std::mem::take(&mut self.focus_cloud_trash) {
+            match (&self.cloud_trash, &self.settings) {
+                (Some((sheet, _)), _) => sheet.read(cx).focus_handle(cx).focus(window, cx),
+                (None, Some((page, _))) => page.read(cx).focus_handle(cx).focus(window, cx),
+                (None, None) => {}
+            }
         }
         let settings = self.settings.as_ref().map(|(page, _)| page.clone());
         // On the settings page, no place in the sidebar is where the view is.

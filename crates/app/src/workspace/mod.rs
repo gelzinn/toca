@@ -48,7 +48,8 @@ pub struct Workspace {
     settings: Option<(Entity<SettingsPage>, [Subscription; 3])>,
     /// The sheet adding a cloud account, or signing one in again, over the settings page.
     sign_in: Option<(Entity<AddAccount>, Subscription)>,
-    /// The sheet showing a cloud account's trash, and whether the next render gives it the keyboard.
+    /// The sheet showing a cloud account's trash, and whether the next render gives it the
+    /// keyboard, or the settings page once it's closed over it.
     cloud_trash: Option<(Entity<CloudTrash>, Subscription)>,
     focus_cloud_trash: bool,
     gear: Gear,
@@ -195,7 +196,11 @@ impl Workspace {
         let events = cx.subscribe(&sheet, |this, _, event: &cloud_trash::Event, cx| match event {
             cloud_trash::Event::Dismissed => {
                 this.cloud_trash = None;
-                this.focus_active = true;
+                // Back to the settings page when it's open under the sheet, as after signing in.
+                match this.settings.is_some() {
+                    true => this.focus_cloud_trash = true,
+                    false => this.focus_active = true,
+                }
                 cx.notify();
             }
         });
