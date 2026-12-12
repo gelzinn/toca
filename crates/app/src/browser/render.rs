@@ -196,7 +196,11 @@ impl Render for Browser {
             }))
             .on_action(cx.listener(|this, _: &GoParent, _, cx| this.go_parent(cx)))
             .on_action(cx.listener(|this, _: &GoBack, _, cx| this.go_history(true, cx)))
-            .on_action(cx.listener(|this, _: &GoForward, _, cx| this.go_history(false, cx)))
+            // With nowhere further to go, the window may have a settings page to open again.
+            .on_action(cx.listener(|this, _: &GoForward, _, cx| match this.forward.is_empty() {
+                true => cx.propagate(),
+                false => this.go_history(false, cx),
+            }))
             .on_action(cx.listener(|this, _: &GoHome, _, cx| this.navigate(places::home(), cx)))
             .on_action(cx.listener(
                 |this, _: &Reload, _, cx| {

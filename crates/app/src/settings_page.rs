@@ -918,6 +918,8 @@ pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("escape", CloseSettings, context),
         KeyBinding::new("ctrl-,", CloseSettings, context),
+        // Back leaves the page, as it leaves a folder; the window takes it.
+        KeyBinding::new("alt-left", crate::browser::GoBack, context),
         KeyBinding::new("down", NextSetting, context),
         KeyBinding::new("up", PrevSetting, context),
         KeyBinding::new("space", ToggleSetting, context),

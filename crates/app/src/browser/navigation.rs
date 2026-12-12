@@ -300,6 +300,10 @@ impl Browser {
         }
     }
 
+    pub fn forward_is_empty(&self) -> bool {
+        self.forward.is_empty()
+    }
+
     pub fn go_history(&mut self, backwards: bool, cx: &mut Context<Self>) {
         let target = if backwards { self.back.pop() } else { self.forward.pop() };
         let Some(target) = target else { return };

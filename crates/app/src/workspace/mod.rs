@@ -46,6 +46,9 @@ pub struct Workspace {
     shortcuts: Option<(Entity<Shortcuts>, Subscription)>,
     /// The settings page, in place of the tabs while it's open.
     settings: Option<(Entity<SettingsPage>, [Subscription; 3])>,
+    /// The folder Back left the settings page for, as a browser leaves a page: Forward opens it
+    /// again while the tab is still there and has nowhere further to go forward to.
+    settings_ahead: Option<std::path::PathBuf>,
     /// The sheet adding a cloud account, or signing one in again, over the settings page.
     sign_in: Option<(Entity<AddAccount>, Subscription)>,
     /// The sheet showing a cloud account's trash, and whether the next render gives it the
@@ -116,6 +119,7 @@ impl Workspace {
             cloud_trash: None,
             focus_cloud_trash: false,
             settings: None,
+            settings_ahead: None,
             gear: Gear::default(),
             chooser: None,
             drives: drives::DriveWork::default(),
@@ -216,6 +220,30 @@ impl Workspace {
             None => self.focus_active = true,
         }
         cx.notify();
+    }
+
+    /// Back, from the mouse's side button or Alt+Left: leaves the settings page for the folder
+    /// under it, or goes back in the tab's history.
+    fn go_back(&mut self, cx: &mut Context<Self>) {
+        if self.settings.is_some() {
+            self.settings_ahead = Some(self.active_browser().read(cx).dir().to_path_buf());
+            return self.close_settings(cx);
+        }
+        self.active_browser().update(cx, |browser, cx| browser.go_history(true, cx));
+    }
+
+    /// Forward: opens again the settings page Back left, or goes forward in the tab's history.
+    fn go_forward(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings.is_some() {
+            return;
+        }
+        let browser = self.active_browser().read(cx);
+        let reopen = browser.forward_is_empty() && self.settings_ahead.as_deref() == Some(browser.dir());
+        if reopen {
+            self.settings_ahead = None;
+            return self.toggle_settings(window, cx);
+        }
+        self.active_browser().update(cx, |browser, cx| browser.go_history(false, cx));
     }
 
     fn close_settings(&mut self, cx: &mut Context<Self>) {

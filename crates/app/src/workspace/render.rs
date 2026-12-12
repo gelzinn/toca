@@ -7,7 +7,7 @@ use super::{
     resize::{self, Edge, Resizing, resize_handle},
 };
 use crate::{
-    browser::{CloseSearch, Find, OpenInNewTab, OpenPreferences},
+    browser::{CloseSearch, Find, GoBack, GoForward, OpenInNewTab, OpenPreferences},
     layout,
     theme::Theme,
 };
@@ -90,6 +90,9 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &PrevTab, _, cx| this.activate(this.active + this.tabs.len() - 1, cx)))
             .on_action(cx.listener(|this, _: &ShowShortcuts, window, cx| this.toggle_shortcuts(window, cx)))
             .on_action(cx.listener(|this, _: &OpenPreferences, window, cx| this.toggle_settings(window, cx)))
+            // From the settings page, or from a tab with no further to go forward to.
+            .on_action(cx.listener(|this, _: &GoBack, _, cx| this.go_back(cx)))
+            .on_action(cx.listener(|this, _: &GoForward, window, cx| this.go_forward(window, cx)))
             .relative()
             .size_full()
             .flex()
@@ -102,14 +105,15 @@ impl Render for Workspace {
                 cx.notify();
             }))
             .on_drop(cx.listener(|_, _: &Resizing, _, cx| layout::save(cx)))
-            // The mouse's side buttons go back and forward wherever the pointer is in the window.
+            // The mouse's side buttons go back and forward wherever the pointer is in the window,
+            // the settings page being one place in the way.
             .on_mouse_down(
                 MouseButton::Navigate(NavigationDirection::Back),
-                cx.listener(|this, _, _, cx| this.active_browser().update(cx, |b, cx| b.go_history(true, cx))),
+                cx.listener(|this, _, _, cx| this.go_back(cx)),
             )
             .on_mouse_down(
                 MouseButton::Navigate(NavigationDirection::Forward),
-                cx.listener(|this, _, _, cx| this.active_browser().update(cx, |b, cx| b.go_history(false, cx))),
+                cx.listener(|this, _, window, cx| this.go_forward(window, cx)),
             )
             .child(sidebar)
             .child(content)
