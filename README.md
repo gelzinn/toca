@@ -96,7 +96,9 @@ sidebar of places, driven from the keyboard, following the desktop's theme as it
   counted through every folder inside in the background, all folders at once, and remembered,
   so a folder shows its last size the moment it's listed while it's counted again (off until
   asked for), and git's state for files. What was counted is kept even when you leave before
-  the count ends, and on a spinning disk the small folders come in first.
+  the count ends, and on a spinning disk the small folders come in first. The page also switches
+  each folder of Places, each bookmark and each drive in the sidebar on or off, and whether it
+  lists the drives that aren't mounted.
 
 ## Keys
 

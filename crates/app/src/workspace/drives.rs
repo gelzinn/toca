@@ -36,6 +36,7 @@ impl Workspace {
             let found = found.await;
             this.update(cx, |this, cx| {
                 this.drives.unmounted = found;
+                this.share_lists(cx);
                 cx.notify();
             })
             .ok();

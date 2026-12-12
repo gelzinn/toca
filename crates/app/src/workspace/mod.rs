@@ -17,7 +17,7 @@ use crate::{
     browser::Browser,
     icons,
     mount_watch::Mounts,
-    settings_page::{self, SettingsPage},
+    settings_page::{self, SettingsPage, SidebarLists},
     shortcuts::{Dismissed, Shortcuts},
 };
 
@@ -72,7 +72,16 @@ impl Workspace {
         self.places = places::load();
         share_place_folders(&self.places, cx);
         self.load_unmounted(cx);
+        self.share_lists(cx);
         cx.notify();
+    }
+
+    /// The settings page lists what the sidebar can show, as it is now.
+    fn share_lists(&self, cx: &mut Context<Self>) {
+        if let Some((page, _)) = &self.settings {
+            let lists = SidebarLists { places: self.places.clone(), unmounted: self.drives.unmounted.clone() };
+            page.update(cx, |page, cx| page.show_lists(lists, cx));
+        }
     }
 
     pub fn new(dir: PathBuf, select: Option<String>, cx: &mut Context<Self>) -> Self {
@@ -123,7 +132,8 @@ impl Workspace {
             let browser = self.active_browser().clone();
             return browser.update(cx, |browser, cx| browser.open_preferences_by_key(window, cx));
         }
-        let page = cx.new(SettingsPage::new);
+        let lists = SidebarLists { places: self.places.clone(), unmounted: self.drives.unmounted.clone() };
+        let page = cx.new(|cx| SettingsPage::new(lists, cx));
         let closed = cx.subscribe(&page, |this, _, _: &settings_page::Closed, cx| this.close_settings(cx));
         page.read(cx).focus_handle(cx).focus(window, cx);
         self.settings = Some((page, closed));
