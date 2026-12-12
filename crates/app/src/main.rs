@@ -46,6 +46,10 @@ fn main() -> ExitCode {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
     let mut args = std::env::args_os().skip(1);
     let start = match args.next() {
+        Some(arg) if arg == "--version" || arg == "-V" => {
+            println!("toca {}", env!("CARGO_PKG_VERSION"));
+            return ExitCode::SUCCESS;
+        }
         Some(arg) if arg == "--portal" => return portal::serve(),
         Some(arg) if arg == "--choose" => match args.next() {
             Some(dir) => Start::Choose(PathBuf::from(dir)),
