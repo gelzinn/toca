@@ -117,9 +117,10 @@ done
 # installed, so a test never mounts a disk or takes one away from the user. lsblk lists made-up
 # disks instead of the machine's.
 # The mount table toca reads is a copy of the real one, which the stand-ins below add cloud
-# accounts to and take them from.
+# accounts to and take them from. The user's own cloud mounts are left out of it, so a test
+# never reads from their accounts through them.
 mountinfo=$run/mountinfo
-cat /proc/self/mountinfo >"$mountinfo"
+grep -v ' - fuse\.rclone ' /proc/self/mountinfo >"$mountinfo" || true
 for program in udisksctl umount; do
   printf '#!/bin/sh\necho "%s $*" >>"%s"\n' "$program" "$launched" >"$run/bin/$program"
   chmod +x "$run/bin/$program"
