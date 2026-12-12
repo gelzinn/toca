@@ -230,7 +230,8 @@ def call(session, method, args, handle, timeout=60000):
         reply = session.bus.call_sync(NAME, PATH, IFACE, method, params, None, Gio.DBusCallFlags.NONE, timeout, None)
         return reply.unpack()
     except GLib.Error as error:
-        return ("error", error.message)
+        # The same shape as an answer, so a check fails with the error rather than the script.
+        return ("error", {"error": error.message})
 
 
 def handle(n):
@@ -255,7 +256,7 @@ def main():
 
         # Not the portal frontend: refused before anything opens.
         result = call(session, "OpenFile", ("Open", {}), handle(0), timeout=5000)
-        check("refuses a caller that isn't the portal", result[0] == "error" and "authorized" in result[1], result)
+        check("refuses a caller that isn't the portal", result[0] == "error" and "authorized" in result[1]["error"], result)
         check("opens nothing for it", not session.choosers())
 
         owned = session.bus.call_sync(
