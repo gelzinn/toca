@@ -2,7 +2,9 @@
 
 use std::path::Path;
 
-use gpui::{AnyElement, Context, Div, Focusable, MouseButton, MouseDownEvent, Pixels, div, prelude::*, px};
+use gpui::{
+    AnyElement, Context, Div, DragMoveEvent, Focusable, MouseButton, MouseDownEvent, Pixels, div, prelude::*, px,
+};
 use toca_core::{
     drives::Unmounted,
     places::{self, Place, PlaceKind},
@@ -160,6 +162,7 @@ impl Workspace {
                 section
                     .drag_over::<FileDrag>(|style, _, _, cx| style.bg(cx.global::<Theme>().hover))
                     .on_drop(cx.listener(|this, drag: &FileDrag, _, cx| {
+                        this.bookmark_spot = None;
                         this.active_browser().update(cx, |browser, cx| {
                             let paths = browser.dragged(drag);
                             browser.bookmark(paths, cx)
@@ -181,8 +184,11 @@ impl Workspace {
                 let glyph = icons::place_of(place);
                 let drag = PlaceDrag { section, place: place.clone(), index: i };
                 let accent = theme.accent;
+                let spot = self.bookmark_spot.filter(|(at, _)| *at == i).map(|(_, after)| after);
+                let beside = place.path.clone();
                 div()
                     .id((title, i))
+                    .relative()
                     .h(px(28.))
                     .mx_1p5()
                     .px_2()
@@ -237,6 +243,43 @@ impl Workspace {
                                 .update(cx, |browser, cx| browser.open_place_menu(place, at, window, cx));
                         }),
                     )
+                    // Folders dragged from the list go in Bookmarks where they're let go: above
+                    // this bookmark over its upper half, under it over the lower one.
+                    .when(section == Section::Bookmarks, |row| {
+                        row.on_drag_move::<FileDrag>(cx.listener(
+                            move |this, event: &DragMoveEvent<FileDrag>, _, cx| {
+                                let pointer = event.event.position;
+                                let spot = if event.bounds.contains(&pointer) {
+                                    Some((i, pointer.y > event.bounds.center().y))
+                                } else if this.bookmark_spot.is_some_and(|(at, _)| at == i) {
+                                    None
+                                } else {
+                                    return;
+                                };
+                                if this.bookmark_spot != spot {
+                                    this.bookmark_spot = spot;
+                                    cx.notify();
+                                }
+                            },
+                        ))
+                        .on_drop(cx.listener(move |this, drag: &FileDrag, _, cx| {
+                            let after = this.bookmark_spot.filter(|(at, _)| *at == i).is_some_and(|(_, after)| after);
+                            this.bookmark_spot = None;
+                            let beside = Some((beside.clone(), after));
+                            this.active_browser().update(cx, |browser, cx| {
+                                let paths = browser.dragged(drag);
+                                browser.bookmark_at(paths, beside, cx)
+                            });
+                        }))
+                        // The line is drawn over the row, so the rows don't move to make room.
+                        .child(div().absolute().inset_0().drag_over::<FileDrag>(
+                            move |style, _, _, _| match spot {
+                                Some(true) => style.border_b_2().border_color(accent),
+                                Some(false) => style.border_t_2().border_color(accent),
+                                None => style,
+                            },
+                        ))
+                    })
                     .child(
                         div()
                             .w(icon_column)

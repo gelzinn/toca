@@ -18,6 +18,12 @@ impl Browser {
 
     /// Puts `paths` in Bookmarks, those that are folders, and says how it went.
     pub fn bookmark(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        self.bookmark_at(paths, None, cx);
+    }
+
+    /// Puts `paths` in Bookmarks beside the bookmark for `beside`, after it when the bool says
+    /// so, or at the end; a folder that's a bookmark already moves there.
+    pub fn bookmark_at(&mut self, paths: Vec<PathBuf>, beside: Option<(PathBuf, bool)>, cx: &mut Context<Self>) {
         let folders: Vec<PathBuf> = paths.into_iter().filter(|path| path.is_dir()).collect();
         if folders.is_empty() {
             return self.flash("Only folders go in Bookmarks", cx);
@@ -27,12 +33,33 @@ impl Browser {
         let (in_places, folders): (Vec<PathBuf>, Vec<PathBuf>) =
             folders.into_iter().partition(|dir| placed.contains(dir) || *dir == places::home());
         let mut added = Vec::new();
+        let mut moved = Vec::new();
+        // Several go in the order they came: each after the one before it.
+        let mut beside = beside;
         for dir in &folders {
-            match places::add_bookmark(dir) {
-                Ok(true) => added.push(dir.clone()),
-                Ok(false) => {}
+            let spot = match &beside {
+                None => places::Spot::End,
+                Some((target, false)) => places::Spot::Before(target),
+                Some((target, true)) => places::Spot::After(target),
+            };
+            match places::put_bookmark(dir, spot) {
+                Ok(Some(places::Put::Added)) => added.push(dir.clone()),
+                Ok(Some(places::Put::Moved)) => moved.push(dir.clone()),
+                Ok(None) => {}
                 Err(error) => return self.flash(format!("Couldn't change the bookmarks: {error}"), cx),
             }
+            if let Some((target, after)) = &mut beside
+                && *after
+            {
+                *target = dir.clone();
+            }
+        }
+        if added.is_empty() && !moved.is_empty() {
+            let message = match moved.as_slice() {
+                [one] => format!("Moved {} in Bookmarks", name_of(one)),
+                _ => format!("Moved {} folders in Bookmarks", moved.len()),
+            };
+            return self.flash(message, cx);
         }
         let message = match (added.as_slice(), folders.as_slice(), in_places.as_slice()) {
             ([one], _, _) => format!("Added {} to Bookmarks", name_of(one)),

@@ -223,9 +223,32 @@ pub fn is_bookmarked(dir: &Path) -> bool {
         .is_ok_and(|text| text.lines().any(|line| bookmark_path(line).as_deref() == Some(dir)))
 }
 
-/// Adds `dir` at the end of the bookmarks; false when it's there already.
-pub fn add_bookmark(dir: &Path) -> io::Result<bool> {
-    change_bookmarks(|text| with_bookmark(text, dir))
+/// Where a folder goes among the bookmarks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Spot<'a> {
+    End,
+    Before(&'a Path),
+    After(&'a Path),
+}
+
+/// What putting a folder in the bookmarks did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Put {
+    Added,
+    /// It was a bookmark already, somewhere else.
+    Moved,
+}
+
+/// Puts `dir` among the bookmarks at `spot`, or moves it there when it's one already; None
+/// when nothing changed, as for a bookmark put at the end.
+pub fn put_bookmark(dir: &Path, spot: Spot) -> io::Result<Option<Put>> {
+    let mut put = None;
+    change_bookmarks(|text| {
+        let (changed, how) = with_bookmark(text, dir, spot)?;
+        put = Some(how);
+        Some(changed)
+    })?;
+    Ok(put)
 }
 
 /// Moves the bookmark for `dir` to where the one for `target` is, which moves over to make
@@ -302,17 +325,29 @@ fn change_bookmarks(change: impl FnOnce(&str) -> Option<String>) -> io::Result<b
 
 /// `text` with a line for `dir` at its end, unless one is there already. The other lines stay
 /// as they are, labels and remote places too.
-fn with_bookmark(text: &str, dir: &Path) -> Option<String> {
-    if text.lines().any(|line| bookmark_path(line).as_deref() == Some(dir)) {
+fn with_bookmark(text: &str, dir: &Path, spot: Spot) -> Option<(String, Put)> {
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    let line_of =
+        |lines: &[String], dir: &Path| lines.iter().position(|line| bookmark_path(line).as_deref() == Some(dir));
+    let had = line_of(&lines, dir);
+    let line = match (had, spot) {
+        (Some(_), Spot::End) => return None,
+        (_, Spot::Before(beside) | Spot::After(beside)) if beside == dir => return None,
+        // A bookmark moved keeps its line, and with it the label it may have.
+        (Some(at), _) => lines.remove(at),
+        (None, _) => crate::thumbnails::uri(dir),
+    };
+    let at = match spot {
+        Spot::End => lines.len(),
+        Spot::Before(beside) => line_of(&lines, beside).unwrap_or(lines.len()),
+        Spot::After(beside) => line_of(&lines, beside).map_or(lines.len(), |at| at + 1),
+    };
+    if had == Some(at) {
         return None;
     }
-    let mut text = text.to_string();
-    if !text.is_empty() && !text.ends_with('\n') {
-        text.push('\n');
-    }
-    text.push_str(&crate::thumbnails::uri(dir));
-    text.push('\n');
-    Some(text)
+    lines.insert(at, line);
+    let how = if had.is_some() { Put::Moved } else { Put::Added };
+    Some((lines.iter().map(|line| format!("{line}\n")).collect(), how))
 }
 
 /// `text` without the lines for `dir`, if it had any.
@@ -427,11 +462,12 @@ mod tests {
     #[test]
     fn adds_and_removes_bookmarks_keeping_the_rest() {
         let text = "file:///work ssd\nsftp://host/x remote";
-        let added = with_bookmark(text, Path::new("/home/u/My Stuff")).unwrap();
+        let add = |text: &str, dir: &str| with_bookmark(text, Path::new(dir), Spot::End).map(|(text, _)| text);
+        let added = add(text, "/home/u/My Stuff").unwrap();
         assert_eq!(added, "file:///work ssd\nsftp://host/x remote\nfile:///home/u/My%20Stuff\n");
-        assert_eq!(with_bookmark(&added, Path::new("/home/u/My Stuff")), None, "there already");
-        assert_eq!(with_bookmark(&added, Path::new("/work")), None, "there already, with a label");
-        assert_eq!(with_bookmark("", Path::new("/a")).unwrap(), "file:///a\n");
+        assert_eq!(add(&added, "/home/u/My Stuff"), None, "there already");
+        assert_eq!(add(&added, "/work"), None, "there already, with a label");
+        assert_eq!(add("", "/a").unwrap(), "file:///a\n");
         let removed = without_bookmark(&added, Path::new("/work")).unwrap();
         assert_eq!(removed, "sftp://host/x remote\nfile:///home/u/My%20Stuff\n");
         assert_eq!(without_bookmark(&removed, Path::new("/work")), None);
@@ -458,6 +494,22 @@ mod tests {
             got,
             [("My HD", PlaceKind::Drive), ("backup", PlaceKind::Drive), ("Google Drive", PlaceKind::Cloud)]
         );
+    }
+
+    #[test]
+    fn puts_a_bookmark_beside_another() {
+        let text = "file:///a A\nsftp://host/x\nfile:///b\n";
+        let put = |text: &str, dir: &str, spot| with_bookmark(text, Path::new(dir), spot);
+        let (before, how) = put(text, "/new", Spot::Before(Path::new("/b"))).unwrap();
+        assert_eq!((before.as_str(), how), ("file:///a A\nsftp://host/x\nfile:///new\nfile:///b\n", Put::Added));
+        let (after, _) = put(text, "/new", Spot::After(Path::new("/a"))).unwrap();
+        assert_eq!(after, "file:///a A\nfile:///new\nsftp://host/x\nfile:///b\n");
+        let (moved, how) = put(text, "/a", Spot::After(Path::new("/b"))).unwrap();
+        assert_eq!((moved.as_str(), how), ("sftp://host/x\nfile:///b\nfile:///a A\n", Put::Moved), "label kept");
+        assert_eq!(put(text, "/a", Spot::Before(Path::new("/a"))), None, "beside itself");
+        assert_eq!(put("file:///a\nfile:///b\n", "/a", Spot::Before(Path::new("/b"))), None, "where it is already");
+        let (gone, _) = put(text, "/new", Spot::Before(Path::new("/gone"))).unwrap();
+        assert!(gone.ends_with("file:///new\n"), "a bookmark taken away meanwhile: at the end");
     }
 
     #[test]

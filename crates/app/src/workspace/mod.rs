@@ -44,6 +44,9 @@ pub struct Workspace {
     /// Set in the window `toca --choose` opens: the file chooser.
     chooser: Option<chooser::Chooser>,
     drives: drives::DriveWork,
+    /// Where folders dragged from the list would go among the bookmarks: beside the one at
+    /// this index, after it when the bool says so.
+    bookmark_spot: Option<(usize, bool)>,
     _mounts: [Subscription; 2],
 }
 
@@ -99,6 +102,7 @@ impl Workspace {
             gear: Gear::default(),
             chooser: None,
             drives: drives::DriveWork::default(),
+            bookmark_spot: None,
             _mounts: [mounts, bookmarks],
         };
         share_place_folders(&this.places, cx);
