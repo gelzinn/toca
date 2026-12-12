@@ -28,7 +28,13 @@ use toca_core::{
     sidebar::{self, List, Sidebar},
 };
 
-use crate::{cloud_mounts, icons, layout, mount_watch::Mounts, prefs, theme::Theme};
+use crate::{
+    cloud_mounts::{self, Known},
+    icons, layout,
+    mount_watch::Mounts,
+    prefs,
+    theme::Theme,
+};
 
 /// Google Drive's mark, in its own colours.
 static GOOGLE_DRIVE: LazyLock<Arc<Image>> = LazyLock::new(|| {
@@ -151,12 +157,14 @@ pub struct SettingsPage {
 
 impl SettingsPage {
     pub fn new(lists: SidebarLists, cx: &mut Context<Self>) -> Self {
+        let known = cx.try_global::<Known>().cloned().unwrap_or_default();
+        let cloud = Cloud { rclone: known.rclone, statuses: known.statuses, ..Cloud::default() };
         let page = Self {
             focus: cx.focus_handle(),
             cursor: 0,
             scroll: ScrollHandle::new(),
             lists,
-            cloud: Cloud::default(),
+            cloud,
             rows: Rc::default(),
             _mounts: cx.observe_global::<Mounts>(|page, cx| page.read_mounts(cx)),
         };
@@ -181,6 +189,9 @@ impl SettingsPage {
         if let Some(file) = follow.filter(|file| self.cloud.watch.as_ref().is_none_or(|(watched, _)| watched != file)) {
             self.follow(file, cx);
         }
+        if cx.has_global::<Known>() {
+            cx.global_mut::<Known>().rclone = Some(found.clone());
+        }
         self.cloud.rclone = Some(found);
         self.cloud.round += 1;
         self.check_accounts(cx);
@@ -204,9 +215,13 @@ impl SettingsPage {
     fn check_account(&mut self, name: String, cx: &mut Context<Self>) {
         self.cloud.statuses.insert(name.clone(), Status::Checking);
         let round = self.cloud.round;
+        let mounted = match &self.cloud.rclone {
+            Some(Some(rclone)) => rclone.mounted.get(&name).cloned(),
+            _ => None,
+        };
         cx.spawn(async move |this, cx| {
             let asked = name.clone();
-            let status = cx.background_spawn(async move { cloud::check(&asked) }).await;
+            let status = cx.background_spawn(async move { cloud::check_account(&asked, mounted.as_deref()) }).await;
             this.update(cx, |page, cx| {
                 // The config changed while this ran, as it does when a sign-in finishes: a
                 // refusal from before then may no longer hold.
@@ -214,6 +229,7 @@ impl SettingsPage {
                     return page.check_account(name, cx);
                 }
                 page.cloud.statuses.insert(name.clone(), status);
+                cloud_mounts::learned(&name, status, cx);
                 if matches!(status, Status::SignedIn { .. }) {
                     page.mount(&name, cx);
                 }
@@ -396,6 +412,7 @@ impl SettingsPage {
             Status::SignedIn { .. } => "signed in".to_string(),
             Status::SignedOut => "the sign-in expired or was taken back".to_string(),
             Status::Unreachable => "couldn't reach it".to_string(),
+            Status::Limited => "the service is turning requests away for now; try again in a minute".to_string(),
             Status::Failed => "couldn't check the sign-in".to_string(),
         };
         let signed_in = matches!(status, Status::SignedIn { .. });
@@ -406,8 +423,8 @@ impl SettingsPage {
             }
             Status::SignedIn { .. } if shown && unmountable.is_some() => Control::Action("Try again"),
             Status::SignedIn { .. } => Control::Switch(shown),
-            Status::Unreachable => Control::Action("Check again"),
-            Status::SignedOut | Status::Failed => Control::Action("Sign in again"),
+            Status::Unreachable | Status::Limited | Status::Failed => Control::Action("Check again"),
+            Status::SignedOut => Control::Action("Sign in again"),
         };
         let place = match (signed_in, shown, mounted, unmountable) {
             (false, ..) => String::new(),
@@ -665,6 +682,30 @@ impl Render for SettingsPage {
             let at = ix;
             ix += 1;
             let rows = self.rows.clone();
+            // An account's control changes as its check goes on: a column of one width keeps
+            // its words from wrapping again with each.
+            let control_column = matches!(line.row, Row::Account(_)).then_some(px(104.));
+            let control = match line.control {
+                Control::Switch(on) => toggle(on, &theme).into_any_element(),
+                Control::Action(label) => div()
+                    .flex_shrink_0()
+                    .px_3()
+                    .py_1()
+                    .rounded(theme.small_radius())
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.bg)
+                    .text_size(px(12.))
+                    .child(label)
+                    .into_any_element(),
+                Control::Note(text) => {
+                    div().flex_shrink_0().text_size(px(12.)).text_color(theme.muted).child(text).into_any_element()
+                }
+            };
+            let control = match control_column {
+                Some(width) => div().w(width).flex_shrink_0().flex().justify_end().child(control).into_any_element(),
+                None => control,
+            };
             div()
                 .id(("setting", at))
                 .relative()
@@ -702,23 +743,7 @@ impl Render for SettingsPage {
                         .child(div().truncate().child(line.title))
                         .child(div().text_size(px(12.)).text_color(theme.muted).child(line.about)),
                 )
-                .child(match line.control {
-                    Control::Switch(on) => toggle(on, &theme).into_any_element(),
-                    Control::Action(label) => div()
-                        .flex_shrink_0()
-                        .px_3()
-                        .py_1()
-                        .rounded(theme.small_radius())
-                        .border_1()
-                        .border_color(theme.border)
-                        .bg(theme.bg)
-                        .text_size(px(12.))
-                        .child(label)
-                        .into_any_element(),
-                    Control::Note(text) => {
-                        div().flex_shrink_0().text_size(px(12.)).text_color(theme.muted).child(text).into_any_element()
-                    }
-                })
+                .child(control)
         };
         let mut column = div().w_full().max_w(px(720.)).px_6().py_6().flex().flex_col().gap_8();
         for group in groups {

@@ -61,6 +61,9 @@ pub enum Status {
     SignedOut,
     /// No answer: no network, or the service didn't answer in time.
     Unreachable,
+    /// The service turned the request away for now, having had too many: rclone's own Google
+    /// Drive sign-in, which many people share, often is.
+    Limited,
     /// rclone failed for a reason of its own.
     Failed,
 }
@@ -68,7 +71,7 @@ pub enum Status {
 impl Status {
     /// Whether signing in again is what this account needs.
     pub fn needs_sign_in(self) -> bool {
-        matches!(self, Status::SignedOut | Status::Failed)
+        self == Status::SignedOut
     }
 }
 
@@ -118,6 +121,18 @@ pub fn check(name: &str) -> Status {
         };
     }
     if ok { parse_about(&stdout) } else { classify_failure(&stderr) }
+}
+
+/// How an account is doing. Mounted, it's asked of the mount, whose connection works already,
+/// rather than of the service once more; the mount says nothing of the space when the service
+/// didn't answer it, and then the service is asked.
+pub fn check_account(name: &str, mounted_at: Option<&std::path::Path>) -> Status {
+    // rclone gives a petabyte and none of it used for a space it doesn't know.
+    let known = |space: &crate::drives::Space| space.used > 0 && space.total < 1 << 50;
+    match mounted_at.and_then(|point| crate::drives::space(point).ok()).filter(known) {
+        Some(space) => Status::SignedIn { used: Some(space.used), total: Some(space.total) },
+        None => check(name),
+    }
 }
 
 /// Where toca mounts the accounts: in the session's runtime folder, as the desktop's own online
@@ -440,7 +455,11 @@ fn classify_failure(stderr: &str) -> Status {
         "temporary failure in name resolution",
         "context deadline exceeded",
     ];
-    if signed_out.iter().any(|sign| said.contains(sign)) {
+    let limited =
+        ["ratelimitexceeded", "rate limit", "quota exceeded", "quotaexceeded", "too many requests", "error 429"];
+    if limited.iter().any(|sign| said.contains(sign)) {
+        Status::Limited
+    } else if signed_out.iter().any(|sign| said.contains(sign)) {
         Status::SignedOut
     } else if unreachable.iter().any(|sign| said.contains(sign)) {
         Status::Unreachable
@@ -524,6 +543,11 @@ mod tests {
         assert_eq!(classify_failure("Failed to about: directory not found"), Status::Failed);
         assert!(Status::SignedOut.needs_sign_in());
         assert!(!Status::Unreachable.needs_sign_in());
+        assert!(!Status::Failed.needs_sign_in(), "an unknown failure isn't a sign-in to redo");
+        let limited = "NOTICE: gdrive: This remote uses rclone's shared Google Drive client_id\n\
+                       Failed to about: googleapi: Error 403: Rate Limit Exceeded, rateLimitExceeded";
+        assert_eq!(classify_failure(limited), Status::Limited);
+        assert_eq!(classify_failure("HTTP error 429 (429 Too Many Requests)"), Status::Limited);
     }
 
     #[test]

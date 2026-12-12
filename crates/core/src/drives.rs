@@ -101,7 +101,7 @@ fn is_removable(source: &Path) -> bool {
     on_removable_bus || flagged
 }
 
-fn space(path: &Path) -> io::Result<Space> {
+pub(crate) fn space(path: &Path) -> io::Result<Space> {
     let stat = rustix::fs::statvfs(path)?;
     let unit = stat.f_frsize.max(1);
     Ok(Space {
