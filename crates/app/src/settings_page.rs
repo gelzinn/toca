@@ -109,6 +109,9 @@ struct Cloud {
     /// None while rclone is asked; then rclone, or None when it isn't installed.
     rclone: Option<Option<Rclone>>,
     statuses: HashMap<String, Status>,
+    /// How many times rclone has been asked, so a check that began before the last time is
+    /// known to be out of date.
+    round: u64,
     /// Follows rclone arriving, or its config changing, so an install or a sign-in finished
     /// in a terminal shows here.
     watch: Option<(PathBuf, RecommendedWatcher)>,
@@ -160,6 +163,7 @@ impl SettingsPage {
             self.follow(file, cx);
         }
         self.cloud.rclone = Some(found);
+        self.cloud.round += 1;
         self.check_accounts(cx);
         cx.notify();
     }
@@ -174,18 +178,28 @@ impl SettingsPage {
             .filter(|name| !matches!(self.cloud.statuses.get(name), Some(Status::SignedIn { .. } | Status::Checking)))
             .collect();
         for name in unsure {
-            self.cloud.statuses.insert(name.clone(), Status::Checking);
-            cx.spawn(async move |this, cx| {
-                let asked = name.clone();
-                let status = cx.background_spawn(async move { cloud::check(&asked) }).await;
-                this.update(cx, |page, cx| {
-                    page.cloud.statuses.insert(name, status);
-                    cx.notify();
-                })
-                .ok();
-            })
-            .detach();
+            self.check_account(name, cx);
         }
+    }
+
+    fn check_account(&mut self, name: String, cx: &mut Context<Self>) {
+        self.cloud.statuses.insert(name.clone(), Status::Checking);
+        let round = self.cloud.round;
+        cx.spawn(async move |this, cx| {
+            let asked = name.clone();
+            let status = cx.background_spawn(async move { cloud::check(&asked) }).await;
+            this.update(cx, |page, cx| {
+                // The config changed while this ran, as it does when a sign-in finishes: a
+                // refusal from before then may no longer hold.
+                if round < page.cloud.round && !matches!(status, Status::SignedIn { .. }) {
+                    return page.check_account(name, cx);
+                }
+                page.cloud.statuses.insert(name, status);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Looks for rclone again whenever `file` changes: its config, or where it's installed.
