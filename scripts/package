@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Packs a release build for the releases page: target/package/toca-v<version>-linux-<arch>.tar.gz
+# Packs a release build for the releases page: target/package/toca-v<version>-linux-<arch>.tar.xz
 # with the binary, its launcher entry, icon and portal file, the install script, the README and
 # the license, and a .sha256 file beside it. Only from a clean tree, so the archive is the commit.
 set -euo pipefail
@@ -15,18 +15,23 @@ version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
 name=toca-v$version-linux-$(uname -m)
 out=$root/target/package
 stage=$out/$name
-rm -rf "$stage" "$out/$name.tar.gz" "$out/$name.tar.gz.sha256"
+rm -rf "$stage" "$out/$name.tar.xz" "$out/$name.tar.xz.sha256"
 mkdir -p "$stage/share"
 
 cargo build --release --locked -p toca
 install -m755 target/release/toca "$stage/toca"
+# The symbols name functions in a crash's backtrace and nothing else, and they're a fifth of the
+# binary: the packed copy goes without them, while a build of one's own keeps them.
+strip --strip-all "$stage/toca"
 install -m755 scripts/install "$stage/install"
 install -m644 share/toca.desktop share/toca.svg share/toca.portal "$stage/share/"
 install -m644 README.md LICENSE "$stage/"
 
-# The same build packs into the same bytes: files in order, owned by no one, dated by the commit.
+# The same build packs into the same bytes: files in order, owned by no one, dated by the commit,
+# and xz on one thread, as its output with more depends on how it splits the work. xz packs the
+# binary a third smaller than gzip, and every distribution's tar unpacks it.
 stamp=$(git log -1 --format=%ct)
 tar -C "$out" --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$stamp" -cf - "$name" |
-  gzip -9n >"$out/$name.tar.gz"
-(cd "$out" && sha256sum "$name.tar.gz" >"$name.tar.gz.sha256")
-echo "Packed $out/$name.tar.gz"
+  xz -9e -T1 >"$out/$name.tar.xz"
+(cd "$out" && sha256sum "$name.tar.xz" >"$name.tar.xz.sha256")
+echo "Packed $out/$name.tar.xz"

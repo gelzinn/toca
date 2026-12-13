@@ -73,10 +73,14 @@ since the last one, a line each, told as what you can do now: "Browseâ€¦", "Seeâ
 Each line ends with the commits it came from and who made them, as `(1bc68db, eceff18,
 @gelzinn)`; GitHub links both.
 
-`scripts/package` makes `target/package/toca-v<version>-linux-<arch>.tar.gz` and its `.sha256`:
-the binary, its launcher entry, icon and portal file, `install`, the README and the license.
-Its files are in order, owned by no one and dated by the commit, so packing the same build
-again gives the same archive. Run it yourself to try an archive before a release.
+`scripts/package` makes `target/package/toca-v<version>-linux-<arch>.tar.xz` and its `.sha256`:
+the binary without its symbols, its launcher entry, icon and portal file, `install`, the README
+and the license. Its files are in order, owned by no one and dated by the commit, so packing the
+same build again gives the same archive. Run it yourself to try an archive before a release.
+
+The README's install lines name the version and its archive: bring them up to date in the
+commit you tag. Archives are `.tar.xz` from the first release this workflow builds (0.2.0's was a
+`.tar.gz`), unpacked with `tar xf`.
 
 ## Conventions
 
