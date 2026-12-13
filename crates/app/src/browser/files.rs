@@ -181,15 +181,11 @@ impl Browser {
         }
     }
 
-    /// Whether `path` is an archive toca can take apart where it is: out of the trash, and off
-    /// cloud accounts, where every file would come down and go back up through the mount.
+    /// Whether `path` is an archive toca can take apart where it is: anywhere but the trash. In
+    /// a cloud account it's read through the mount and what comes out goes up from there.
     pub(super) fn extractable(&self, path: &Path) -> bool {
         let name = path.file_name().map(|name| name.to_string_lossy()).unwrap_or_default();
-        archive::can_extract(&name)
-            && archive::available()
-            && !self.in_cloud
-            && !trash::is_in_trash(path)
-            && !path.is_dir()
+        archive::can_extract(&name) && archive::available() && !trash::is_in_trash(path) && !path.is_dir()
     }
 
     /// Whether opening `path` takes it apart instead: an archive no program is set to open,
