@@ -331,7 +331,6 @@ impl FileOps {
         let label = format!("Extracting {}", items(&archives));
         let cancel = Arc::new(AtomicBool::new(false));
         let (tx, rx) = futures::channel::mpsc::unbounded::<Progress>();
-        let home = self.home_trash.clone();
         let work = cx.background_spawn({
             let cancel = cancel.clone();
             async move {
@@ -339,7 +338,7 @@ impl FileOps {
                 let total = sizes.iter().sum();
                 let (mut before, mut made) = (0, Vec::new());
                 for (archive, size) in archives.iter().zip(sizes) {
-                    let result = archive::extract(archive, &home, &fmt::now(), &cancel, &mut |read, _| {
+                    let result = archive::extract(archive, &cancel, &mut |read, _| {
                         let _ = tx.unbounded_send(Progress { done: before + read, total, ..Progress::default() });
                     });
                     match result {
@@ -384,10 +383,8 @@ impl FileOps {
             },
             (Some((archive, u)), _) => format!("Couldn't extract {}: {}", name(archive), u.error),
         };
-        match unfinished.and_then(|(_, u)| u.partial) {
-            Some(Partial::LeftAt(path)) => message.push_str(&format!("; what came out is at {}", path.display())),
-            Some(Partial::Trashed(_)) => message.push_str("; what came out went to the trash"),
-            Some(Partial::Removed(_)) | None => {}
+        if let Some(left) = unfinished.and_then(|(_, u)| u.left) {
+            message.push_str(&format!("; what came out is at {}", left.display()));
         }
         if !placed.is_empty() {
             self.remember(Undo::Extracted(placed.clone()));
