@@ -15,7 +15,7 @@ use crate::{
     clipboard,
 };
 use futures::StreamExt;
-use gpui::{App, AppContext, ClipboardItem, Context, Entity, EventEmitter, Global, SharedString, Task};
+use gpui::{App, AppContext, ClipboardItem, Context, Entity, EntityId, EventEmitter, Global, SharedString, Task};
 use toca_core::{
     archive, fmt,
     ops::{self, Done, Mode, Partial, Progress, Undo},
@@ -107,6 +107,9 @@ pub enum OpsEvent {
     /// Files or folders moved or renamed, each from the first path to the second: a tab inside
     /// a folder that moved follows it.
     Moved(Vec<(PathBuf, PathBuf)>),
+    /// An archive wants a password, which the tab `asker` that asked to take it apart asks
+    /// for; `rest` were picked with it and not reached yet. `wrong` when one was given.
+    Locked { asker: EntityId, archive: PathBuf, rest: Vec<PathBuf>, wrong: bool },
 }
 
 impl EventEmitter<OpsEvent> for FileOps {}
@@ -132,6 +135,14 @@ pub struct FileOps {
     home_trash: Trash,
     /// Says how far a trash or a deletion of several items has got, while it runs.
     _removing: Option<Task<()>>,
+}
+
+/// What an extraction did: each archive taken apart and where it went, the one it stopped at
+/// and why, and those after it that it didn't reach.
+struct Extraction {
+    made: Vec<(PathBuf, PathBuf)>,
+    unfinished: Option<(PathBuf, archive::Unfinished)>,
+    rest: Vec<PathBuf>,
 }
 
 /// The sidebar's entry for the copy or move going on.
@@ -323,37 +334,48 @@ impl FileOps {
     }
 
     /// Takes what each archive holds out beside it, one after the other, as a job the status
-    /// bar follows and Esc stops.
-    pub fn extract(&mut self, archives: Vec<PathBuf>, cx: &mut Context<Self>) {
+    /// bar follows and Esc stops. `passphrase` opens those locked with it; one locked with
+    /// another stops the job there, and the tab `asker` asks for its password.
+    pub fn extract(
+        &mut self,
+        archives: Vec<PathBuf>,
+        passphrase: Option<String>,
+        asker: EntityId,
+        cx: &mut Context<Self>,
+    ) {
         if archives.is_empty() || self.waits_on_job(cx) {
             return;
         }
         let label = format!("Extracting {}", items(&archives));
         let cancel = Arc::new(AtomicBool::new(false));
         let (tx, rx) = futures::channel::mpsc::unbounded::<Progress>();
+        let given = passphrase.is_some();
         let work = cx.background_spawn({
             let cancel = cancel.clone();
             async move {
                 let sizes: Vec<u64> = archives.iter().map(|a| a.metadata().map_or(0, |m| m.len())).collect();
                 let total = sizes.iter().sum();
                 let (mut before, mut made) = (0, Vec::new());
-                for (archive, size) in archives.iter().zip(sizes) {
-                    let result = archive::extract(archive, &cancel, &mut |read, _| {
+                for (at, (archive, size)) in archives.iter().zip(sizes).enumerate() {
+                    let result = archive::extract(archive, passphrase.as_deref(), &cancel, &mut |read, _| {
                         let _ = tx.unbounded_send(Progress { done: before + read, total, ..Progress::default() });
                     });
                     match result {
                         Ok(placed) => made.push((archive.clone(), placed)),
-                        Err(unfinished) => return (made, Some((archive.clone(), unfinished))),
+                        Err(unfinished) => {
+                            let rest = archives[at + 1..].to_vec();
+                            return Extraction { made, unfinished: Some((archive.clone(), unfinished)), rest };
+                        }
                     }
                     before += size;
                 }
-                (made, None)
+                Extraction { made, unfinished: None, rest: Vec::new() }
             }
         });
         let progress = Self::follow(rx, cx);
         let finish = cx.spawn(async move |this, cx| {
-            let (made, unfinished) = work.await;
-            this.update(cx, |this, cx| this.extracted(made, unfinished, cx)).ok();
+            let extraction = work.await;
+            this.update(cx, |this, cx| this.extracted(extraction, asker, given, cx)).ok();
         });
         let work = Work::Extract;
         self.job = Some(Job { work, label, progress: Progress::default(), cancel, _progress: progress, _work: finish });
@@ -362,16 +384,20 @@ impl FileOps {
     }
 
     /// Says how the extraction went, offers Ctrl+Z for what came out, and points the tabs at it.
-    fn extracted(
-        &mut self,
-        made: Vec<(PathBuf, PathBuf)>,
-        unfinished: Option<(PathBuf, archive::Unfinished)>,
-        cx: &mut Context<Self>,
-    ) {
+    /// An archive that wants a password goes back to the tab that asked, to ask for it.
+    fn extracted(&mut self, extraction: Extraction, asker: EntityId, given: bool, cx: &mut Context<Self>) {
         self.job = None;
         activity::end(JOB, cx);
+        let Extraction { made, unfinished, rest } = extraction;
         let placed: Vec<PathBuf> = made.iter().map(|(_, placed)| placed.clone()).collect();
+        if !placed.is_empty() {
+            self.remember(Undo::Extracted(placed.clone()));
+            cx.emit(OpsEvent::Placed(placed));
+        }
+        let locked = unfinished.as_ref().is_some_and(|(_, u)| u.locked);
         let mut message = match (&unfinished, made.as_slice()) {
+            (Some((archive, _)), _) if locked && given => format!("That password didn't open {}", name(archive)),
+            (Some((archive, _)), _) if locked => format!("{} is protected by a password", name(archive)),
             (None, [(archive, placed)]) if name(placed) == ops::split_extension(&name(archive)).0 => {
                 format!("Extracted {}: Ctrl+Z undoes it", name(archive))
             }
@@ -383,15 +409,12 @@ impl FileOps {
             },
             (Some((archive, u)), _) => format!("Couldn't extract {}: {}", name(archive), u.error),
         };
-        if let Some(left) = unfinished.and_then(|(_, u)| u.left) {
+        if let Some(left) = unfinished.as_ref().and_then(|(_, u)| u.left.as_ref()) {
             message.push_str(&format!("; what came out is at {}", left.display()));
         }
-        if !placed.is_empty() {
-            self.remember(Undo::Extracted(placed.clone()));
-        }
         self.tell(message, cx);
-        if !placed.is_empty() {
-            cx.emit(OpsEvent::Placed(placed));
+        if let Some((archive, _)) = unfinished.filter(|_| locked && !self.quit_when_done) {
+            cx.emit(OpsEvent::Locked { asker, archive, rest, wrong: given });
         }
         if self.quit_when_done {
             cx.quit();

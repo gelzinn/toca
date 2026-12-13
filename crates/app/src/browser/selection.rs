@@ -456,6 +456,9 @@ impl Browser {
 
     /// The keyboard and the search field get back what they had before a menu opened.
     pub(super) fn restore_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(prompt) = &self.password {
+            return prompt.input.read(cx).focus_handle(cx).focus(window, cx);
+        }
         let field = match (&self.renaming, &self.search, &self.location_edit) {
             (Some(renaming), _, _) => &renaming.input,
             (None, Some(search), _) => &search.input,

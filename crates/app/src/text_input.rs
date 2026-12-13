@@ -1,4 +1,4 @@
-//! A one-line text field: search, rename, new folder and the path bar.
+//! A one-line text field: search, rename, new folder, the path bar and an archive's password.
 //!
 //! Adapted from the text input in gpui's examples (Apache-2.0). It goes through the platform's
 //! input handler rather than raw key events, so dead keys, compose and input methods work:
@@ -60,7 +60,12 @@ pub struct TextInput {
     last_layout: Option<ShapedLine>,
     last_bounds: Option<Bounds<Pixels>>,
     is_selecting: bool,
+    /// A password: drawn as dots, never copied or cut, and kept from input methods.
+    secret: bool,
 }
+
+/// What a secret field draws for each character.
+const DOT: &str = "•";
 
 impl EventEmitter<InputEvent> for TextInput {}
 
@@ -76,6 +81,37 @@ impl TextInput {
             last_layout: None,
             last_bounds: None,
             is_selecting: false,
+            secret: false,
+        }
+    }
+
+    /// Makes this a field for a password.
+    pub fn secret(mut self) -> Self {
+        self.secret = true;
+        self
+    }
+
+    /// What the field draws: the text, or a dot for each of its characters.
+    fn shown(&self) -> String {
+        match self.secret {
+            true => DOT.repeat(self.content.chars().count()),
+            false => self.content.clone(),
+        }
+    }
+
+    /// Where `offset` into the text falls in what's drawn.
+    fn to_shown(&self, offset: usize) -> usize {
+        match self.secret {
+            true => self.content[..offset].chars().count() * DOT.len(),
+            false => offset,
+        }
+    }
+
+    /// Where `index` into what's drawn falls in the text.
+    fn from_shown(&self, index: usize) -> usize {
+        match self.secret {
+            true => self.content.char_indices().nth(index / DOT.len()).map_or(self.content.len(), |(at, _)| at),
+            false => index,
         }
     }
 
@@ -192,11 +228,17 @@ impl TextInput {
     /// Where the word before `offset` starts, skipping the dots, dashes and spaces between
     /// words, as Ctrl and an arrow move in other text fields: `foto-praia|` to `foto-|praia`.
     fn word_start_before(&self, offset: usize) -> usize {
+        if self.secret {
+            return 0;
+        }
         word_start_before(&self.content, offset)
     }
 
     /// Where the word after `offset` ends: `|foto-praia` to `foto|-praia`.
     fn word_end_after(&self, offset: usize) -> usize {
+        if self.secret {
+            return self.content.len();
+        }
         word_end_after(&self.content, offset)
     }
 
@@ -237,13 +279,13 @@ impl TextInput {
     }
 
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.selected_range.is_empty() {
+        if !self.selected_range.is_empty() && !self.secret {
             cx.write_to_clipboard(ClipboardItem::new_string(self.content[self.selected_range.clone()].to_string()));
         }
     }
 
     fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.selected_range.is_empty() {
+        if !self.selected_range.is_empty() && !self.secret {
             cx.write_to_clipboard(ClipboardItem::new_string(self.content[self.selected_range.clone()].to_string()));
             self.replace_text_in_range(None, "", window, cx)
         }
@@ -273,7 +315,7 @@ impl TextInput {
         if position.y > bounds.bottom() {
             return self.content.len();
         }
-        line.closest_index_for_x(position.x - bounds.left())
+        self.from_shown(line.closest_index_for_x(position.x - bounds.left()))
     }
 
     fn select_to(&mut self, offset: usize, window: &Window, cx: &mut Context<Self>) {
@@ -344,6 +386,9 @@ impl EntityInputHandler for TextInput {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<String> {
+        if self.secret {
+            return None;
+        }
         let range = self.range_from_utf16(&range_utf16);
         actual_range.replace(self.range_to_utf16(&range));
         Some(self.content[range].to_string())
@@ -520,8 +565,11 @@ impl Element for TextElement {
         let (display_text, text_color): (SharedString, _) = if input.content.is_empty() {
             (input.placeholder.clone(), theme.muted)
         } else {
-            (input.content.clone().into(), style.color)
+            (input.shown().into(), style.color)
         };
+        let marked_range = input.marked_range.as_ref().map(|r| input.to_shown(r.start)..input.to_shown(r.end));
+        let selected_range = input.to_shown(selected_range.start)..input.to_shown(selected_range.end);
+        let cursor = input.to_shown(cursor);
         let run = TextRun {
             len: display_text.len(),
             font: style.font(),
@@ -530,7 +578,7 @@ impl Element for TextElement {
             underline: None,
             strikethrough: None,
         };
-        let runs = match input.marked_range.as_ref() {
+        let runs = match marked_range.as_ref() {
             Some(marked) => vec![
                 TextRun { len: marked.start, ..run.clone() },
                 TextRun {

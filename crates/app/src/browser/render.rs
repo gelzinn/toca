@@ -314,6 +314,7 @@ impl Render for Browser {
             .child(self.render_status(cx))
             .children(self.render_menu())
             .children(self.render_question(cx))
+            .children(self.render_password(cx))
             .children(self.render_properties(cx))
     }
 }

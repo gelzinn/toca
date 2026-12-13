@@ -18,6 +18,12 @@ impl Browser {
     }
 
     pub(super) fn on_ops_event(&mut self, event: &OpsEvent, cx: &mut Context<Self>) {
+        if let OpsEvent::Locked { asker, archive, rest, wrong } = event {
+            if *asker == cx.entity_id() {
+                self.ask_password(archive.clone(), rest.clone(), *wrong, cx);
+            }
+            return;
+        }
         if self.computer.is_some() {
             return;
         }
@@ -37,7 +43,7 @@ impl Browser {
                     self.load(self.dir.clone(), Focus::Name(name.to_string_lossy().into_owned()), cx);
                 }
             }
-            OpsEvent::Placed(_) | OpsEvent::Changed => {
+            OpsEvent::Placed(_) | OpsEvent::Changed | OpsEvent::Locked { .. } => {
                 if self.search.is_some() {
                     self.run_search(cx);
                 }
@@ -198,7 +204,8 @@ impl Browser {
         if !self.may_change_files(cx) || archives.iter().any(|archive| !self.can_change(archive, cx)) {
             return;
         }
-        self.ops.update(cx, |ops, cx| ops.extract(archives, cx));
+        let asker = cx.entity_id();
+        self.ops.update(cx, |ops, cx| ops.extract(archives, None, asker, cx));
     }
 
     pub(super) fn report(&mut self, result: std::io::Result<()>, what: &str, cx: &mut Context<Self>) {
