@@ -42,14 +42,31 @@ the chooser.
 
 ## Releasing
 
-The version is the workspace's, in the root `Cargo.toml`. From a clean tree at the commit to
-release, tag it and pack it:
+The version is the workspace's, in the root `Cargo.toml`. Tag the commit to release and write
+its notes; GitHub builds the archive:
 
 ```sh
 git tag v0.2.0 && git push origin v0.2.0
-scripts/package
-gh release create v0.2.0 --title v0.2.0 --notes-file notes.md target/package/toca-v0.2.0-linux-x86_64.tar.gz*
+gh release create v0.2.0 --title v0.2.0 --notes-file notes.md
 ```
+
+The tag starts `.github/workflows/release.yml`. It checks that the tag names the version in
+`Cargo.toml`, runs `scripts/package` on Ubuntu 24.04, checks that the archive's `toca` runs,
+and attaches the archive and its `.sha256` to the release, in about ten minutes. It builds on
+Ubuntu rather than Arch because a binary needs at least the glibc it was built against, and
+Ubuntu's is older, so the archive runs on more distributions. The run's summary says which
+glibc it needs.
+
+If the workflow gets there before the release does, it leaves a draft with the archive and no
+notes. Publish that one with its notes instead of creating it:
+
+```sh
+gh release edit v0.2.0 --notes-file notes.md --draft=false
+```
+
+A pull request that changes the workflow, `scripts/package`, `scripts/install`, `share/`,
+`vendor/` or the Cargo files builds the archive too, without publishing it: it's in the run's
+artifacts.
 
 A release is titled by its tag alone. Its notes open with `# toca 0.2.0` and list what changed
 since the last one, a line each, told as what you can do now: "Browse…", "See…", "Keep…".
@@ -59,7 +76,7 @@ Each line ends with the commits it came from and who made them, as `(1bc68db, ec
 `scripts/package` makes `target/package/toca-v<version>-linux-<arch>.tar.gz` and its `.sha256`:
 the binary, its launcher entry, icon and portal file, `install`, the README and the license.
 Its files are in order, owned by no one and dated by the commit, so packing the same build
-again gives the same archive.
+again gives the same archive. Run it yourself to try an archive before a release.
 
 ## Conventions
 
