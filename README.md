@@ -67,6 +67,8 @@ again to update.
 - **Fonts.** toca draws in Omarchy's font, whose Nerd Font glyphs are its icons. Outside
   Omarchy it needs JetBrainsMono Nerd Font installed.
 - **rclone**, for cloud accounts. Without it, a click in Settings installs it.
+- **bsdtar**, from libarchive, takes archives apart; on Arch it comes with pacman. Without it,
+  archives open only in a program set for them.
 - **LibreOffice**, if it's there, draws the first page of an Office document in the preview
   pane.
 
@@ -216,6 +218,10 @@ the sidebar and in Computer, with its service's mark.
   parent-folder button. They move there, or are copied with Ctrl held as they're let go, and
   Ctrl+Z puts them back. Dragged out of the window, they go to other programs: a browser, a
   chat, another file manager.
+- **Archives.** Extract Here, in the menu of a zip, a tar in any compression, a 7z or a rar,
+  takes out what it holds beside it: the one folder or file inside under its own name, or a
+  folder named after the archive holding all of it. Opening an archive no program is set to
+  open does the same. Esc stops it, and nothing half taken out stays behind.
 - **What's going on, beside the gear.** Copies and moves, downloads, folders kept in a cloud
   account being sent, and deletions each get a row at the foot of the sidebar that fills up
   from 0 to 100% as it goes, with the time left, where there's a count to go by. The latest
@@ -226,7 +232,7 @@ the sidebar and in Computer, with its service's mark.
     Shift+Delete, deletes for good after asking; Shift+Delete in the trash is the answer
     already.
   - A copy never replaces a file, and a stopped copy leaves nothing half-written behind.
-  - Ctrl+Z takes back a trash, rename, new folder, copy or move.
+  - Ctrl+Z takes back a trash, rename, new folder, copy, move or extraction.
 - **Copies other programs paste.** Ctrl+C and Ctrl+X put the files themselves on the
   clipboard: another file manager pastes them, a browser or a chat attaches them, and a picture
   on its own pastes as the picture. Ctrl+Shift+C copies the paths as text.
