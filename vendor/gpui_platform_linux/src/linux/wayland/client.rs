@@ -84,6 +84,7 @@ use xkbcommon::xkb::{self, KEYMAP_COMPILE_NO_FLAGS, Keycode};
 
 use super::{
     display::{WaylandDisplay, refresh_interval_from_millihertz},
+    drag_icon::IconSurface,
     window::{ImeInput, WaylandWindowStatePtr},
 };
 
@@ -523,12 +524,16 @@ pub(crate) struct ExternalDrag {
     source: wl_data_source::WlDataSource,
     bytes: Vec<u8>,
     window: WaylandWindowStatePtr,
+    icon: Option<IconSurface>,
 }
 
 impl ExternalDrag {
     /// Lets the drag go, and gives the window it started from, to be told.
     fn end(self) -> WaylandWindowStatePtr {
         self.source.destroy();
+        if let Some(icon) = self.icon {
+            icon.destroy();
+        }
         self.window
     }
 }
@@ -684,6 +689,8 @@ impl WaylandClientStatePtr {
         surface: &wl_surface::WlSurface,
         payload: &ExternalDragPayload,
     ) -> bool {
+        // Taken first, so a picture set for a drag that doesn't start isn't shown by the next.
+        let icon = super::drag_icon::take();
         let client = self.get_client();
         let mut state = client.borrow_mut();
 
@@ -709,7 +716,19 @@ impl WaylandClientStatePtr {
             data_device_manager.create_data_source(&state.globals.qh, DataSourceKind::Drag);
         source.offer(FILE_LIST_MIME_TYPE.to_string());
         source.set_actions(DndAction::Copy | DndAction::Move);
-        data_device.start_drag(Some(&source), surface, None, serial.as_raw());
+        let globals = &state.globals;
+        let icon = icon.and_then(|icon| {
+            IconSurface::new(icon, &globals.compositor, &globals.shm, &globals.qh)
+        });
+        data_device.start_drag(
+            Some(&source),
+            surface,
+            icon.as_ref().map(IconSurface::surface),
+            serial.as_raw(),
+        );
+        if let Some(icon) = &icon {
+            icon.show();
+        }
 
         // A drag the compositor never said had ended is over now that another begins. GPUI
         // takes the new one in its place, so its window needn't be told.
@@ -720,6 +739,7 @@ impl WaylandClientStatePtr {
             source,
             bytes: uri_list.into_bytes(),
             window,
+            icon,
         });
         true
     }

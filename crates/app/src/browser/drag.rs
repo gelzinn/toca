@@ -6,12 +6,16 @@
 use gpui::{ExternalDragPayload, FileDragPaths};
 
 use super::*;
+use crate::drag_icon;
 
 /// What a drag from the list carries: the entry it started on, and with it the rest of the
-/// selection when the entry is part of it, which is read where it's dropped.
+/// selection when the entry is part of it, which is read where it's dropped; and the icon and
+/// name its chip shows.
 pub struct FileDrag {
     path: PathBuf,
     with_selection: bool,
+    glyph: &'static str,
+    label: SharedString,
 }
 
 /// What follows the pointer: the entry's name, or how many there are.
@@ -70,12 +74,12 @@ impl Browser {
         } else {
             (icons::entry(entry, theme).0, entry.name.clone().into())
         };
-        let drag = FileDrag { path: entry.path.clone(), with_selection };
+        let drag = FileDrag { path: entry.path.clone(), with_selection, glyph, label };
         let started = cx.entity().downgrade();
         let item = item
-            .on_drag(drag, move |_, pointer, _, cx| {
+            .on_drag(drag, move |drag, pointer, _, cx| {
                 started.update(cx, |this, _| this.drag_started()).ok();
-                cx.new(|_| DragChip::new(glyph, label.clone(), pointer))
+                cx.new(|_| DragChip::new(drag.glyph, drag.label.clone(), pointer))
             })
             .external_drag_payload(self.handed_out(cx));
         if entry.is_dir() { self.drop_target(item, entry.path.clone(), theme, cx) } else { item }
@@ -90,11 +94,10 @@ impl Browser {
         glyph: &'static str,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
-        let label: SharedString = entry.name.clone().into();
+        let drag =
+            FileDrag { path: entry.path.clone(), with_selection: false, glyph, label: entry.name.clone().into() };
         picture
-            .on_drag(FileDrag { path: entry.path.clone(), with_selection: false }, move |_, pointer, _, cx| {
-                cx.new(|_| DragChip::new(glyph, label.clone(), pointer))
-            })
+            .on_drag(drag, |drag, pointer, _, cx| cx.new(|_| DragChip::new(drag.glyph, drag.label.clone(), pointer)))
             .external_drag_payload(self.handed_out(cx))
     }
 
@@ -142,16 +145,19 @@ impl Browser {
                     this.crumb_press = Some((pressed.clone(), event.position, false));
                 }),
             )
-            .on_drag(FileDrag { path: path.clone(), with_selection: false }, move |_, pointer, _, cx| {
-                started
-                    .update(cx, |this, _| {
-                        if let Some((_, _, dragged)) = this.crumb_press.as_mut() {
-                            *dragged = true;
-                        }
-                    })
-                    .ok();
-                cx.new(|_| DragChip::new(icons::FOLDER, label.clone(), pointer))
-            })
+            .on_drag(
+                FileDrag { path: path.clone(), with_selection: false, glyph: icons::FOLDER, label },
+                move |drag, pointer, _, cx| {
+                    started
+                        .update(cx, |this, _| {
+                            if let Some((_, _, dragged)) = this.crumb_press.as_mut() {
+                                *dragged = true;
+                            }
+                        })
+                        .ok();
+                    cx.new(|_| DragChip::new(drag.glyph, drag.label.clone(), pointer))
+                },
+            )
             .external_drag_payload(self.handed_out(cx))
             .on_mouse_up(
                 MouseButton::Left,
@@ -184,12 +190,13 @@ impl Browser {
     /// list of their paths, which a browser uploads, an editor opens, another file manager
     /// copies. The files stay where they are; the app they go to does what it does with them.
     /// The button is let go over that app, so the list forgets the press it began with here.
+    /// Its chip goes along beside the pointer.
     fn handed_out(
         &self,
         cx: &Context<Self>,
     ) -> impl Fn(&FileDrag, &mut Window, &mut App) -> Option<ExternalDragPayload> + 'static {
         let browser = cx.entity().downgrade();
-        move |drag, _, cx| {
+        move |drag, window, cx| {
             let paths = browser
                 .update(cx, |this, _| {
                     this.band = None;
@@ -201,6 +208,7 @@ impl Browser {
                 let dir = path.is_dir();
                 (path, dir)
             });
+            drag_icon::hand_over(drag.glyph, &drag.label, window, cx);
             Some(ExternalDragPayload::Files(FileDragPaths::new(files)))
         }
     }
