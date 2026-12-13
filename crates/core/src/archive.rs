@@ -107,6 +107,10 @@ fn run(
         command.arg("bsdtar");
     }
     command.arg("-x").arg("-f").arg(&opened).arg("-C").arg(into);
+    // Names in archives are UTF-8 nearly always. Under a locale that isn't, as toca gets when
+    // started with a bare environment, bsdtar skips every name with an accent and fails the
+    // whole archive. C.UTF-8 also keeps its messages in the English `complaint` reads.
+    command.env("LC_ALL", "C.UTF-8");
     let mut child = command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn()?;
     // What it says is read as it goes, so a long complaint never fills the pipe and stalls it.
     let mut stderr = child.stderr.take().expect("stderr is piped");
@@ -268,8 +272,9 @@ mod tests {
         fs::create_dir_all(src.join("docs")).unwrap();
         fs::write(src.join("readme.txt"), "hello").unwrap();
         fs::write(src.join("docs/guia.md"), "olá").unwrap();
+        fs::write(src.join("relatório de ação.txt"), "acentos").unwrap();
         let archive = root.path().join("export.zip");
-        pack(&archive, &src, &["readme.txt", "docs"], &[]);
+        pack(&archive, &src, &["readme.txt", "docs", "relatório de ação.txt"], &[]);
         let trash = Trash::at(&root.path().join("Trash"));
         let mut heard = Vec::new();
         let placed =
@@ -277,6 +282,7 @@ mod tests {
         assert_eq!(placed, root.path().join("export"));
         assert_eq!(fs::read_to_string(placed.join("readme.txt")).unwrap(), "hello");
         assert_eq!(fs::read_to_string(placed.join("docs/guia.md")).unwrap(), "olá");
+        assert_eq!(fs::read_to_string(placed.join("relatório de ação.txt")).unwrap(), "acentos");
         assert_eq!(names(root.path()), ["export", "export.zip", "src"], "no hidden work folder is left");
         let size = fs::metadata(&archive).unwrap().len();
         assert_eq!(heard.last(), Some(&(size, size)));
