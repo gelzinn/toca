@@ -246,6 +246,7 @@ impl Browser {
             facts.push(("Folder", folder.display().to_string()));
         }
         let actions = (self.in_cloud && !entry.is_dir()).then(|| self.cloud_actions(&entry, &theme, cx));
+        let visual = self.draggable_preview(visual.id("preview-picture"), &entry, glyph, cx);
         pane.child(visual)
             .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(entry.name.clone()))
             .child(div().flex().flex_col().gap_1p5().text_size(px(12.)).children(facts.into_iter().map(

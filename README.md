@@ -219,7 +219,7 @@ the sidebar and in Computer, with its service's mark.
 - **Drag and drop.** Files drag onto a folder in the list, a step of the address bar or the
   parent-folder button. They move there, or are copied with Ctrl held as they're let go, and
   Ctrl+Z puts them back. Dragged out of the window, they go to other programs: a browser, a
-  chat, another file manager.
+  chat, another file manager. The preview's picture drags the file it shows, as its row does.
 - **Archives.** Extract Here, in the menu of a zip, a tar in any compression, a 7z or a rar,
   takes out what it holds beside it: the one folder or file inside under its own name, or a
   folder named after the archive holding all of it. Opening an archive no program is set to

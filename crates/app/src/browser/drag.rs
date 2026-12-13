@@ -1,6 +1,7 @@
-//! Files dragged by their row or tile onto a folder, in the list or the address bar, to move
-//! them there, onto the sidebar's Bookmarks, or out of the window into another app. Dragged
-//! from the list's empty space, the mouse draws a box that selects instead.
+//! Files dragged by their row, their tile or their preview onto a folder, in the list or the
+//! address bar, to move them there, onto the sidebar's Bookmarks, or out of the window into
+//! another app. Dragged from the list's empty space, the mouse draws a box that selects
+//! instead.
 
 use gpui::{ExternalDragPayload, FileDragPaths};
 
@@ -78,6 +79,23 @@ impl Browser {
             })
             .external_drag_payload(self.handed_out(cx));
         if entry.is_dir() { self.drop_target(item, entry.path.clone(), theme, cx) } else { item }
+    }
+
+    /// Makes `picture`, the preview's of `entry`, drag the file as its row does: onto a folder,
+    /// or out of the window into another app.
+    pub(super) fn draggable_preview(
+        &self,
+        picture: Stateful<Div>,
+        entry: &Entry,
+        glyph: &'static str,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let label: SharedString = entry.name.clone().into();
+        picture
+            .on_drag(FileDrag { path: entry.path.clone(), with_selection: false }, move |_, pointer, _, cx| {
+                cx.new(|_| DragChip::new(glyph, label.clone(), pointer))
+            })
+            .external_drag_payload(self.handed_out(cx))
     }
 
     /// Makes `target` take files dragged from the list into `dir`, outlined while they're over
