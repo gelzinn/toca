@@ -59,8 +59,9 @@ pub struct Unfinished {
 ///
 /// It all comes out first into a hidden folder beside the archive, so nothing half made shows
 /// under its final name. When it fails or is stopped, what had come out goes to the trash.
-/// bsdtar refuses entries that would land outside that folder, by an absolute path, a ".." or
-/// a link on the way. `progress` hears how much of the archive has been read, of its size.
+/// Nothing lands outside that folder: bsdtar drops the leading "/" of an absolute path, and
+/// refuses an entry with a ".." or one that would be written through a link it made.
+/// `progress` hears how much of the archive has been read, of its size.
 pub fn extract(
     archive: &Path,
     home_trash: &Trash,
@@ -343,6 +344,57 @@ mod tests {
         assert!(unfinished.error.to_string().contains(".."), "{}", unfinished.error);
         assert!(!root.path().join("escape.txt").exists());
         assert_eq!(names(&target), ["evil.tar"], "nothing is left beside the archive");
+    }
+
+    #[test]
+    fn an_absolute_path_comes_out_inside_the_folder() {
+        if !bsdtar_here() {
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let victim = root.path().join("victim.txt");
+        fs::write(&victim, "from the archive").unwrap();
+        let archive = root.path().join("box/abs.tar");
+        fs::create_dir(root.path().join("box")).unwrap();
+        // -P keeps the leading "/", as a hostile archive would have it.
+        pack(&archive, Path::new("/"), &[victim.to_str().unwrap()], &["-P"]);
+        fs::write(&victim, "mine").unwrap();
+        let placed = extract_here(&archive, &Trash::at(&root.path().join("Trash"))).unwrap();
+        assert_eq!(fs::read_to_string(&victim).unwrap(), "mine", "the file at the absolute path is untouched");
+        assert!(placed.starts_with(root.path().join("box")));
+        let inside = root.path().join("box").join(victim.strip_prefix("/").unwrap());
+        assert_eq!(fs::read_to_string(inside).unwrap(), "from the archive");
+    }
+
+    #[test]
+    fn nothing_is_written_through_a_link_the_archive_makes() {
+        if !bsdtar_here() {
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let outside = root.path().join("outside");
+        let (first, second) = (root.path().join("first"), root.path().join("second/link"));
+        for dir in [&outside, &first, &second] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        std::os::unix::fs::symlink(&outside, first.join("link")).unwrap();
+        fs::write(second.join("evil.txt"), "gotcha").unwrap();
+        let archive = root.path().join("box/links.tar");
+        fs::create_dir(root.path().join("box")).unwrap();
+        // The link first, then a file under its name, appended as a hostile archive would.
+        pack(&archive, &first, &["link"], &[]);
+        let appended = Command::new("bsdtar")
+            .arg("-rf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(root.path().join("second"))
+            .arg("link/evil.txt")
+            .status()
+            .unwrap();
+        assert!(appended.success());
+        assert!(extract_here(&archive, &Trash::at(&root.path().join("Trash"))).is_err());
+        assert_eq!(names(&outside), Vec::<String>::new(), "nothing went through the link");
+        assert_eq!(names(&root.path().join("box")), ["links.tar"]);
     }
 
     #[test]
