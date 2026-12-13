@@ -182,6 +182,7 @@ mod tests {
             kind: "drive".into(),
             scope: None,
             drive_type: None,
+            provider: None,
             keeps_deleted: true,
             shared_drive: false,
         }
