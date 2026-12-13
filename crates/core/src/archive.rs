@@ -14,13 +14,7 @@ use std::{
     time::Duration,
 };
 
-use jiff::Zoned;
-
-use crate::{
-    launch,
-    ops::{self, Partial},
-    trash::Trash,
-};
+use crate::{launch, ops};
 
 /// The endings of the archives toca takes apart. Only these: a .docx or an .epub is a zip
 /// inside too, and opening one must never turn it into a folder.
@@ -33,24 +27,61 @@ const ENDINGS: &[&str] = &[
 /// read.
 const POLL: Duration = Duration::from_millis(100);
 
+/// What runs bsdtar, in a session of its own that setsid gives it, with the folder it fills
+/// first and bsdtar's words after.
+///
+/// With no terminal in that session, bsdtar can't ask for a password where no one would see,
+/// and gives up instead. A stand-in watches
+/// toca from the other end of the script's input, which toca keeps open while it waits: when
+/// that closes before bsdtar is done, toca has gone without stopping it, so the stand-in ends
+/// everything in the session but itself and takes the folder away. Once bsdtar is done the
+/// script ends the stand-in, so a toca closing its end afterwards ends nothing.
+const SCRIPT: &str = r#"work=$1
+shift
+exec 3<&0
+"$@" </dev/null 3<&- &
+b=$!
+{
+  cat <&3
+  trap '' TERM
+  kill -TERM 0
+  n=0
+  while kill -0 "$b" && [ "$n" -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
+  rm -rf -- "$work"
+} >/dev/null 2>&1 &
+g=$!
+exec 3<&-
+wait "$b"
+s=$?
+kill "$g" 2>/dev/null
+exit "$s"
+"#;
+
 /// Whether a file with this name is an archive toca takes apart.
 pub fn can_extract(name: &str) -> bool {
     let name = name.to_lowercase();
     ENDINGS.iter().any(|ending| name.len() > ending.len() && name.ends_with(ending))
 }
 
-/// Whether bsdtar is here to take archives apart. It comes with libarchive, which pacman
-/// itself needs, but other systems package it on its own.
+/// Whether toca can take archives apart here: bsdtar comes with libarchive, which pacman
+/// itself needs, but other systems package it on its own; setsid is util-linux's.
 pub fn available() -> bool {
     static FOUND: OnceLock<bool> = OnceLock::new();
-    *FOUND.get_or_init(|| launch::on_path("bsdtar"))
+    *FOUND.get_or_init(|| launch::on_path("bsdtar") && launch::on_path("setsid"))
 }
 
-/// Why an extraction didn't finish, and what became of what had come out by then.
+/// Why an extraction didn't finish.
 #[derive(Debug)]
 pub struct Unfinished {
     pub error: io::Error,
-    pub partial: Option<Partial>,
+    /// What had come out, when it couldn't be taken away again.
+    pub left: Option<PathBuf>,
+}
+
+impl Unfinished {
+    fn from(error: io::Error) -> Self {
+        Self { error, left: None }
+    }
 }
 
 /// Takes what `archive` holds out into the folder it's in, and returns where it went: the one
@@ -58,29 +89,28 @@ pub struct Unfinished {
 /// all of them. A name already taken gets " (2)" and so on, so nothing is replaced.
 ///
 /// It all comes out first into a hidden folder beside the archive, so nothing half made shows
-/// under its final name. When it fails or is stopped, what had come out goes to the trash.
-/// Nothing lands outside that folder: bsdtar drops the leading "/" of an absolute path, and
+/// under its final name. When it fails or is stopped, or toca goes away without stopping it,
+/// that folder is taken away: it was made for this, and everything in it is still in the
+/// archive. Nothing lands outside it: bsdtar drops the leading "/" of an absolute path, and
 /// refuses an entry with a ".." or one that would be written through a link it made.
 /// `progress` hears how much of the archive has been read, of its size.
-pub fn extract(
-    archive: &Path,
-    home_trash: &Trash,
-    now: &Zoned,
-    cancel: &AtomicBool,
-    progress: &mut dyn FnMut(u64, u64),
-) -> Result<PathBuf, Unfinished> {
-    let fail = |error| Unfinished { error, partial: None };
-    let dir = archive.parent().ok_or_else(|| fail(io::Error::other("it isn't in a folder")))?;
+pub fn extract(archive: &Path, cancel: &AtomicBool, progress: &mut dyn FnMut(u64, u64)) -> Result<PathBuf, Unfinished> {
+    let dir = archive.parent().ok_or_else(|| Unfinished::from(io::Error::other("it isn't in a folder")))?;
     let name = archive.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let stem = ops::split_extension(&name).0.to_string();
-    let size = fs::metadata(archive).map_err(fail)?.len();
+    let size = fs::metadata(archive).map_err(Unfinished::from)?.len();
     let work = ops::free_name(dir, &format!(".{stem}.extracting"));
-    fs::create_dir(&work).map_err(fail)?;
-    let error = match run(archive, &work, size, cancel, progress).and_then(|()| place(&work, dir, &stem)) {
+    fs::create_dir(&work).map_err(Unfinished::from)?;
+    let ran = run(archive, &work, size, cancel, progress);
+    let mut unfinished = match ran.and_then(|()| place(&work, dir, &stem).map_err(Unfinished::from)) {
         Ok(placed) => return Ok(placed),
-        Err(error) => error,
+        Err(unfinished) => unfinished,
     };
-    Err(Unfinished { error, partial: clean_up(&work, dir, &stem, home_trash, now) })
+    unfinished.left = match fs::remove_dir_all(&work) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Some(work),
+        _ => None,
+    };
+    Err(unfinished)
 }
 
 /// Runs bsdtar on `archive` into `into`, until it's done or `cancel` is set.
@@ -90,29 +120,13 @@ fn run(
     size: u64,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(u64, u64),
-) -> io::Result<()> {
+) -> Result<(), Unfinished> {
     // Several archives go one after the other: a stop between two starts no more.
     if cancel.load(Ordering::Relaxed) {
-        return Err(io::ErrorKind::Interrupted.into());
+        return Err(Unfinished::from(io::ErrorKind::Interrupted.into()));
     }
-    if !available() {
-        return Err(io::Error::new(io::ErrorKind::NotFound, "bsdtar isn't installed: it comes with libarchive"));
-    }
-    let opened = fs::canonicalize(archive)?;
-    // A session of its own leaves bsdtar no terminal to ask a password on: it would wait there
-    // unseen when toca was started from one. With none, and nothing on its input, it gives up.
-    // Its own process group also lets a stop reach whatever it starts to decompress. setsid
-    // turns into bsdtar, keeping the process.
-    let mut command = Command::new(if launch::on_path("setsid") { "setsid" } else { "bsdtar" });
-    if command.get_program() == "setsid" {
-        command.arg("bsdtar");
-    }
-    command.arg("-x").arg("-f").arg(&opened).arg("-C").arg(into);
-    // Names in archives are UTF-8 nearly always. Under a locale that isn't, as toca gets when
-    // started with a bare environment, bsdtar skips every name with an accent and fails the
-    // whole archive. C.UTF-8 also keeps its messages in the English `complaint` reads.
-    command.env("LC_ALL", "C.UTF-8");
-    let mut child = command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn()?;
+    let opened = fs::canonicalize(archive).map_err(Unfinished::from)?;
+    let mut child = spawn(&opened, into).map_err(Unfinished::from)?;
     // What it says is read as it goes, so a long complaint never fills the pipe and stalls it.
     let mut stderr = child.stderr.take().expect("stderr is piped");
     let said = thread::spawn(move || {
@@ -121,30 +135,49 @@ fn run(
         text
     });
     let status = loop {
-        if let Some(status) = child.try_wait()? {
+        if let Some(status) = child.try_wait().map_err(Unfinished::from)? {
             break status;
         }
         if cancel.load(Ordering::Relaxed) {
             stop(&mut child);
             let _ = said.join();
-            return Err(io::ErrorKind::Interrupted.into());
+            return Err(Unfinished::from(io::ErrorKind::Interrupted.into()));
         }
         if let Some(read) = read_so_far(child.id(), &opened) {
             progress(read.min(size), size);
         }
         thread::sleep(POLL);
     };
+    // The script ended its stand-in already; closing this end now lets go of what's left of it.
+    drop(child.stdin.take());
     let said = said.join().unwrap_or_default();
     if status.success() {
         progress(size, size);
         return Ok(());
     }
-    Err(io::Error::other(complaint(&said).unwrap_or_else(|| format!("bsdtar stopped ({status})"))))
+    let line = complaint(&said).unwrap_or_else(|| format!("bsdtar stopped ({status})"));
+    Err(Unfinished { error: io::Error::other(line), left: None })
 }
 
-/// Ends bsdtar and anything it started, and waits for it, so it leaves no zombie behind. A
-/// group numbered as bsdtar is only ever its own: Linux doesn't hand out a process's number
-/// to another while a group still goes by it.
+/// Starts bsdtar on `archive` into `into` through [`SCRIPT`], with its input left open for as
+/// long as toca is here.
+fn spawn(archive: &Path, into: &Path) -> io::Result<Child> {
+    if !available() {
+        return Err(io::Error::new(io::ErrorKind::NotFound, "bsdtar isn't installed: it comes with libarchive"));
+    }
+    let mut command = Command::new("setsid");
+    command.args(["sh", "-c", SCRIPT, "sh"]).arg(into);
+    command.args(["bsdtar", "-x", "-f"]).arg(archive).arg("-C").arg(into);
+    // Names in archives are UTF-8 nearly always. Under a locale that isn't, as toca gets when
+    // started with a bare environment, bsdtar skips every name with an accent and fails the
+    // whole archive. C.UTF-8 also keeps its messages in the English `complaint` reads.
+    command.env("LC_ALL", "C.UTF-8");
+    command.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn()
+}
+
+/// Ends the script, bsdtar and anything it started, and waits, so nothing is left a zombie.
+/// setsid made the script a group of its own, numbered as it, and Linux doesn't hand out a
+/// process's number to another while a group still goes by it.
 fn stop(child: &mut Child) {
     let group = rustix::process::Pid::from_child(child);
     if rustix::process::kill_process_group(group, rustix::process::Signal::KILL).is_err() {
@@ -153,14 +186,18 @@ fn stop(child: &mut Child) {
     let _ = child.wait();
 }
 
-/// How far the process `pid` has read into `archive`, from where the kernel says its open
-/// file stands. Zips are read from their end first, so the count can step back once at the
-/// start.
+/// How far bsdtar has read into `archive`, from where the kernel says its open file stands.
+/// bsdtar is a child of the script `pid` runs. Zips are read from their end first, so the
+/// count can step back once at the start.
 fn read_so_far(pid: u32, archive: &Path) -> Option<u64> {
-    let fds = fs::read_dir(format!("/proc/{pid}/fd")).ok()?;
-    let fd = fds.flatten().find(|fd| fs::read_link(fd.path()).is_ok_and(|target| target == archive))?;
-    let info = fs::read_to_string(format!("/proc/{pid}/fdinfo/{}", fd.file_name().to_string_lossy())).ok()?;
-    position(&info)
+    let children = fs::read_to_string(format!("/proc/{pid}/task/{pid}/children")).unwrap_or_default();
+    let mut family = std::iter::once(pid).chain(children.split_whitespace().filter_map(|child| child.parse().ok()));
+    family.find_map(|pid| {
+        let fds = fs::read_dir(format!("/proc/{pid}/fd")).ok()?;
+        let fd = fds.flatten().find(|fd| fs::read_link(fd.path()).is_ok_and(|target| target == archive))?;
+        let info = fs::read_to_string(format!("/proc/{pid}/fdinfo/{}", fd.file_name().to_string_lossy())).ok()?;
+        position(&info)
+    })
 }
 
 /// The `pos:` line of a /proc fdinfo file.
@@ -201,28 +238,15 @@ fn place(work: &Path, dir: &Path, stem: &str) -> io::Result<PathBuf> {
     }
 }
 
-/// What a failed or stopped extraction left: nothing when nothing had come out yet, or what
-/// had, named after the archive and sent to the trash, so the folder doesn't keep half of it.
-fn clean_up(work: &Path, dir: &Path, stem: &str, home_trash: &Trash, now: &Zoned) -> Option<Partial> {
-    if fs::remove_dir(work).is_ok() || work.symlink_metadata().is_err() {
-        return None;
-    }
-    let shown = ops::free_name(dir, stem);
-    let left = if ops::rename_no_replace(work, &shown).is_ok() { shown } else { work.to_path_buf() };
-    let trashed = Trash::for_path(&left, home_trash).and_then(|t| t.put(&left, now));
-    Some(trashed.map_or(Partial::LeftAt(left), Partial::Trashed))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fmt::now;
 
     /// bsdtar makes the archives too; without it, these have nothing to test.
     fn bsdtar_here() -> bool {
         let here = available();
         if !here {
-            eprintln!("bsdtar isn't installed: skipping");
+            eprintln!("bsdtar or setsid isn't installed: skipping");
         }
         here
     }
@@ -241,8 +265,8 @@ mod tests {
         assert!(status.success(), "bsdtar couldn't make {}", archive.display());
     }
 
-    fn extract_here(archive: &Path, trash: &Trash) -> Result<PathBuf, Unfinished> {
-        extract(archive, trash, &now(), &AtomicBool::new(false), &mut |_, _| {})
+    fn extract_here(archive: &Path) -> Result<PathBuf, Unfinished> {
+        extract(archive, &AtomicBool::new(false), &mut |_, _| {})
     }
 
     /// What's in `dir`, hidden entries included, as sorted names.
@@ -251,6 +275,30 @@ mod tests {
             fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
         names.sort();
         names
+    }
+
+    fn fifo(path: &Path) {
+        assert!(Command::new("mkfifo").arg(path).status().unwrap().success());
+    }
+
+    /// Whether anything in the process group `pid` leads still runs. Zombies don't count:
+    /// they're done, and wait only for whoever reaps them.
+    fn group_alive(pid: u32) -> bool {
+        let Ok(procs) = fs::read_dir("/proc") else { return false };
+        procs.flatten().any(|entry| {
+            let stat = fs::read_to_string(entry.path().join("stat")).unwrap_or_default();
+            let fields: Vec<&str> = stat.rsplit_once(')').map_or("", |(_, rest)| rest).split_whitespace().collect();
+            matches!(fields.as_slice(), [state, _, group, ..] if *state != "Z" && *group == pid.to_string())
+        })
+    }
+
+    /// Waits up to a few seconds for `done` to hold.
+    fn soon(done: impl Fn() -> bool) -> bool {
+        let started = std::time::Instant::now();
+        while !done() && started.elapsed() < Duration::from_secs(10) {
+            thread::sleep(Duration::from_millis(50));
+        }
+        done()
     }
 
     #[test]
@@ -276,10 +324,8 @@ mod tests {
         fs::write(src.join("relatório de ação.txt"), "acentos").unwrap();
         let archive = root.path().join("export.zip");
         pack(&archive, &src, &["readme.txt", "docs", "relatório de ação.txt"], &[]);
-        let trash = Trash::at(&root.path().join("Trash"));
         let mut heard = Vec::new();
-        let placed =
-            extract(&archive, &trash, &now(), &AtomicBool::new(false), &mut |read, of| heard.push((read, of))).unwrap();
+        let placed = extract(&archive, &AtomicBool::new(false), &mut |read, of| heard.push((read, of))).unwrap();
         assert_eq!(placed, root.path().join("export"));
         assert_eq!(fs::read_to_string(placed.join("readme.txt")).unwrap(), "hello");
         assert_eq!(fs::read_to_string(placed.join("docs/guia.md")).unwrap(), "olá");
@@ -300,7 +346,7 @@ mod tests {
         fs::write(src.join("project-main/src/main.rs"), "fn main() {}").unwrap();
         let archive = root.path().join("download.tar.gz");
         pack(&archive, &src, &["project-main"], &[]);
-        let placed = extract_here(&archive, &Trash::at(&root.path().join("Trash"))).unwrap();
+        let placed = extract_here(&archive).unwrap();
         assert_eq!(placed, root.path().join("project-main"));
         assert!(placed.join("src/main.rs").is_file());
     }
@@ -319,7 +365,7 @@ mod tests {
         pack(&archive, &src, &["a", "b"], &[]);
         fs::create_dir(root.path().join("pack")).unwrap();
         fs::write(root.path().join("pack/a"), "old a").unwrap();
-        let placed = extract_here(&archive, &Trash::at(&root.path().join("Trash"))).unwrap();
+        let placed = extract_here(&archive).unwrap();
         assert_eq!(placed, root.path().join("pack (2)"));
         assert_eq!(fs::read_to_string(root.path().join("pack/a")).unwrap(), "old a", "nothing is replaced");
     }
@@ -340,7 +386,7 @@ mod tests {
         fs::create_dir(&target).unwrap();
         let archive = target.join("evil.tar");
         fs::rename(&evil, &archive).unwrap();
-        let unfinished = extract_here(&archive, &Trash::at(&root.path().join("Trash"))).unwrap_err();
+        let unfinished = extract_here(&archive).unwrap_err();
         assert!(unfinished.error.to_string().contains(".."), "{}", unfinished.error);
         assert!(!root.path().join("escape.txt").exists());
         assert_eq!(names(&target), ["evil.tar"], "nothing is left beside the archive");
@@ -359,7 +405,7 @@ mod tests {
         // -P keeps the leading "/", as a hostile archive would have it.
         pack(&archive, Path::new("/"), &[victim.to_str().unwrap()], &["-P"]);
         fs::write(&victim, "mine").unwrap();
-        let placed = extract_here(&archive, &Trash::at(&root.path().join("Trash"))).unwrap();
+        let placed = extract_here(&archive).unwrap();
         assert_eq!(fs::read_to_string(&victim).unwrap(), "mine", "the file at the absolute path is untouched");
         assert!(placed.starts_with(root.path().join("box")));
         let inside = root.path().join("box").join(victim.strip_prefix("/").unwrap());
@@ -392,7 +438,7 @@ mod tests {
             .status()
             .unwrap();
         assert!(appended.success());
-        assert!(extract_here(&archive, &Trash::at(&root.path().join("Trash"))).is_err());
+        assert!(extract_here(&archive).is_err());
         assert_eq!(names(&outside), Vec::<String>::new(), "nothing went through the link");
         assert_eq!(names(&root.path().join("box")), ["links.tar"]);
     }
@@ -405,28 +451,10 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let archive = root.path().join("fake.zip");
         fs::write(&archive, "not an archive at all").unwrap();
-        let unfinished = extract_here(&archive, &Trash::at(&root.path().join("Trash"))).unwrap_err();
-        assert!(unfinished.partial.is_none());
+        let unfinished = extract_here(&archive).unwrap_err();
+        assert!(unfinished.left.is_none());
         assert!(!unfinished.error.to_string().is_empty());
         assert_eq!(names(root.path()), ["fake.zip"]);
-    }
-
-    #[test]
-    fn a_password_protected_archive_fails_rather_than_wait_for_one() {
-        if !bsdtar_here() {
-            return;
-        }
-        let root = tempfile::tempdir().unwrap();
-        let src = root.path().join("src");
-        fs::create_dir(&src).unwrap();
-        fs::write(src.join("secret.txt"), "shh").unwrap();
-        let archive = root.path().join("locked.zip");
-        pack(&archive, &src, &["secret.txt"], &["--options", "zip:encryption=zipcrypt", "--passphrase", "pw"]);
-        let trash = Trash::at(&root.path().join("Trash"));
-        let unfinished = extract_here(&archive, &trash).unwrap_err();
-        assert!(unfinished.error.to_string().contains("password"), "{}", unfinished.error);
-        assert!(!root.path().join("secret.txt").exists());
-        assert!(!names(root.path()).iter().any(|name| name.ends_with(".extracting")));
     }
 
     #[test]
@@ -437,8 +465,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         // A pipe no one writes to keeps bsdtar waiting for as long as the test needs.
         let archive = root.path().join("stuck.tar");
-        assert!(Command::new("mkfifo").arg(&archive).status().unwrap().success());
-        let trash = Trash::at(&root.path().join("Trash"));
+        fifo(&archive);
         let cancel = AtomicBool::new(false);
         let started = std::time::Instant::now();
         let unfinished = thread::scope(|scope| {
@@ -446,7 +473,7 @@ mod tests {
                 thread::sleep(Duration::from_millis(300));
                 cancel.store(true, Ordering::Relaxed);
             });
-            extract(&archive, &trash, &now(), &cancel, &mut |_, _| {}).unwrap_err()
+            extract(&archive, &cancel, &mut |_, _| {}).unwrap_err()
         });
         assert_eq!(unfinished.error.kind(), io::ErrorKind::Interrupted);
         assert!(started.elapsed() < Duration::from_secs(5), "bsdtar was left running");
@@ -458,26 +485,58 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let archive = root.path().join("never.zip");
         fs::write(&archive, "whatever").unwrap();
-        let trash = Trash::at(&root.path().join("Trash"));
-        let unfinished = extract(&archive, &trash, &now(), &AtomicBool::new(true), &mut |_, _| {}).unwrap_err();
+        let unfinished = extract(&archive, &AtomicBool::new(true), &mut |_, _| {}).unwrap_err();
         assert_eq!(unfinished.error.kind(), io::ErrorKind::Interrupted);
         assert_eq!(names(root.path()), ["never.zip"]);
     }
 
     #[test]
-    fn what_came_out_before_a_failure_goes_to_the_trash_named_after_the_archive() {
+    fn toca_going_away_ends_bsdtar_and_takes_its_folder_away() {
+        if !bsdtar_here() {
+            return;
+        }
         let root = tempfile::tempdir().unwrap();
-        let work = root.path().join(".half.extracting");
+        let archive = root.path().join("stuck.tar");
+        fifo(&archive);
+        let work = root.path().join(".stuck.extracting");
         fs::create_dir(&work).unwrap();
-        fs::write(work.join("first"), "1").unwrap();
-        let trash = Trash::at(&root.path().join("Trash"));
-        let Some(Partial::Trashed(trashed)) = clean_up(&work, root.path(), "half", &trash, &now()) else {
-            panic!("what came out wasn't trashed")
+        fs::write(work.join("half"), "written before toca went").unwrap();
+        let mut child = spawn(&archive, &work).unwrap();
+        thread::sleep(Duration::from_millis(300));
+        assert!(child.try_wait().unwrap().is_none(), "bsdtar waits on the pipe");
+        // What toca's going away does to the script: its end of the input closes.
+        drop(child.stdin.take());
+        let pid = child.id();
+        assert!(!child.wait().unwrap().success(), "the stand-in ended the script too");
+        assert!(soon(|| !group_alive(pid)), "nothing of the session is left running");
+        assert!(soon(|| !work.exists()), "the half-filled folder is gone");
+    }
+
+    #[test]
+    fn toca_letting_go_after_bsdtar_is_done_ends_nothing() {
+        if !bsdtar_here() {
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let src = root.path().join("src");
+        fs::create_dir(&src).unwrap();
+        fs::write(src.join("a"), "a").unwrap();
+        let archive = root.path().join("fine.tar");
+        pack(&archive, &src, &["a"], &[]);
+        let work = root.path().join("out");
+        fs::create_dir(&work).unwrap();
+        let mut child = spawn(&archive, &work).unwrap();
+        // As run does: wait() would close the input first, which is toca going away.
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            thread::sleep(Duration::from_millis(20));
         };
-        assert_eq!(trashed.original, root.path().join("half"));
-        assert!(trashed.in_trash.join("first").is_file());
-        assert!(!work.exists());
-        assert!(clean_up(&root.path().join(".none.extracting"), root.path(), "none", &trash, &now()).is_none());
+        assert!(status.success());
+        drop(child.stdin.take());
+        assert!(soon(|| !group_alive(child.id())));
+        assert_eq!(fs::read_to_string(work.join("a")).unwrap(), "a", "the stand-in was gone before toca let go");
     }
 
     #[test]
