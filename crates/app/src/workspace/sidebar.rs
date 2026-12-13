@@ -3,9 +3,11 @@
 use std::path::Path;
 
 use gpui::{
-    AnyElement, Context, Div, DragMoveEvent, Focusable, MouseButton, MouseDownEvent, Pixels, div, prelude::*, px,
+    AnyElement, Context, Div, DragMoveEvent, ExternalDragPayload, FileDragPaths, Focusable, MouseButton,
+    MouseDownEvent, Pixels, div, prelude::*, px,
 };
 use toca_core::{
+    cloud,
     drives::Unmounted,
     places::{self, Place, PlaceKind},
     sidebar::List,
@@ -23,6 +25,22 @@ struct PlaceDrag {
     section: Section,
     place: Place,
     index: usize,
+}
+
+impl PlaceDrag {
+    /// What the place dragged out of the window offers the app it's let go over: its folder,
+    /// as a folder's row in the list does. Not the trash, whose folder holds what was thrown
+    /// away under other names, nor the whole file system, nor an account that isn't mounted,
+    /// whose folder is empty.
+    fn handed_out(&self) -> Option<ExternalDragPayload> {
+        let place = &self.place;
+        let offered = match place.kind {
+            PlaceKind::Trash | PlaceKind::Root => false,
+            PlaceKind::Cloud => cloud::mounted_at(&place.path).is_some(),
+            _ => place.path.is_dir(),
+        };
+        offered.then(|| ExternalDragPayload::Files(FileDragPaths::new([(place.path.clone(), true)])))
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -220,6 +238,7 @@ impl Workspace {
                     .on_drag(drag, |drag, pointer, _, cx| {
                         cx.new(|_| DragChip::new(glyph, drag.place.label.clone(), pointer))
                     })
+                    .external_drag_payload(|drag: &PlaceDrag, _, _| drag.handed_out())
                     // A line where the place dragged goes: above this one when it comes from
                     // below, under it when from above.
                     .drag_over::<PlaceDrag>(move |style, drag, _, _| match drag.section == section {

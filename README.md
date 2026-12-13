@@ -119,7 +119,8 @@ open, the request goes on to Folio's, or else GTK's.
 ### The sidebar
 
 - **Places, Bookmarks and Drives**, each in its own section. A place dragged onto another in
-  its section takes its spot.
+  its section takes its spot; dragged out of the window, its folder goes to the program it's
+  let go over, as a folder from the list does. The trash and the whole file system stay.
 - **Bookmarks** are GTK's, so other file managers and the desktop's file choosers list them
   too, and the sidebar follows a change made in any of them. Ctrl+D, the right-click menu, or
   a folder dragged onto the sidebar adds one.
