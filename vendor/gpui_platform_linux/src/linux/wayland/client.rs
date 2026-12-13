@@ -525,6 +525,14 @@ pub(crate) struct ExternalDrag {
     window: WaylandWindowStatePtr,
 }
 
+impl ExternalDrag {
+    /// Lets the drag go, and gives the window it started from, to be told.
+    fn end(self) -> WaylandWindowStatePtr {
+        self.source.destroy();
+        self.window
+    }
+}
+
 fn file_uri_list(paths: &FileDragPaths) -> String {
     paths
         .entries()
@@ -703,6 +711,11 @@ impl WaylandClientStatePtr {
         source.set_actions(DndAction::Copy | DndAction::Move);
         data_device.start_drag(Some(&source), surface, None, serial.as_raw());
 
+        // A drag the compositor never said had ended is over now that another begins. GPUI
+        // takes the new one in its place, so its window needn't be told.
+        if let Some(hanging) = state.external_drag.take() {
+            hanging.end();
+        }
         state.external_drag = Some(ExternalDrag {
             source,
             bytes: uri_list.into_bytes(),
@@ -2536,6 +2549,16 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                 state: WEnum::Value(button_state),
                 ..
             } => {
+                // A button heard here means no drag holds the pointer: one handed to the
+                // compositor that it never said had ended is over. Hyprland says nothing when
+                // the program it's let go over never says it's done with it, and holds on to
+                // it as dragged until it's let go here.
+                if let Some(hanging) = state.external_drag.take() {
+                    let window = hanging.end();
+                    drop(state);
+                    window.handle_input(PlatformInput::FileDrop(FileDropEvent::Ended));
+                    state = client.borrow_mut();
+                }
                 // Record presses only. Requests referencing this serial (popup grabs,
                 // interactive moves) are declined when given a release serial.
                 if button_state == wl_pointer::ButtonState::Pressed {
@@ -3103,11 +3126,11 @@ impl Dispatch<wl_data_source::WlDataSource, DataSourceKind> for WaylandClientSta
                 let Some(external_drag) = state.external_drag.take() else {
                     return;
                 };
-                external_drag.source.destroy();
+                let window = external_drag.end();
 
                 let input = PlatformInput::FileDrop(FileDropEvent::Ended);
                 drop(state);
-                external_drag.window.handle_input(input);
+                window.handle_input(input);
             }
             _ => {}
         }
