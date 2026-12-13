@@ -337,11 +337,11 @@ impl Browser {
             self.navigate(entry.path, cx);
         } else if self.picking.is_some() {
             cx.emit(BrowserEvent::Chosen(entry.path));
+        } else if self.extracts_on_open(&entry.path) {
+            self.extract(vec![entry.path], cx);
         } else if self.in_cloud {
             // Opened from the account, the program would wait on the service, showing nothing.
             self.fetch_and_open(entry, cx);
-        } else if self.extracts_on_open(&entry.path) {
-            self.extract(vec![entry.path], cx);
         } else if let Err(error) = self.open_file(&entry.path) {
             self.flash(format!("Couldn't open {}: {error}", entry.name), cx);
         }

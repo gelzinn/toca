@@ -629,6 +629,34 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "needs a real rclone mount: scripts/fuse-check"]
+    fn archives_come_apart_in_a_fuse_mount() {
+        let Some(mount) = std::env::var_os("TOCA_FUSE_DIR").map(PathBuf::from) else {
+            panic!("TOCA_FUSE_DIR names the mount: run scripts/fuse-check");
+        };
+        let local = tempfile::tempdir().unwrap();
+        let src = local.path().join("src");
+        fs::create_dir_all(src.join("fotos")).unwrap();
+        fs::write(src.join("fotos/praia.jpg"), "pixels").unwrap();
+        fs::write(src.join("notas.txt"), "notas").unwrap();
+        pack(&local.path().join("pacote.zip"), &src, &["fotos", "notas.txt"], &[]);
+        let archive = mount.join("pacote.zip");
+        fs::copy(local.path().join("pacote.zip"), &archive).unwrap();
+        let placed = extract_here(&archive).unwrap();
+        assert_eq!(placed, mount.join("pacote"));
+        assert_eq!(fs::read_to_string(placed.join("fotos/praia.jpg")).unwrap(), "pixels");
+        assert_eq!(fs::read_to_string(placed.join("notas.txt")).unwrap(), "notas");
+        let other = local.path().join("other");
+        fs::create_dir(&other).unwrap();
+        let locked = locked_zip(&other);
+        fs::copy(&locked, mount.join("locked.zip")).unwrap();
+        assert!(extract_here(&mount.join("locked.zip")).unwrap_err().locked);
+        let opened = extract(&mount.join("locked.zip"), Some("pw"), &AtomicBool::new(false), &mut |_, _| {}).unwrap();
+        assert_eq!(fs::read_to_string(opened.join("secret.txt")).unwrap(), "shh");
+        assert!(!names(&mount).iter().any(|name| name.ends_with(".extracting")));
+    }
+
+    #[test]
     fn the_read_position_comes_from_fdinfo() {
         assert_eq!(position("pos:\t4096\nflags:\t0100000\nmnt_id:\t31\n"), Some(4096));
         assert_eq!(position("flags:\t0100000\n"), None);

@@ -147,7 +147,8 @@ chmod +x "$run/bin/xdg-terminal-exec" "$run/bin/ghostty"
 # and =none leaves it with no accounts. Mounting one fills its folder with made-up files and
 # lists it in the copied mount table, or fails as FUSE would without its device when
 # LOOK_MOUNT=fails; LOOK_MOUNT=gone lists gdrive's but takes its folder away, a mount that no
-# longer answers. A mount told to read only is listed as one. fusermount3 takes a mount out
+# longer answers. LOOK_ARCHIVE=<file> puts a copy of that file in each account's Documents. A
+# mount told to read only is listed as one. fusermount3 takes a mount out
 # again, or refuses as for a file open in it when LOOK_UNMOUNT=busy. `lsf` lists the top of
 # an account's folder, and `copy` copies a folder into it, saying each file it copied as rclone
 # does, or fails as a full Drive when LOOK_COPY=fails. systemctl only notes what it was asked,
@@ -420,6 +421,7 @@ mount)
     exit 1
   fi
   mkdir -p "$point/Documents/Contracts" "$point/Photos 2024" "$point/Projects" || exit 1
+  [ -n "${LOOK_ARCHIVE:-}" ] && cp "$LOOK_ARCHIVE" "$point/Documents/"
   printf 'Shopping list\n' >"$point/Documents/shopping.txt"
   printf 'Budget\n' >"$point/Documents/Budget 2025.csv"
   : >"$point/Presentation.pdf"
