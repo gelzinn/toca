@@ -72,15 +72,23 @@ impl Browser {
                 .id("password")
                 .absolute()
                 .inset_0()
+                .occlude()
                 .flex()
                 .items_center()
                 .justify_center()
                 .bg(theme.bg.opacity(0.6))
-                .on_click(cx.listener(|this, _, _, cx| this.answer_password(false, cx)))
+                // A click beside the card keeps it, with what was typed, rather than close it
+                // and let the second click of a double click open what was under it.
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.refocus_list = true;
+                        cx.notify();
+                    }),
+                )
                 .child(
                     div()
                         .id("password-card")
-                        .on_click(|_, _, cx| cx.stop_propagation())
                         .w(px(380.))
                         .p_5()
                         .flex()
