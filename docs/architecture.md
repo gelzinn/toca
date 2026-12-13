@@ -57,7 +57,7 @@ window, it moves to the core.
 | `listing`, `natural`, `mime` | Reading a folder, ordering names as people do, and file types |
 | `search` | Finding files by name below a folder, on several threads |
 | `sizes` | What folders hold, counted in the background and remembered |
-| `ops`, `trash` | Making, renaming, copying and moving files, and the freedesktop trash |
+| `ops`, `trash`, `archive` | Making, renaming, copying and moving files, the freedesktop trash, and taking archives apart through bsdtar |
 | `places`, `drives`, `mounts` | The sidebar's places and bookmarks, the drives, and the mount table |
 | `thumbnails`, `preview`, `facts` | Thumbnails in the shared cache, what the preview and the properties show |
 | `git`, `launch`, `chooser`, `shown` | Git's state, handing files to other programs, the portal's requests, and what other programs ask to be shown |
