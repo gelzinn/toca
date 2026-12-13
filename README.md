@@ -67,8 +67,9 @@ again to update.
 - **Fonts.** toca draws in Omarchy's font, whose Nerd Font glyphs are its icons. Outside
   Omarchy it needs JetBrainsMono Nerd Font installed.
 - **rclone**, for cloud accounts. Without it, a click in Settings installs it.
-- **bsdtar**, from libarchive, takes archives apart; on Arch it comes with pacman. Without it,
-  archives open only in a program set for them.
+- **bsdtar**, from libarchive, takes archives apart, and **setsid**, from util-linux, runs it
+  on its own; on Arch both come with the base system. Without them, archives open only in a
+  program set for them.
 - **LibreOffice**, if it's there, draws the first page of an Office document in the preview
   pane.
 
@@ -221,7 +222,10 @@ the sidebar and in Computer, with its service's mark.
 - **Archives.** Extract Here, in the menu of a zip, a tar in any compression, a 7z or a rar,
   takes out what it holds beside it: the one folder or file inside under its own name, or a
   folder named after the archive holding all of it. Opening an archive no program is set to
-  open does the same. Esc stops it, and nothing half taken out stays behind.
+  open does the same, in a cloud account too. A zip locked with a password asks for it, and
+  asks again when it's wrong; a 7z or rar locked with one isn't something bsdtar can open, and
+  toca says so. Esc stops it, and nothing half taken out stays behind, not even when toca
+  itself is closed or killed on the way.
 - **What's going on, beside the gear.** Copies and moves, downloads, folders kept in a cloud
   account being sent, and deletions each get a row at the foot of the sidebar that fills up
   from 0 to 100% as it goes, with the time left, where there's a count to go by. The latest
