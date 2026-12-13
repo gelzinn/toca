@@ -16,15 +16,16 @@ use toca_core::{
 use super::Workspace;
 use crate::{
     browser::{DragChip, FileDrag},
-    cloud_mounts, icons, layout,
+    cloud_mounts, drag_icon, icons, layout,
     theme::Theme,
 };
 
-/// A place dragged to another spot in its section.
+/// A place dragged to another spot in its section, with the icon its chip shows.
 struct PlaceDrag {
     section: Section,
     place: Place,
     index: usize,
+    glyph: &'static str,
 }
 
 impl PlaceDrag {
@@ -207,7 +208,7 @@ impl Workspace {
                 };
                 // A cloud account in trouble, as one the service is holding back, is marked.
                 let troubled = place.kind == PlaceKind::Cloud && cloud_mounts::trouble(&place.path, cx).is_some();
-                let drag = PlaceDrag { section, place: place.clone(), index: i };
+                let drag = PlaceDrag { section, place: place.clone(), index: i, glyph };
                 let accent = theme.accent;
                 let spot = self.bookmark_spot.filter(|(at, _)| *at == i).map(|(_, after)| after);
                 let beside = place.path.clone();
@@ -236,9 +237,13 @@ impl Workspace {
                         cx.listener(move |this, _, _, cx| this.open_tab(middle_path.clone(), false, cx)),
                     )
                     .on_drag(drag, |drag, pointer, _, cx| {
-                        cx.new(|_| DragChip::new(glyph, drag.place.label.clone(), pointer))
+                        cx.new(|_| DragChip::new(drag.glyph, drag.place.label.clone(), pointer))
                     })
-                    .external_drag_payload(|drag: &PlaceDrag, _, _| drag.handed_out())
+                    .external_drag_payload(|drag: &PlaceDrag, window, cx| {
+                        let offered = drag.handed_out()?;
+                        drag_icon::hand_over(drag.glyph, &drag.place.label, window, cx);
+                        Some(offered)
+                    })
                     // A line where the place dragged goes: above this one when it comes from
                     // below, under it when from above.
                     .drag_over::<PlaceDrag>(move |style, drag, _, _| match drag.section == section {

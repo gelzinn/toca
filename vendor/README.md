@@ -19,10 +19,16 @@ input reaches the screen a frame sooner.
 
 ## gpui_platform_linux
 
-GPUI's Linux platform (0.3.0), changed in `src/linux/wayland/client.rs`:
+GPUI's Linux platform (0.3.0), changed in `src/linux/wayland/client.rs`, with one file added:
 
 - A file drag handed to the compositor ends at the next mouse button the app hears, when the
   compositor never said it had ended. Hyprland says nothing when the program the files are let
   go over never says it's done with them, and holds on to the drag until its source goes; no
   drag holds the pointer while the app hears its buttons. A drag that starts lets go of one
   still hanging too.
+- A file drag shows a picture beside the pointer once it's out of the window, where GPUI shows
+  nothing. `set_drag_icon`, in the new `src/linux/wayland/drag_icon.rs`, takes the picture as
+  pixels the app draws (toca draws the chip it shows inside the window, in
+  `crates/app/src/drag_icon.rs`), and the drag puts it on the surface `start_drag` takes for
+  its icon, letting it go with the drag. `linux.rs`, `wayland.rs` and `gpui_platform_linux.rs`
+  each gain a line to make `set_drag_icon` and `DragIcon` public.

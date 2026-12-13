@@ -11,6 +11,7 @@ mod cloud_trash;
 mod context_menu;
 mod desktop_watch;
 mod dev_tools;
+mod drag_icon;
 mod file_manager;
 mod file_ops;
 mod file_watch;
@@ -32,7 +33,6 @@ mod workspace;
 use std::{path::PathBuf, process::ExitCode, time::Duration};
 
 use gpui::{App, Bounds, Focusable, KeyBinding, WindowBounds, WindowOptions, actions, prelude::*, px, size};
-use gpui_platform::application;
 
 use crate::{
     browser::*,
@@ -83,8 +83,11 @@ fn main() -> ExitCode {
         first => Start::Browse(first.map(PathBuf::from)),
     };
 
-    application().run(move |cx: &mut App| {
+    let platform = gpui_platform::current_platform(false);
+    let glyphs = drag_icon::Glyphs(platform.text_system());
+    gpui::Application::with_platform(platform).run(move |cx: &mut App| {
         cx.set_global(Theme::from_desktop());
+        cx.set_global(glyphs);
         desktop_watch::start(cx);
         mount_watch::start(cx);
         bookmark_watch::start(cx);
