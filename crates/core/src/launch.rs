@@ -26,13 +26,19 @@ pub fn open_as(path: &Path, kinds: &[String]) -> io::Result<()> {
     if !on_path("gtk-launch") {
         return open(path);
     }
-    match kinds.iter().find_map(|kind| default_program(kind)) {
+    match program_for(kinds) {
         Some(program) => spawn_detached(Command::new("gtk-launch").arg(program).arg(path)),
         None => {
             let named = crate::mime::describe(first).unwrap_or_else(|| first.clone());
             Err(io::Error::other(format!("no program is set to open {named} files")))
         }
     }
+}
+
+/// The desktop entry of the program mimeapps.list opens the first of `kinds` it names one
+/// for with, as [`open_as`] picks it.
+pub fn program_for(kinds: &[String]) -> Option<String> {
+    kinds.iter().find_map(|kind| default_program(kind))
 }
 
 /// The desktop entry of the program mimeapps.list opens `kind` with.

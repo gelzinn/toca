@@ -23,6 +23,7 @@ use gpui::{
 use jiff::Zoned;
 use notify::{EventKind, RecursiveMode, Watcher};
 use toca_core::{
+    archive,
     chooser::{Choice, FileFilter},
     drives::{self, Drive},
     fmt,
@@ -43,7 +44,7 @@ use crate::{
     cloud_mounts,
     context_menu::{ContextMenu, MenuEvent, MenuItem},
     dev_tools::DevTools,
-    file_ops::{FileOps, Ops, OpsEvent},
+    file_ops::{FileOps, Ops, OpsEvent, Work},
     icons, layout,
     mount_watch::Mounts,
     prefs,

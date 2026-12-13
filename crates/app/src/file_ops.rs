@@ -17,7 +17,7 @@ use crate::{
 use futures::StreamExt;
 use gpui::{App, AppContext, ClipboardItem, Context, Entity, EventEmitter, Global, SharedString, Task};
 use toca_core::{
-    fmt,
+    archive, fmt,
     ops::{self, Done, Mode, Partial, Progress, Undo},
     trash::{self, Trash},
 };
@@ -43,12 +43,15 @@ pub fn quit(cx: &mut App) {
 pub fn may_close(cx: &mut App) -> bool {
     let ops = cx.global::<Ops>().0.clone();
     ops.update(cx, |ops, cx| {
-        if ops.job.is_none() {
-            return true;
-        }
+        let Some(job) = &ops.job else { return true };
+        let what = match job.work {
+            Work::Transfer(_) => "the copy",
+            Work::Extract => "the extraction",
+        };
+        let line = format!("Stopping {what} before quitting…");
         ops.stop();
         ops.quit_when_done = true;
-        ops.tell("Stopping the copy before quitting…", cx);
+        ops.tell(line, cx);
         false
     })
 }
@@ -80,8 +83,15 @@ struct Clip {
     cut: std::collections::HashSet<PathBuf>,
 }
 
+/// What the job going on does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Work {
+    Transfer(Mode),
+    Extract,
+}
+
 pub struct Job {
-    pub mode: Mode,
+    pub work: Work,
     pub label: String,
     pub progress: Progress,
     cancel: Arc<AtomicBool>,
@@ -222,8 +232,7 @@ impl FileOps {
 
     /// Pastes into `dest` what was cut or copied, in toca or, as paths, anywhere else.
     pub fn paste(&mut self, dest: PathBuf, cx: &mut Context<Self>) {
-        if self.job.is_some() {
-            self.tell("Wait for the current copy to finish, or stop it", cx);
+        if self.waits_on_job(cx) {
             return;
         }
         // While a cut or copy is still on its way there, the desktop's clipboard holds what was
@@ -247,18 +256,28 @@ impl FileOps {
 
     /// Moves or copies `sources` into `dest`, as files dropped on a folder are.
     pub fn transfer(&mut self, mode: Mode, sources: Vec<PathBuf>, dest: PathBuf, cx: &mut Context<Self>) {
-        if self.job.is_some() {
-            self.tell("Wait for the current copy to finish, or stop it", cx);
+        if self.waits_on_job(cx) {
             return;
         }
         self.start(mode, sources, dest, cx);
+    }
+
+    /// One job runs at a time: with one going, says so and gives true.
+    fn waits_on_job(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(job) = &self.job else { return false };
+        let line = match job.work {
+            Work::Transfer(_) => "Wait for the current copy to finish, or stop it",
+            Work::Extract => "Wait for the extraction to finish, or stop it",
+        };
+        self.tell(line, cx);
+        true
     }
 
     fn start(&mut self, mode: Mode, sources: Vec<PathBuf>, dest: PathBuf, cx: &mut Context<Self>) {
         let verb = if mode == Mode::Move { "Moving" } else { "Copying" };
         let label = format!("{verb} {}", items(&sources));
         let cancel = Arc::new(AtomicBool::new(false));
-        let (tx, mut rx) = futures::channel::mpsc::unbounded::<Progress>();
+        let (tx, rx) = futures::channel::mpsc::unbounded::<Progress>();
         let home = self.home_trash.clone();
         let work = cx.background_spawn({
             let cancel = cancel.clone();
@@ -269,8 +288,21 @@ impl FileOps {
                 })
             }
         });
-        // Progress comes as fast as the disk goes; the bar moves ten times a second at most.
-        let progress = cx.spawn(async move |this, cx| {
+        let progress = Self::follow(rx, cx);
+        let finish = cx.spawn(async move |this, cx| {
+            let (done, error) = work.await;
+            this.update(cx, |this, cx| this.finish(mode, done, error, cx)).ok();
+        });
+        let work = Work::Transfer(mode);
+        self.job = Some(Job { work, label, progress: Progress::default(), cancel, _progress: progress, _work: finish });
+        self.publish_job(cx);
+        cx.notify();
+    }
+
+    /// Hands the job going on what its work says of how far it's got. Progress comes as fast
+    /// as the disk goes; the bar moves ten times a second at most.
+    fn follow(mut rx: futures::channel::mpsc::UnboundedReceiver<Progress>, cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| {
             while let Some(mut latest) = rx.next().await {
                 while let Ok(newer) = rx.try_recv() {
                     latest = newer;
@@ -287,14 +319,86 @@ impl FileOps {
                 }
                 cx.background_executor().timer(PROGRESS_EVERY).await;
             }
+        })
+    }
+
+    /// Takes what each archive holds out beside it, one after the other, as a job the status
+    /// bar follows and Esc stops.
+    pub fn extract(&mut self, archives: Vec<PathBuf>, cx: &mut Context<Self>) {
+        if archives.is_empty() || self.waits_on_job(cx) {
+            return;
+        }
+        let label = format!("Extracting {}", items(&archives));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (tx, rx) = futures::channel::mpsc::unbounded::<Progress>();
+        let home = self.home_trash.clone();
+        let work = cx.background_spawn({
+            let cancel = cancel.clone();
+            async move {
+                let sizes: Vec<u64> = archives.iter().map(|a| a.metadata().map_or(0, |m| m.len())).collect();
+                let total = sizes.iter().sum();
+                let (mut before, mut made) = (0, Vec::new());
+                for (archive, size) in archives.iter().zip(sizes) {
+                    let result = archive::extract(archive, &home, &fmt::now(), &cancel, &mut |read, _| {
+                        let _ = tx.unbounded_send(Progress { done: before + read, total, ..Progress::default() });
+                    });
+                    match result {
+                        Ok(placed) => made.push((archive.clone(), placed)),
+                        Err(unfinished) => return (made, Some((archive.clone(), unfinished))),
+                    }
+                    before += size;
+                }
+                (made, None)
+            }
         });
+        let progress = Self::follow(rx, cx);
         let finish = cx.spawn(async move |this, cx| {
-            let (done, error) = work.await;
-            this.update(cx, |this, cx| this.finish(mode, done, error, cx)).ok();
+            let (made, unfinished) = work.await;
+            this.update(cx, |this, cx| this.extracted(made, unfinished, cx)).ok();
         });
-        self.job = Some(Job { mode, label, progress: Progress::default(), cancel, _progress: progress, _work: finish });
+        let work = Work::Extract;
+        self.job = Some(Job { work, label, progress: Progress::default(), cancel, _progress: progress, _work: finish });
         self.publish_job(cx);
         cx.notify();
+    }
+
+    /// Says how the extraction went, offers Ctrl+Z for what came out, and points the tabs at it.
+    fn extracted(
+        &mut self,
+        made: Vec<(PathBuf, PathBuf)>,
+        unfinished: Option<(PathBuf, archive::Unfinished)>,
+        cx: &mut Context<Self>,
+    ) {
+        self.job = None;
+        activity::end(JOB, cx);
+        let placed: Vec<PathBuf> = made.iter().map(|(_, placed)| placed.clone()).collect();
+        let mut message = match (&unfinished, made.as_slice()) {
+            (None, [(archive, placed)]) if name(placed) == ops::split_extension(&name(archive)).0 => {
+                format!("Extracted {}: Ctrl+Z undoes it", name(archive))
+            }
+            (None, [(archive, placed)]) => format!("Extracted {} as {}: Ctrl+Z undoes it", name(archive), name(placed)),
+            (None, _) => format!("Extracted {} archives: Ctrl+Z undoes it", made.len()),
+            (Some((_, u)), _) if u.error.kind() == std::io::ErrorKind::Interrupted => match made.len() {
+                0 => "Stopped".to_string(),
+                n => format!("Stopped after {n} of them"),
+            },
+            (Some((archive, u)), _) => format!("Couldn't extract {}: {}", name(archive), u.error),
+        };
+        match unfinished.and_then(|(_, u)| u.partial) {
+            Some(Partial::LeftAt(path)) => message.push_str(&format!("; what came out is at {}", path.display())),
+            Some(Partial::Trashed(_)) => message.push_str("; what came out went to the trash"),
+            Some(Partial::Removed(_)) | None => {}
+        }
+        if !placed.is_empty() {
+            self.remember(Undo::Extracted(placed.clone()));
+        }
+        self.tell(message, cx);
+        if !placed.is_empty() {
+            cx.emit(OpsEvent::Placed(placed));
+        }
+        if self.quit_when_done {
+            cx.quit();
+        }
     }
 
     /// Tells the sidebar how far the copy or move going on has got.
@@ -525,7 +629,9 @@ impl FileOps {
                             Undo::Transferred { mode: Mode::Move, done } => {
                                 done.placed.iter().map(|(from, _)| from.clone()).collect()
                             }
-                            Undo::Created(_) | Undo::Transferred { mode: Mode::Copy, .. } => Vec::new(),
+                            Undo::Created(_) | Undo::Extracted(_) | Undo::Transferred { mode: Mode::Copy, .. } => {
+                                Vec::new()
+                            }
                         };
                         let moved: Vec<(PathBuf, PathBuf)> = match &undo {
                             Undo::Renamed { from, to } => vec![(to.clone(), from.clone())],
@@ -547,8 +653,8 @@ impl FileOps {
         .detach();
     }
 
-    /// The status bar's line for a copy or move going on, and how far it's got, when that's
-    /// known: a move that only renames has nothing to count.
+    /// The status bar's line for a copy, move or extraction going on, and how far it's got,
+    /// when that's known: a move that only renames has nothing to count.
     pub fn job_line(&self) -> Option<(String, Option<f32>)> {
         let job = self.job.as_ref()?;
         let p = &job.progress;

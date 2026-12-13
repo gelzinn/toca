@@ -67,7 +67,7 @@ pub fn rename(path: &Path, name: &str) -> io::Result<PathBuf> {
 
 /// A rename that fails rather than replace what's at `to`, atomically where the filesystem
 /// can; one that can't (some FUSE and network ones) gets a check first instead.
-fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
+pub(crate) fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
     use rustix::fs::{CWD, RenameFlags, renameat_with};
     match renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE) {
         Ok(()) => Ok(()),
@@ -353,9 +353,17 @@ pub fn transfer(
 #[derive(Clone, Debug)]
 pub enum Undo {
     Trashed(Vec<Trashed>),
-    Renamed { from: PathBuf, to: PathBuf },
+    Renamed {
+        from: PathBuf,
+        to: PathBuf,
+    },
     Created(PathBuf),
-    Transferred { mode: Mode, done: Done },
+    /// What came out of archives, one path each.
+    Extracted(Vec<PathBuf>),
+    Transferred {
+        mode: Mode,
+        done: Done,
+    },
 }
 
 impl Undo {
@@ -373,6 +381,7 @@ impl Undo {
             Undo::Trashed(items) => items.iter().for_each(|t| keep(trash::restore(t))),
             Undo::Renamed { from, to } => keep(rename_no_replace(to, from)),
             Undo::Created(path) => keep(to_trash(path)),
+            Undo::Extracted(paths) => paths.iter().for_each(|path| keep(to_trash(path))),
             Undo::Transferred { mode: Mode::Copy, done } => {
                 done.placed.iter().for_each(|(_, copy)| keep(to_trash(copy)))
             }
@@ -406,6 +415,10 @@ impl Undo {
             },
             Undo::Renamed { from, .. } => format!("Renamed back to {}", name(from)),
             Undo::Created(path) => format!("Moved {} to the trash", name(path)),
+            Undo::Extracted(paths) => match paths.first() {
+                Some(first) => format!("Moved {} to the trash", count(paths.len(), first)),
+                None => "Nothing to undo".into(),
+            },
             Undo::Transferred { mode, done } => match (mode, done.placed.first()) {
                 (_, None) => "Nothing to undo".into(),
                 (Mode::Copy, Some((_, first))) => {
@@ -791,6 +804,13 @@ mod tests {
         let folder = new_folder(&work, "nova").unwrap();
         Undo::Created(folder.clone()).run(&home, &now()).unwrap();
         assert!(!folder.exists());
+
+        let extracted = [new_folder(&work, "export").unwrap(), work.join("photo.png")];
+        fs::write(&extracted[1], "png").unwrap();
+        let undo = Undo::Extracted(extracted.to_vec());
+        assert_eq!(undo.describe(), "Moved 2 items to the trash");
+        undo.run(&home, &now()).unwrap();
+        assert!(extracted.iter().all(|path| !path.exists()));
 
         let dest = work.join("dest");
         fs::create_dir(&dest).unwrap();
