@@ -1,0 +1,125 @@
+name: Release
+
+# A vX.Y.Z tag builds toca and attaches the archive scripts/package makes to that tag's release,
+# so nobody has to compile it to run it. A pull request that touches how it's built or packed
+# builds the archive too, without publishing it, to show the build still works.
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - scripts/package
+      - scripts/install
+      - share/**
+      - vendor/**
+      - Cargo.toml
+      - Cargo.lock
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    # Named, the shell also stops at a failure inside a pipe.
+    shell: bash
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Build (${{ matrix.arch }})
+    strategy:
+      matrix:
+        include:
+          # Built on an older system than Arch, so the binary asks for an older glibc and runs on
+          # more distributions: a binary needs at least the glibc it was linked against.
+          - arch: x86_64
+            runner: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: The tag names the version in Cargo.toml
+        if: github.event_name == 'push'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          if [[ $TAG != "v$version" ]]; then
+            echo "::error::the tag is $TAG but Cargo.toml says $version; tag v$version, or bump the version first"
+            exit 1
+          fi
+
+      - name: Install what the build links against
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libxkbcommon-dev libwayland-dev \
+            libfontconfig-dev libfreetype-dev
+
+      - name: Install the Rust the workspace asks for
+        run: |
+          rust=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          rustup toolchain install "$rust" --profile minimal
+          rustup default "$rust"
+          rustc --version
+
+      - name: Pack
+        run: scripts/package
+
+      - name: The archive matches its checksum and its toca runs
+        run: |
+          cd target/package
+          sha256sum -c toca-v*-linux-"$ARCH".tar.gz.sha256
+          mkdir unpacked
+          tar -C unpacked -xzf toca-v*-linux-"$ARCH".tar.gz
+          bin=$(echo unpacked/toca-v*/toca)
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' ../../Cargo.toml | head -1)
+          [[ $("$bin" --version) == "toca $version" ]]
+          glibc=$(objdump -T "$bin" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)
+          echo "toca $version for $ARCH needs ${glibc/_/ } or newer." >>"$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: toca-linux-${{ matrix.arch }}
+          path: |
+            target/package/toca-v*-linux-${{ matrix.arch }}.tar.gz
+            target/package/toca-v*-linux-${{ matrix.arch }}.tar.gz.sha256
+          if-no-files-found: error
+
+  publish:
+    name: Attach to the release
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: toca-linux-*
+          path: assets
+          merge-multiple: true
+
+      # The notes are written by hand: a release made already keeps its own and only gets the
+      # archives, replacing any of the same name. Without one yet, a draft holds them until the
+      # notes are added and it's published.
+      - name: Attach, or make a draft to hold the archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" assets/* --clobber
+          else
+            gh release create "$TAG" assets/* --draft --verify-tag --title "$TAG" --notes ""
+          fi
