@@ -77,9 +77,9 @@ jobs:
       - name: The archive matches its checksum and its toca runs
         run: |
           cd target/package
-          sha256sum -c toca-v*-linux-"$ARCH".tar.gz.sha256
+          sha256sum -c toca-v*-linux-"$ARCH".tar.xz.sha256
           mkdir unpacked
-          tar -C unpacked -xzf toca-v*-linux-"$ARCH".tar.gz
+          tar -C unpacked -xJf toca-v*-linux-"$ARCH".tar.xz
           bin=$(echo unpacked/toca-v*/toca)
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' ../../Cargo.toml | head -1)
           [[ $("$bin" --version) == "toca $version" ]]
@@ -90,8 +90,8 @@ jobs:
         with:
           name: toca-linux-${{ matrix.arch }}
           path: |
-            target/package/toca-v*-linux-${{ matrix.arch }}.tar.gz
-            target/package/toca-v*-linux-${{ matrix.arch }}.tar.gz.sha256
+            target/package/toca-v*-linux-${{ matrix.arch }}.tar.xz
+            target/package/toca-v*-linux-${{ matrix.arch }}.tar.xz.sha256
           if-no-files-found: error
 
   publish:
