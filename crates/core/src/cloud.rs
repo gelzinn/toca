@@ -23,7 +23,7 @@ use std::{
 use serde::Deserialize;
 
 /// The settings of an account toca reads; anything else in rclone's config stays unread.
-const KEPT: [&str; 6] = ["type", "scope", "drive_type", "use_trash", "hard_delete", "team_drive"];
+const KEPT: [&str; 7] = ["type", "scope", "drive_type", "provider", "use_trash", "hard_delete", "team_drive"];
 
 /// How long a check of an account may take before it counts as unreachable.
 const CHECK_LIMIT: Duration = Duration::from_secs(40);
@@ -51,6 +51,8 @@ pub struct Remote {
     pub scope: Option<String>,
     /// Which OneDrive: `personal`, `business` or `documentLibrary`.
     pub drive_type: Option<String>,
+    /// Whose S3 storage it is, as rclone names them: `Cloudflare`, `AWS`…
+    pub provider: Option<String>,
     /// Whether what's deleted from it goes to the service's own trash, to be restored there.
     pub keeps_deleted: bool,
     /// Whether it's a Google shared drive rather than someone's own Drive.
@@ -138,6 +140,7 @@ pub fn remotes() -> Option<Vec<Remote>> {
                 Remote {
                     scope: kept.remove("scope"),
                     drive_type: kept.remove("drive_type"),
+                    provider: kept.remove("provider"),
                     name,
                     kind,
                     keeps_deleted,
@@ -564,7 +567,10 @@ pub fn service(remote: &Remote) -> String {
         "mega" => "MEGA",
         "protondrive" => "Proton Drive",
         "icloud" | "iclouddrive" => "iCloud Drive",
-        "s3" => "S3 storage",
+        "s3" => match remote.provider.as_deref() {
+            Some("Cloudflare") => "Cloudflare R2",
+            _ => "S3 storage",
+        },
         "b2" => "Backblaze B2",
         "gcs" | "google cloud storage" => "Google Cloud Storage",
         "azureblob" => "Azure Blob Storage",
@@ -880,6 +886,7 @@ mod tests {
             kind: "drive".into(),
             scope: scope.map(String::from),
             drive_type: None,
+            provider: None,
             keeps_deleted: true,
             shared_drive: false,
         }
@@ -988,7 +995,8 @@ mod tests {
         let redacted = "[gdrive]\ntype = drive\nscope = drive.readonly\nclient_id = 123.apps\nclient_secret = XXX\n\
                         token = XXX\nroot_folder_id = abc\n\n[work]\ntype = onedrive\ndrive_type = business\n\
                         drive_id = b!xyz\ntoken = XXX\n\n[shared]\ntype = drive\nteam_drive = XXX\n\n[mine]\ntype = drive\n\
-                        team_drive = \n";
+                        team_drive = \n\n[r2]\ntype = s3\nprovider = Cloudflare\naccess_key_id = XXX\n\
+                        secret_access_key = XXX\nendpoint = https://abc.r2.cloudflarestorage.com\n";
         let accounts = parse_redacted(redacted);
         assert_eq!(accounts["shared"]["team_drive"], "set");
         assert!(!accounts["mine"].contains_key("team_drive"));
@@ -999,6 +1007,9 @@ mod tests {
         let work = &accounts["work"];
         assert_eq!(work.len(), 2);
         assert_eq!(work["drive_type"], "business");
+        let r2 = &accounts["r2"];
+        assert_eq!(r2.len(), 2);
+        assert_eq!(r2["provider"], "Cloudflare");
         assert!(accounts.values().flat_map(|kept| kept.values()).all(|value| !value.contains("XXX")));
     }
 
@@ -1018,6 +1029,10 @@ mod tests {
         assert_eq!(service(&drive(None)), "Google Drive");
         let work = Remote { kind: "onedrive".into(), drive_type: Some("business".into()), ..drive(None) };
         assert_eq!(service(&work), "OneDrive for work or school");
+        let r2 = Remote { kind: "s3".into(), provider: Some("Cloudflare".into()), ..drive(None) };
+        assert_eq!(service(&r2), "Cloudflare R2");
+        let aws = Remote { kind: "s3".into(), provider: Some("AWS".into()), ..drive(None) };
+        assert_eq!(service(&aws), "S3 storage");
         let other = Remote { kind: "seafile".into(), ..drive(None) };
         assert_eq!(service(&other), "seafile");
     }
