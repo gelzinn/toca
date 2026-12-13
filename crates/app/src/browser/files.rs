@@ -175,6 +175,32 @@ impl Browser {
         }
     }
 
+    /// Whether `path` is an archive toca can take apart where it is: out of the trash, and off
+    /// cloud accounts, where every file would come down and go back up through the mount.
+    pub(super) fn extractable(&self, path: &Path) -> bool {
+        let name = path.file_name().map(|name| name.to_string_lossy()).unwrap_or_default();
+        archive::can_extract(&name)
+            && archive::available()
+            && !self.in_cloud
+            && !trash::is_in_trash(path)
+            && !path.is_dir()
+    }
+
+    /// Whether opening `path` takes it apart instead: an archive no program is set to open,
+    /// looked for as opening it would, so a program set for it always wins. What's an archive
+    /// goes by its name alone, so a .docx, a zip inside too, never comes apart.
+    pub(super) fn extracts_on_open(&self, path: &Path) -> bool {
+        self.extractable(path) && launch::program_for(&self.kinds_of(path)).is_none()
+    }
+
+    /// Takes what each archive holds out beside it.
+    pub(super) fn extract(&mut self, archives: Vec<PathBuf>, cx: &mut Context<Self>) {
+        if !self.may_change_files(cx) || archives.iter().any(|archive| !self.can_change(archive, cx)) {
+            return;
+        }
+        self.ops.update(cx, |ops, cx| ops.extract(archives, cx));
+    }
+
     pub(super) fn report(&mut self, result: std::io::Result<()>, what: &str, cx: &mut Context<Self>) {
         if let Err(error) = result {
             self.flash(format!("Couldn't open {what}: {error}"), cx);

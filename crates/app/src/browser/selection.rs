@@ -340,6 +340,8 @@ impl Browser {
         } else if self.in_cloud {
             // Opened from the account, the program would wait on the service, showing nothing.
             self.fetch_and_open(entry, cx);
+        } else if self.extracts_on_open(&entry.path) {
+            self.extract(vec![entry.path], cx);
         } else if let Err(error) = self.open_file(&entry.path) {
             self.flash(format!("Couldn't open {}: {error}", entry.name), cx);
         }
@@ -347,9 +349,13 @@ impl Browser {
 
     /// Opens the file at `path` in the program for the type its name gives, as the list shows it.
     pub(super) fn open_file(&self, path: &Path) -> std::io::Result<()> {
+        launch::open_as(path, &self.kinds_of(path))
+    }
+
+    /// The type a file's name gives, then the broader ones it's a kind of.
+    pub(super) fn kinds_of(&self, path: &Path) -> Vec<String> {
         let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-        let kinds = self.mimes.mime.for_name(&name).map(|kind| self.mimes.mime.lineage(kind)).unwrap_or_default();
-        launch::open_as(path, &kinds)
+        self.mimes.mime.for_name(&name).map(|kind| self.mimes.mime.lineage(kind)).unwrap_or_default()
     }
 
     /// Several selected open together: each file in its program, and each folder in a tab of
@@ -359,13 +365,20 @@ impl Browser {
         if self.chosen.len() > AT_ONCE {
             return self.flash(format!("Select {AT_ONCE} or fewer to open them together"), cx);
         }
+        // Archives come apart as one job: only one runs at a time.
+        let mut archives = Vec::new();
         for path in self.chosen.clone() {
             if path.is_dir() {
                 cx.emit(BrowserEvent::OpenInNewTab(path));
+            } else if self.extracts_on_open(&path) {
+                archives.push(path);
             } else if let Err(error) = self.open_file(&path) {
                 let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 self.flash(format!("Couldn't open {name}: {error}"), cx);
             }
+        }
+        if !archives.is_empty() {
+            self.extract(archives, cx);
         }
     }
 

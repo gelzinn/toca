@@ -3,6 +3,7 @@
 //! and every piece here is tested without a display.
 
 pub mod address;
+pub mod archive;
 pub mod chooser;
 pub mod cloud;
 pub mod cloud_transfer;

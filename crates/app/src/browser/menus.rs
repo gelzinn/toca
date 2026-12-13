@@ -224,14 +224,18 @@ impl Browser {
         let mut menu = MenuBuilder::default();
         let (has_clipboard, can_undo, copying) = {
             let ops = self.ops.read(cx);
-            (ops.has_clipboard(), ops.can_undo(), ops.job.as_ref().map(|job| job.mode))
+            (ops.has_clipboard(), ops.can_undo(), ops.job.as_ref().map(|job| job.work))
         };
         let tools = cx.global::<DevTools>();
         let editors = tools.editors.clone();
         let omarchy_editor = tools.omarchy_editor.clone();
         let in_trash = trash::is_in_trash(&self.dir);
-        if let Some(mode) = copying {
-            let label = if mode == Mode::Move { "Stop Moving" } else { "Stop Copying" };
+        if let Some(work) = copying {
+            let label = match work {
+                Work::Transfer(Mode::Move) => "Stop Moving",
+                Work::Transfer(Mode::Copy) => "Stop Copying",
+                Work::Extract => "Stop Extracting",
+            };
             menu.entry(label, Some("Esc"), |this, _, cx| this.ops.update(cx, |ops, _| ops.stop()));
             menu.separator();
         }
@@ -244,6 +248,10 @@ impl Browser {
         match entry {
             Some(entry) => {
                 menu.entry("Open", Some("Enter"), |this, _, cx| this.open_selected(cx));
+                if !entry.is_dir() && self.extractable(&entry.path) {
+                    let archive = entry.path.clone();
+                    menu.entry("Extract Here", None, move |this, _, cx| this.extract(vec![archive.clone()], cx));
+                }
                 if self.in_cloud && !entry.is_dir() {
                     if self.in_drive {
                         let path = entry.path.clone();
@@ -379,6 +387,10 @@ impl Browser {
     /// The menu for several entries selected at once: what can be done to all of them.
     fn several_menu(&self, menu: &mut MenuBuilder, paths: Vec<PathBuf>) {
         menu.entry(format!("Open {} Items", paths.len()), Some("Enter"), |this, _, cx| this.open_selected(cx));
+        if paths.iter().all(|path| self.extractable(path)) {
+            let archives = paths.clone();
+            menu.entry("Extract Here", None, move |this, _, cx| this.extract(archives.clone(), cx));
+        }
         menu.separator();
         let changeable = !paths.iter().any(|p| trash::is_in_trash(p));
         if changeable {
