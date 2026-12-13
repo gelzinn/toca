@@ -7,8 +7,8 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
-        OnceLock,
-        atomic::{AtomicBool, Ordering},
+        Arc, OnceLock,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     thread,
     time::Duration,
@@ -26,6 +26,12 @@ const ENDINGS: &[&str] = &[
 /// How often an extraction going on is looked at: whether it was stopped, and how far it has
 /// read.
 const POLL: Duration = Duration::from_millis(100);
+
+/// What bsdtar says each time it wants a password.
+const ASKS: &str = "Enter passphrase:";
+
+/// Why an archive that wants a password didn't come apart.
+const LOCKED: &str = "it's protected by a password";
 
 /// What runs bsdtar, in a session of its own that setsid gives it, with the folder it fills
 /// first and bsdtar's words after.
@@ -138,12 +144,20 @@ fn run(
     }
     let opened = fs::canonicalize(archive).map_err(Unfinished::from)?;
     let mut child = spawn(&opened, into, passphrase).map_err(Unfinished::from)?;
-    // What it says is read as it goes, so a long complaint never fills the pipe and stalls it.
+    // What it says is read as it goes, so a long complaint never fills the pipe and stalls it,
+    // counting each time it asks for a password.
     let mut stderr = child.stderr.take().expect("stderr is piped");
-    let said = thread::spawn(move || {
-        let mut text = String::new();
-        let _ = stderr.read_to_string(&mut text);
-        text
+    let asked = Arc::new(AtomicUsize::new(0));
+    let said = thread::spawn({
+        let asked = asked.clone();
+        move || {
+            let (mut text, mut chunk) = (Vec::new(), [0; 4096]);
+            while let Ok(read @ 1..) = stderr.read(&mut chunk) {
+                text.extend_from_slice(&chunk[..read]);
+                asked.store(String::from_utf8_lossy(&text).matches(ASKS).count(), Ordering::Relaxed);
+            }
+            String::from_utf8_lossy(&text).into_owned()
+        }
     });
     let status = loop {
         if let Some(status) = child.try_wait().map_err(Unfinished::from)? {
@@ -153,6 +167,13 @@ fn run(
             stop(&mut child);
             let _ = said.join();
             return Err(Unfinished::from(io::ErrorKind::Interrupted.into()));
+        }
+        // Asked once more than there's a password for, bsdtar has none that opens it, and
+        // would ask thousands of times more: seconds, when each try works out an AES key.
+        if asked.load(Ordering::Relaxed) > usize::from(passphrase.is_some()) {
+            stop(&mut child);
+            let _ = said.join();
+            return Err(Unfinished { error: io::Error::other(LOCKED), locked: true, left: None });
         }
         if let Some(read) = read_so_far(child.id(), &opened) {
             progress(read.min(size), size);
@@ -229,7 +250,7 @@ fn position(fdinfo: &str) -> Option<u64> {
 fn complaint(said: &str) -> (Option<String>, bool) {
     let lower = said.to_lowercase();
     if lower.contains("passphrase") {
-        return (Some("it's protected by a password".into()), true);
+        return (Some(LOCKED.into()), true);
     }
     if lower.contains("encrypt") {
         return (Some("it's locked in a way bsdtar can't open".into()), false);
@@ -327,12 +348,18 @@ mod tests {
 
     /// A zip locked with "pw", holding secret.txt and other.txt.
     fn locked_zip(root: &Path) -> PathBuf {
+        locked_zip_with(root, "zipcrypt")
+    }
+
+    /// The same, locked the way `encryption` says: zipcrypt, the old way, or aes256.
+    fn locked_zip_with(root: &Path, encryption: &str) -> PathBuf {
         let src = root.join("src");
         fs::create_dir(&src).unwrap();
         fs::write(src.join("secret.txt"), "shh").unwrap();
         fs::write(src.join("other.txt"), "more").unwrap();
         let archive = root.join("locked.zip");
-        let lock = ["--options", "zip:encryption=zipcrypt", "--passphrase", "pw"];
+        let options = format!("zip:encryption={encryption}");
+        let lock = ["--options", &options, "--passphrase", "pw"];
         pack(&archive, &src, &["secret.txt", "other.txt"], &lock);
         archive
     }
@@ -511,16 +538,21 @@ mod tests {
         if !bsdtar_here() {
             return;
         }
-        let root = tempfile::tempdir().unwrap();
-        let archive = locked_zip(root.path());
-        let never = AtomicBool::new(false);
-        let wrong = extract(&archive, Some("nope"), &never, &mut |_, _| {}).unwrap_err();
-        assert!(wrong.locked);
-        assert_eq!(names(root.path()), ["locked.zip", "src"]);
-        let placed = extract(&archive, Some("pw"), &never, &mut |_, _| {}).unwrap();
-        assert_eq!(placed, root.path().join("locked"));
-        assert_eq!(fs::read_to_string(placed.join("secret.txt")).unwrap(), "shh");
-        assert_eq!(fs::read_to_string(placed.join("other.txt")).unwrap(), "more", "one password opens every entry");
+        for encryption in ["zipcrypt", "aes256"] {
+            let root = tempfile::tempdir().unwrap();
+            let archive = locked_zip_with(root.path(), encryption);
+            let never = AtomicBool::new(false);
+            let started = std::time::Instant::now();
+            let wrong = extract(&archive, Some("nope"), &never, &mut |_, _| {}).unwrap_err();
+            assert!(wrong.locked, "{encryption}");
+            assert!(started.elapsed() < Duration::from_secs(2), "{encryption}: bsdtar wasn't left trying");
+            assert_eq!(names(root.path()), ["locked.zip", "src"], "{encryption}");
+            let placed = extract(&archive, Some("pw"), &never, &mut |_, _| {}).unwrap();
+            assert_eq!(placed, root.path().join("locked"));
+            assert_eq!(fs::read_to_string(placed.join("secret.txt")).unwrap(), "shh", "{encryption}");
+            let other = fs::read_to_string(placed.join("other.txt")).unwrap();
+            assert_eq!(other, "more", "{encryption}: one password opens every entry");
+        }
     }
 
     #[test]
