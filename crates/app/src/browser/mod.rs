@@ -70,6 +70,7 @@ mod kept;
 mod list;
 mod menus;
 mod navigation;
+mod password;
 mod picker;
 mod place_menus;
 mod preview;
@@ -92,6 +93,7 @@ use self::{
     items::icon_column,
     list::LIST_ICON,
     menus::Menu,
+    password::PasswordPrompt,
     properties::Properties,
     question::Question,
     repo::git_color,
@@ -290,6 +292,8 @@ pub struct Browser {
     crumb_press: Option<(PathBuf, Point<Pixels>, bool)>,
     /// Asking before deleting for good.
     question: Option<Question>,
+    /// The password of an archive being taken apart, asked for.
+    password: Option<PasswordPrompt>,
     properties: Option<Properties>,
     location_edit: Option<LocationEdit>,
     /// How wide the path's row was when last drawn, to know how many steps fit in it.
@@ -378,6 +382,7 @@ impl Browser {
             band: None,
             crumb_press: None,
             question: None,
+            password: None,
             properties: None,
             location_edit: None,
             crumbs_width: Rc::default(),

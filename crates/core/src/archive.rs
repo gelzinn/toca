@@ -30,16 +30,18 @@ const POLL: Duration = Duration::from_millis(100);
 /// What runs bsdtar, in a session of its own that setsid gives it, with the folder it fills
 /// first and bsdtar's words after.
 ///
-/// With no terminal in that session, bsdtar can't ask for a password where no one would see,
-/// and gives up instead. A stand-in watches
+/// With no terminal in that session, bsdtar can't ask for a password where no one would see:
+/// it reads the one toca hands it, on its input, and gives up with none. A stand-in watches
 /// toca from the other end of the script's input, which toca keeps open while it waits: when
 /// that closes before bsdtar is done, toca has gone without stopping it, so the stand-in ends
 /// everything in the session but itself and takes the folder away. Once bsdtar is done the
 /// script ends the stand-in, so a toca closing its end afterwards ends nothing.
 const SCRIPT: &str = r#"work=$1
 shift
+pass=${TOCA_PASSPHRASE-}
+unset TOCA_PASSPHRASE
 exec 3<&0
-"$@" </dev/null 3<&- &
+printf '%s\n' "$pass" | "$@" 3<&- &
 b=$!
 {
   cat <&3
@@ -74,19 +76,22 @@ pub fn available() -> bool {
 #[derive(Debug)]
 pub struct Unfinished {
     pub error: io::Error,
+    /// The archive wants a password: none was given, or the one given didn't open it.
+    pub locked: bool,
     /// What had come out, when it couldn't be taken away again.
     pub left: Option<PathBuf>,
 }
 
 impl Unfinished {
     fn from(error: io::Error) -> Self {
-        Self { error, left: None }
+        Self { error, locked: false, left: None }
     }
 }
 
 /// Takes what `archive` holds out into the folder it's in, and returns where it went: the one
 /// thing an archive holds, under its own name, or a folder named after the archive holding
 /// all of them. A name already taken gets " (2)" and so on, so nothing is replaced.
+/// `passphrase` opens an archive locked with one.
 ///
 /// It all comes out first into a hidden folder beside the archive, so nothing half made shows
 /// under its final name. When it fails or is stopped, or toca goes away without stopping it,
@@ -94,14 +99,19 @@ impl Unfinished {
 /// archive. Nothing lands outside it: bsdtar drops the leading "/" of an absolute path, and
 /// refuses an entry with a ".." or one that would be written through a link it made.
 /// `progress` hears how much of the archive has been read, of its size.
-pub fn extract(archive: &Path, cancel: &AtomicBool, progress: &mut dyn FnMut(u64, u64)) -> Result<PathBuf, Unfinished> {
+pub fn extract(
+    archive: &Path,
+    passphrase: Option<&str>,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<PathBuf, Unfinished> {
     let dir = archive.parent().ok_or_else(|| Unfinished::from(io::Error::other("it isn't in a folder")))?;
     let name = archive.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let stem = ops::split_extension(&name).0.to_string();
     let size = fs::metadata(archive).map_err(Unfinished::from)?.len();
     let work = ops::free_name(dir, &format!(".{stem}.extracting"));
     fs::create_dir(&work).map_err(Unfinished::from)?;
-    let ran = run(archive, &work, size, cancel, progress);
+    let ran = run(archive, &work, size, passphrase, cancel, progress);
     let mut unfinished = match ran.and_then(|()| place(&work, dir, &stem).map_err(Unfinished::from)) {
         Ok(placed) => return Ok(placed),
         Err(unfinished) => unfinished,
@@ -118,6 +128,7 @@ fn run(
     archive: &Path,
     into: &Path,
     size: u64,
+    passphrase: Option<&str>,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<(), Unfinished> {
@@ -126,7 +137,7 @@ fn run(
         return Err(Unfinished::from(io::ErrorKind::Interrupted.into()));
     }
     let opened = fs::canonicalize(archive).map_err(Unfinished::from)?;
-    let mut child = spawn(&opened, into).map_err(Unfinished::from)?;
+    let mut child = spawn(&opened, into, passphrase).map_err(Unfinished::from)?;
     // What it says is read as it goes, so a long complaint never fills the pipe and stalls it.
     let mut stderr = child.stderr.take().expect("stderr is piped");
     let said = thread::spawn(move || {
@@ -155,13 +166,14 @@ fn run(
         progress(size, size);
         return Ok(());
     }
-    let line = complaint(&said).unwrap_or_else(|| format!("bsdtar stopped ({status})"));
-    Err(Unfinished { error: io::Error::other(line), left: None })
+    let (line, locked) = complaint(&said);
+    let line = line.unwrap_or_else(|| format!("bsdtar stopped ({status})"));
+    Err(Unfinished { error: io::Error::other(line), locked, left: None })
 }
 
 /// Starts bsdtar on `archive` into `into` through [`SCRIPT`], with its input left open for as
 /// long as toca is here.
-fn spawn(archive: &Path, into: &Path) -> io::Result<Child> {
+fn spawn(archive: &Path, into: &Path, passphrase: Option<&str>) -> io::Result<Child> {
     if !available() {
         return Err(io::Error::new(io::ErrorKind::NotFound, "bsdtar isn't installed: it comes with libarchive"));
     }
@@ -172,6 +184,12 @@ fn spawn(archive: &Path, into: &Path) -> io::Result<Child> {
     // started with a bare environment, bsdtar skips every name with an accent and fails the
     // whole archive. C.UTF-8 also keeps its messages in the English `complaint` reads.
     command.env("LC_ALL", "C.UTF-8");
+    // In the environment, which only its owner can read, rather than in the arguments, which
+    // anyone can.
+    match passphrase {
+        Some(passphrase) => command.env("TOCA_PASSPHRASE", passphrase),
+        None => command.env_remove("TOCA_PASSPHRASE"),
+    };
     command.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn()
 }
 
@@ -205,17 +223,23 @@ fn position(fdinfo: &str) -> Option<u64> {
     fdinfo.lines().find_map(|line| line.strip_prefix("pos:")).and_then(|pos| pos.trim().parse().ok())
 }
 
-/// What bsdtar said went wrong, in a line. Its last line is often only that it stopped
-/// because of the others, so the first that says something is taken; a missing password is
-/// said in toca's words.
-fn complaint(said: &str) -> Option<String> {
-    if said.to_lowercase().contains("passphrase") {
-        return Some("it's protected by a password, which toca can't ask for yet".into());
+/// What bsdtar said went wrong, in a line, and whether it's that the archive wants a password.
+/// Its last line is often only that it stopped because of the others, so the first that says
+/// something is taken. A password is said in toca's words, and so is a lock bsdtar can't open.
+fn complaint(said: &str) -> (Option<String>, bool) {
+    let lower = said.to_lowercase();
+    if lower.contains("passphrase") {
+        return (Some("it's protected by a password".into()), true);
     }
-    said.lines()
+    if lower.contains("encrypt") {
+        return (Some("it's locked in a way bsdtar can't open".into()), false);
+    }
+    let line = said
+        .lines()
         .map(|line| line.trim().trim_start_matches("bsdtar:").trim())
         .find(|line| !line.is_empty() && !line.starts_with("Error exit delayed"))
-        .map(str::to_string)
+        .map(str::to_string);
+    (line, false)
 }
 
 /// Moves what came out into `dir`: the one thing the archive held, or the folder holding all
@@ -266,7 +290,7 @@ mod tests {
     }
 
     fn extract_here(archive: &Path) -> Result<PathBuf, Unfinished> {
-        extract(archive, &AtomicBool::new(false), &mut |_, _| {})
+        extract(archive, None, &AtomicBool::new(false), &mut |_, _| {})
     }
 
     /// What's in `dir`, hidden entries included, as sorted names.
@@ -301,6 +325,18 @@ mod tests {
         done()
     }
 
+    /// A zip locked with "pw", holding secret.txt and other.txt.
+    fn locked_zip(root: &Path) -> PathBuf {
+        let src = root.join("src");
+        fs::create_dir(&src).unwrap();
+        fs::write(src.join("secret.txt"), "shh").unwrap();
+        fs::write(src.join("other.txt"), "more").unwrap();
+        let archive = root.join("locked.zip");
+        let lock = ["--options", "zip:encryption=zipcrypt", "--passphrase", "pw"];
+        pack(&archive, &src, &["secret.txt", "other.txt"], &lock);
+        archive
+    }
+
     #[test]
     fn archives_are_told_by_their_ending_alone() {
         for name in ["export.zip", "Fotos.ZIP", "backup.tar.gz", "site.tgz", "src.tar.zst", "a.7z", "b.rar", "c.tar"] {
@@ -325,7 +361,7 @@ mod tests {
         let archive = root.path().join("export.zip");
         pack(&archive, &src, &["readme.txt", "docs", "relatório de ação.txt"], &[]);
         let mut heard = Vec::new();
-        let placed = extract(&archive, &AtomicBool::new(false), &mut |read, of| heard.push((read, of))).unwrap();
+        let placed = extract(&archive, None, &AtomicBool::new(false), &mut |read, of| heard.push((read, of))).unwrap();
         assert_eq!(placed, root.path().join("export"));
         assert_eq!(fs::read_to_string(placed.join("readme.txt")).unwrap(), "hello");
         assert_eq!(fs::read_to_string(placed.join("docs/guia.md")).unwrap(), "olá");
@@ -452,9 +488,62 @@ mod tests {
         let archive = root.path().join("fake.zip");
         fs::write(&archive, "not an archive at all").unwrap();
         let unfinished = extract_here(&archive).unwrap_err();
-        assert!(unfinished.left.is_none());
+        assert!(!unfinished.locked && unfinished.left.is_none());
         assert!(!unfinished.error.to_string().is_empty());
         assert_eq!(names(root.path()), ["fake.zip"]);
+    }
+
+    #[test]
+    fn a_locked_archive_asks_for_its_password_rather_than_wait_for_one() {
+        if !bsdtar_here() {
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let archive = locked_zip(root.path());
+        let unfinished = extract_here(&archive).unwrap_err();
+        assert!(unfinished.locked);
+        assert!(unfinished.error.to_string().contains("password"), "{}", unfinished.error);
+        assert_eq!(names(root.path()), ["locked.zip", "src"], "nothing is left, not even what came out wrong");
+    }
+
+    #[test]
+    fn its_password_opens_a_locked_archive_and_a_wrong_one_doesnt() {
+        if !bsdtar_here() {
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let archive = locked_zip(root.path());
+        let never = AtomicBool::new(false);
+        let wrong = extract(&archive, Some("nope"), &never, &mut |_, _| {}).unwrap_err();
+        assert!(wrong.locked);
+        assert_eq!(names(root.path()), ["locked.zip", "src"]);
+        let placed = extract(&archive, Some("pw"), &never, &mut |_, _| {}).unwrap();
+        assert_eq!(placed, root.path().join("locked"));
+        assert_eq!(fs::read_to_string(placed.join("secret.txt")).unwrap(), "shh");
+        assert_eq!(fs::read_to_string(placed.join("other.txt")).unwrap(), "more", "one password opens every entry");
+    }
+
+    #[test]
+    fn a_password_never_reaches_the_arguments() {
+        if !bsdtar_here() {
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let archive = root.path().join("stuck.zip");
+        fifo(&archive);
+        let mut child = spawn(&archive, root.path(), Some("hunter2")).unwrap();
+        let pid = child.id();
+        thread::sleep(Duration::from_millis(200));
+        let children = fs::read_to_string(format!("/proc/{pid}/task/{pid}/children")).unwrap();
+        let family: Vec<String> =
+            std::iter::once(pid.to_string()).chain(children.split_whitespace().map(Into::into)).collect();
+        assert!(family.len() > 1, "bsdtar runs under the script");
+        for pid in family {
+            let cmdline = fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+            assert!(!String::from_utf8_lossy(&cmdline).contains("hunter2"), "process {pid}");
+        }
+        stop(&mut child);
+        assert!(soon(|| !group_alive(pid)), "bsdtar was left running");
     }
 
     #[test]
@@ -473,7 +562,7 @@ mod tests {
                 thread::sleep(Duration::from_millis(300));
                 cancel.store(true, Ordering::Relaxed);
             });
-            extract(&archive, &cancel, &mut |_, _| {}).unwrap_err()
+            extract(&archive, None, &cancel, &mut |_, _| {}).unwrap_err()
         });
         assert_eq!(unfinished.error.kind(), io::ErrorKind::Interrupted);
         assert!(started.elapsed() < Duration::from_secs(5), "bsdtar was left running");
@@ -485,7 +574,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let archive = root.path().join("never.zip");
         fs::write(&archive, "whatever").unwrap();
-        let unfinished = extract(&archive, &AtomicBool::new(true), &mut |_, _| {}).unwrap_err();
+        let unfinished = extract(&archive, None, &AtomicBool::new(true), &mut |_, _| {}).unwrap_err();
         assert_eq!(unfinished.error.kind(), io::ErrorKind::Interrupted);
         assert_eq!(names(root.path()), ["never.zip"]);
     }
@@ -501,7 +590,7 @@ mod tests {
         let work = root.path().join(".stuck.extracting");
         fs::create_dir(&work).unwrap();
         fs::write(work.join("half"), "written before toca went").unwrap();
-        let mut child = spawn(&archive, &work).unwrap();
+        let mut child = spawn(&archive, &work, None).unwrap();
         thread::sleep(Duration::from_millis(300));
         assert!(child.try_wait().unwrap().is_none(), "bsdtar waits on the pipe");
         // What toca's going away does to the script: its end of the input closes.
@@ -525,7 +614,7 @@ mod tests {
         pack(&archive, &src, &["a"], &[]);
         let work = root.path().join("out");
         fs::create_dir(&work).unwrap();
-        let mut child = spawn(&archive, &work).unwrap();
+        let mut child = spawn(&archive, &work, None).unwrap();
         // As run does: wait() would close the input first, which is toca going away.
         let status = loop {
             if let Some(status) = child.try_wait().unwrap() {
@@ -548,8 +637,11 @@ mod tests {
     #[test]
     fn bsdtars_first_real_complaint_is_kept() {
         let said = "bsdtar: ../escape.txt: Path contains '..'\nbsdtar: Error exit delayed from previous errors.\n";
-        assert_eq!(complaint(said).as_deref(), Some("../escape.txt: Path contains '..'"));
-        assert_eq!(complaint("bsdtar: Incorrect passphrase\n").as_deref().map(|s| s.contains("password")), Some(true));
-        assert_eq!(complaint(""), None);
+        assert_eq!(complaint(said), (Some("../escape.txt: Path contains '..'".into()), false));
+        let (line, locked) = complaint("a.txt: Too many incorrect passphrases: Unknown error -1\n");
+        assert!(locked && line.unwrap().contains("password"));
+        let (line, locked) = complaint("bsdtar: x.rar: RAR encryption support unavailable.\n");
+        assert!(!locked && line.unwrap().contains("locked"));
+        assert_eq!(complaint(""), (None, false));
     }
 }
