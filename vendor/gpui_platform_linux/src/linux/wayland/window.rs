@@ -46,7 +46,9 @@ use gpui::{
     popup::PopupOptions,
     px, size,
 };
-use gpui_renderer_wgpu::{CompositorGpuHint, WgpuRenderer, WgpuSurfaceConfig, wgpu};
+use gpui_renderer_wgpu::{
+    CompositorGpuHint, GpuContext, WgpuAtlas, WgpuContext, WgpuRenderer, WgpuSurfaceConfig, wgpu,
+};
 
 #[derive(Default)]
 pub(crate) struct Callbacks {
@@ -123,6 +125,15 @@ pub struct WaylandWindowState {
     /// Taken when the window is dropped. Its GPU objects use the Wayland connection, so they
     /// mustn't outlive the window, which a display mode switch relies on.
     renderer: Option<WgpuRenderer>,
+    /// What the window is drawn with before its renderer exists and after: GPUI lays out and
+    /// paints the window's first frame as soon as it opens, and the glyphs it rasterizes wait
+    /// here for the GPU.
+    atlas: Arc<WgpuAtlas>,
+    /// What's needed to make the renderer of a window shown before the GPU is ready, which is
+    /// made once the compositor has shown it.
+    deferred_renderer: Option<(GpuContext, Option<CompositorGpuHint>)>,
+    /// Whether the window, configured, waits for the GPU to get ready to make its renderer.
+    waiting_for_gpu: bool,
     bounds: Bounds<Pixels>,
     scale: f32,
     input_handler: Option<PlatformInputHandler>,
@@ -576,26 +587,39 @@ impl WaylandWindowState {
                 .size
                 .map(|dimension| px(f32::from(dimension).max(1.0)));
         }
-        let renderer = {
-            let raw_window = RawWindow {
-                window: surface.id().as_ptr().cast::<c_void>(),
-                display: surface
-                    .backend()
-                    .upgrade()
-                    .unwrap()
-                    .display_ptr()
-                    .cast::<c_void>(),
-            };
+        // The first window of an app that set a placeholder colour is shown in it as soon as the
+        // compositor configures it, and its renderer made after, as the GPU can take a hundred
+        // milliseconds or more to get ready the first time. Vulkan and EGL put their own buffers
+        // on the surface once the renderer exists, so the placeholder has to come first.
+        let defer = gpu_context.borrow().is_none()
+            && parent.is_none()
+            && surface_state.decoration().is_some()
+            && super::placeholder::can_show(
+                viewport.as_ref(),
+                globals.single_pixel_buffer.as_ref(),
+            );
+        let (renderer, deferred_renderer) = if defer {
+            (None, Some((gpu_context, compositor_gpu)))
+        } else {
+            let raw_window = raw_window(&surface);
             let config = WgpuSurfaceConfig {
                 size: Size {
                     width: DevicePixels(f32::from(bounds.size.width) as i32),
                     height: DevicePixels(f32::from(bounds.size.height) as i32),
                 },
-                transparent: true,
+                // GPUI asks for the compositor's decorations and an opaque window as soon as the
+                // window exists, unless the app asks otherwise, so where the compositor draws
+                // decorations the renderer starts opaque rather than build its pipelines twice.
+                transparent: surface_state.decoration().is_none(),
                 // Prefer Mailbox to avoid blocking. Falls back to FIFO if Mailbox is unsupported.
                 preferred_present_mode: Some(wgpu::PresentMode::Mailbox),
             };
-            WgpuRenderer::new(gpu_context, &raw_window, config, compositor_gpu)?
+            let renderer = WgpuRenderer::new(gpu_context, &raw_window, config, compositor_gpu)?;
+            (Some(renderer), None)
+        };
+        let atlas = match &renderer {
+            Some(renderer) => renderer.sprite_atlas().clone(),
+            None => Arc::new(WgpuAtlas::without_gpu()),
         };
 
         if let WaylandSurfaceState::Xdg(ref xdg_state) = surface_state {
@@ -607,12 +631,9 @@ impl WaylandWindowState {
                 xdg_state.toplevel.set_app_id(app_id.clone());
             }
 
-            // Set max window size based on the GPU's maximum texture dimension.
-            // This prevents the window from being resized larger than what the GPU can render.
-            let max_texture_size = renderer.max_texture_size() as i32;
-            xdg_state
-                .toplevel
-                .set_max_size(max_texture_size, max_texture_size);
+            if let Some(renderer) = &renderer {
+                limit_size(&xdg_state.toplevel, renderer);
+            }
         }
 
         Ok(Self {
@@ -627,7 +648,10 @@ impl WaylandWindowState {
             globals,
             outputs: FxHashMap::default(),
             display: None,
-            renderer: Some(renderer),
+            renderer,
+            atlas,
+            deferred_renderer,
+            waiting_for_gpu: false,
             bounds,
             scale: 1.0,
             input_handler: None,
@@ -654,6 +678,36 @@ impl WaylandWindowState {
             client_corner_radii: Corners::default(),
             accesskit_adapter: None,
         })
+    }
+
+    /// Makes the renderer of a window shown before the GPU was ready.
+    fn make_deferred_renderer(&mut self) -> anyhow::Result<()> {
+        let Some((gpu_context, compositor_gpu)) = self.deferred_renderer.take() else {
+            return Ok(());
+        };
+        self.waiting_for_gpu = false;
+        // Sends the placeholder to the compositor before the GPU work.
+        if let Some(backend) = self.surface.backend().upgrade() {
+            backend.flush().ok();
+        }
+        let config = WgpuSurfaceConfig {
+            size: self.bounds.to_device_pixels(self.scale).size,
+            transparent: self.is_transparent(),
+            preferred_present_mode: Some(wgpu::PresentMode::Mailbox),
+        };
+        let renderer = WgpuRenderer::new_with_atlas(
+            gpu_context,
+            &raw_window(&self.surface),
+            config,
+            compositor_gpu,
+            Some(self.atlas.clone()),
+        )?;
+        if let Some(toplevel) = self.surface_state.toplevel() {
+            limit_size(toplevel, &renderer);
+        }
+        self.renderer = Some(renderer);
+        self.update_subpixel_layout();
+        Ok(())
     }
 
     pub fn is_transparent(&self) -> bool {
@@ -1033,6 +1087,10 @@ impl WaylandWindowStatePtr {
     }
 
     pub fn scheduled_frame_fired(&self) {
+        if self.frame_loop.get() == FrameLoop::Unconfigured && self.state.borrow().waiting_for_gpu {
+            self.start_drawing();
+            return;
+        }
         if self.frame_loop.get() == FrameLoop::Scheduled {
             // Stamped when the frame turn starts rather than when it was
             // scheduled, as display-driven signals are on other platforms:
@@ -1102,6 +1160,58 @@ impl WaylandWindowStatePtr {
         } else {
             client.disable_ime();
         }
+    }
+
+    /// Draws the window's first frame once it's configured: right away when it has its renderer
+    /// or the GPU is ready to make it, or once the GPU is, the window showing its placeholder
+    /// until then and keeping it the size each configure gives. A window that can't be drawn
+    /// is closed.
+    fn start_drawing(&self) {
+        let ready = {
+            let mut state = self.state.borrow_mut();
+            if state.deferred_renderer.is_none() {
+                true
+            } else if WgpuContext::vulkan_instance_ready() {
+                if let Err(error) = state.make_deferred_renderer() {
+                    drop(state);
+                    log::error!("the window can't be drawn: {error:#}");
+                    self.close();
+                    return;
+                }
+                true
+            } else {
+                if !state.waiting_for_gpu {
+                    state.waiting_for_gpu = true;
+                    let ping = self.frame_ping.clone();
+                    WgpuContext::when_vulkan_instance_ready(move || ping.ping());
+                }
+                false
+            }
+        };
+        if ready {
+            self.frame(None, FrameRequestSource::NativeCallback);
+        }
+    }
+
+    /// Shows the window in the colour the app set for it, while the window waits for the GPU
+    /// to make its renderer and the window has no see-through parts. Never once the renderer
+    /// exists: the surface is Vulkan's or EGL's then.
+    fn show_placeholder(&self) {
+        let state = self.state.borrow();
+        if state.deferred_renderer.is_none()
+            || state.background_appearance != WindowBackgroundAppearance::Opaque
+            || state.decorations != WindowDecorations::Server
+        {
+            return;
+        }
+        let size = state.bounds.size.map(|value| f32::from(value) as i32);
+        super::placeholder::show(
+            &state.surface,
+            state.viewport.as_ref(),
+            state.globals.single_pixel_buffer.as_ref(),
+            &state.globals.qh,
+            (size.width, size.height),
+        );
     }
 
     pub fn handle_xdg_surface_event(&self, event: xdg_surface::Event) {
@@ -1197,7 +1307,8 @@ impl WaylandWindowStatePtr {
             let initial_configure = self.frame_loop.get() == FrameLoop::Unconfigured;
             update_window(state);
             if initial_configure {
-                self.frame(None, FrameRequestSource::NativeCallback);
+                self.show_placeholder();
+                self.start_drawing();
             } else {
                 self.request_redraw();
             }
@@ -2118,12 +2229,7 @@ impl PlatformWindow for WaylandWindow {
     }
 
     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
-        self.borrow()
-            .renderer
-            .as_ref()
-            .expect("the renderer is only taken when the window is dropped")
-            .sprite_atlas()
-            .clone()
+        self.borrow().atlas.clone()
     }
 
     fn show_window_menu(&self, position: Point<Pixels>) {
@@ -2642,4 +2748,23 @@ fn inset_by_tiling(mut bounds: Bounds<Pixels>, inset: Pixels, tiling: Tiling) ->
     }
 
     bounds
+}
+
+/// The surface's handles for the renderer to draw on.
+fn raw_window(surface: &wl_surface::WlSurface) -> RawWindow {
+    RawWindow {
+        window: surface.id().as_ptr().cast::<c_void>(),
+        display: surface
+            .backend()
+            .upgrade()
+            .unwrap()
+            .display_ptr()
+            .cast::<c_void>(),
+    }
+}
+
+/// Keeps the window no larger than the GPU's largest texture, which it couldn't draw.
+fn limit_size(toplevel: &xdg_toplevel::XdgToplevel, renderer: &WgpuRenderer) {
+    let max_texture_size = renderer.max_texture_size() as i32;
+    toplevel.set_max_size(max_texture_size, max_texture_size);
 }

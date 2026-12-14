@@ -32,7 +32,9 @@ mod workspace;
 
 use std::{path::PathBuf, process::ExitCode, time::Duration};
 
-use gpui::{App, Bounds, Focusable, KeyBinding, WindowBounds, WindowOptions, actions, prelude::*, px, size};
+use gpui::{
+    App, Bounds, Focusable, Font, FontWeight, KeyBinding, WindowBounds, WindowOptions, actions, prelude::*, px, size,
+};
 
 use crate::{
     browser::*,
@@ -83,10 +85,17 @@ fn main() -> ExitCode {
         first => Start::Browse(first.map(PathBuf::from)),
     };
 
+    // The slowest things to start, each on a thread of its own while GPUI starts.
+    gpui_renderer_wgpu::WgpuContext::start_vulkan_instance();
+    theme::start_reading_look();
     let platform = gpui_platform::current_platform(false);
     let glyphs = drag_icon::Glyphs(platform.text_system());
     gpui::Application::with_platform(platform).run(move |cx: &mut App| {
-        cx.set_global(Theme::from_desktop());
+        Theme::colors_from_desktop().install(cx);
+        theme::apply_look_when_read(cx, {
+            let glyphs = glyphs.clone();
+            move |cx| warm_fonts(&glyphs, cx)
+        });
         cx.set_global(glyphs);
         desktop_watch::start(cx);
         mount_watch::start(cx);
@@ -130,6 +139,25 @@ fn main() -> ExitCode {
         }
     });
     ExitCode::SUCCESS
+}
+
+/// Matches the window's font against the system's fonts, once for each weight toca draws it in,
+/// on a thread of its own. The text system does it the first time it lays out a weight, about
+/// 10 ms each with a few thousand fonts installed, and the first frame would wait for it; here
+/// it's done while the window waits for its GPU.
+fn warm_fonts(glyphs: &drag_icon::Glyphs, cx: &App) {
+    let theme = cx.global::<Theme>();
+    let (family, size) = (theme.font.clone(), theme.text_size);
+    let text = cx.text_system().clone();
+    let platform_text = glyphs.0.clone();
+    cx.background_executor()
+        .spawn(async move {
+            let weights = [FontWeight::NORMAL, FontWeight::SEMIBOLD, FontWeight::BOLD];
+            text.prewarm_fonts(&weights.map(|weight| Font { weight, ..gpui::font(family.clone()) }));
+            // Text given no font is laid out in the system's sans-serif.
+            platform_text.layout_line("", size, &[]);
+        })
+        .detach();
 }
 
 fn open_browser(arg: Option<PathBuf>, cx: &mut App) {

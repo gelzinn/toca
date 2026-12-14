@@ -63,9 +63,19 @@ struct PendingUpload {
     data: Vec<u8>,
 }
 
-struct WgpuAtlasTextures {
+/// The largest texture an atlas without a GPU yet allocates, which every GPU wgpu runs on can
+/// make.
+const MAX_TEXTURE_SIZE_WITHOUT_GPU: u32 = 2048;
+
+struct AtlasGpu {
     device: Arc<wgpu::Device>,
     queue: Arc<wgpu::Queue>,
+}
+
+struct WgpuAtlasTextures {
+    /// The GPU the textures are made on. An atlas can be filled before there's one, keeping
+    /// what's put in it until one is attached.
+    gpu: Option<AtlasGpu>,
     max_texture_size: u32,
     color_texture_format: wgpu::TextureFormat,
     storage: WgpuAtlasStorage,
@@ -90,9 +100,31 @@ impl WgpuAtlas {
         color_texture_format: wgpu::TextureFormat,
     ) -> Self {
         let max_texture_size = device.limits().max_texture_dimension_2d;
+        Self::with(
+            Some(AtlasGpu { device, queue }),
+            max_texture_size,
+            color_texture_format,
+        )
+    }
+
+    /// An atlas to fill before the GPU it will be drawn with is ready, such as for a window
+    /// shown before then. Its tiles are kept, and their pixels uploaded, once `attach` gives
+    /// it the GPU.
+    pub fn without_gpu() -> Self {
+        Self::with(
+            None,
+            MAX_TEXTURE_SIZE_WITHOUT_GPU,
+            wgpu::TextureFormat::Bgra8Unorm,
+        )
+    }
+
+    fn with(
+        gpu: Option<AtlasGpu>,
+        max_texture_size: u32,
+        color_texture_format: wgpu::TextureFormat,
+    ) -> Self {
         let state = AtlasState::new(WgpuAtlasTextures {
-            device,
-            queue,
+            gpu,
             max_texture_size,
             color_texture_format,
             storage: WgpuAtlasStorage::default(),
@@ -118,6 +150,43 @@ impl WgpuAtlas {
         )
     }
 
+    /// Gives an atlas made `without_gpu` the GPU its textures are made on, keeping every tile
+    /// put in it so far. Does nothing to an atlas that has one.
+    pub fn attach(&self, context: &WgpuContext) {
+        let mut lock = self.state.lock();
+        let textures = &mut lock.backend;
+        if textures.gpu.is_some() {
+            return;
+        }
+        textures.gpu = Some(AtlasGpu {
+            device: context.device.clone(),
+            queue: context.queue.clone(),
+        });
+        textures.max_texture_size = context.device.limits().max_texture_dimension_2d;
+        textures.color_texture_format = context.color_texture_format();
+        let WgpuAtlasTextures {
+            gpu: Some(gpu),
+            storage,
+            color_texture_format,
+            ..
+        } = textures
+        else {
+            return;
+        };
+        for kind in [
+            AtlasTextureKind::Monochrome,
+            AtlasTextureKind::Subpixel,
+            AtlasTextureKind::Polychrome,
+        ] {
+            for texture in storage[kind].textures.iter_mut().flatten() {
+                if kind != AtlasTextureKind::Monochrome {
+                    texture.format = *color_texture_format;
+                }
+                texture.gpu = Some(TextureGpu::new(&gpu.device, texture.size, texture.format));
+            }
+        }
+    }
+
     pub fn before_frame(&self) {
         self.state.lock().backend.flush_uploads();
     }
@@ -130,9 +199,12 @@ impl WgpuAtlas {
     pub fn schedule_reclaim_poll(&self) {
         let (device, queue, reclaim_poll) = {
             let lock = self.state.lock();
+            let Some(gpu) = &lock.backend.gpu else {
+                return;
+            };
             (
-                Arc::clone(&lock.backend.device),
-                Arc::clone(&lock.backend.queue),
+                Arc::clone(&gpu.device),
+                Arc::clone(&gpu.queue),
                 Arc::clone(&lock.backend.reclaim_poll),
             )
         };
@@ -237,7 +309,7 @@ impl WgpuAtlas {
         let lock = self.state.lock();
         let texture = lock.backend.storage.get(id)?;
         Some(WgpuTextureInfo {
-            view: texture.view.clone(),
+            view: texture.gpu.as_ref()?.view.clone(),
             generation: texture.generation,
         })
     }
@@ -256,8 +328,11 @@ impl WgpuAtlas {
     /// The atlas will lazily recreate textures as needed on subsequent frames.
     pub fn handle_device_lost(&self, context: &WgpuContext) {
         self.state.lock().clear(|textures| {
-            textures.device = context.device.clone();
-            textures.queue = context.queue.clone();
+            textures.gpu = Some(AtlasGpu {
+                device: context.device.clone(),
+                queue: context.queue.clone(),
+            });
+            textures.max_texture_size = context.device.limits().max_texture_dimension_2d;
             textures.color_texture_format = context.color_texture_format();
             textures.storage = WgpuAtlasStorage::default();
             textures.pending_uploads.clear();
@@ -286,10 +361,11 @@ impl PlatformAtlas for WgpuAtlas {
             let mut lock = self.state.lock();
             let dropped_before = lock.backend.dropped_texture_count;
             lock.remove(key);
-            (lock.backend.dropped_texture_count != dropped_before).then(|| {
+            let dropped = lock.backend.dropped_texture_count != dropped_before;
+            lock.backend.gpu.as_ref().filter(|_| dropped).map(|gpu| {
                 (
-                    Arc::clone(&lock.backend.device),
-                    Arc::clone(&lock.backend.queue),
+                    Arc::clone(&gpu.device),
+                    Arc::clone(&gpu.queue),
                     Arc::clone(&lock.backend.reclaim_poll),
                 )
             })
@@ -312,10 +388,11 @@ impl PlatformAtlas for WgpuAtlas {
             let mut lock = self.state.lock();
             let dropped_before = lock.backend.dropped_texture_count;
             lock.remove_where(predicate);
-            (lock.backend.dropped_texture_count != dropped_before).then(|| {
+            let dropped = lock.backend.dropped_texture_count != dropped_before;
+            lock.backend.gpu.as_ref().filter(|_| dropped).map(|gpu| {
                 (
-                    Arc::clone(&lock.backend.device),
-                    Arc::clone(&lock.backend.queue),
+                    Arc::clone(&gpu.device),
+                    Arc::clone(&gpu.queue),
                     Arc::clone(&lock.backend.reclaim_poll),
                 )
             })
@@ -448,23 +525,10 @@ impl WgpuAtlasTextures {
             .saturating_mul(size.height.0 as usize)
             .saturating_mul(bytes_per_pixel);
 
-        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("atlas"),
-            size: wgpu::Extent3d {
-                width: size.width.0 as u32,
-                height: size.height.0 as u32,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        });
-
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let gpu = self
+            .gpu
+            .as_ref()
+            .map(|gpu| TextureGpu::new(&gpu.device, size, format));
 
         let texture_list = &mut self.storage[kind];
         let index = texture_list.free_list.pop();
@@ -482,8 +546,8 @@ impl WgpuAtlasTextures {
             byte_size,
             allocator: AtlasAllocator::new(device_size_to_etagere(size)),
             format,
-            texture,
-            view,
+            size,
+            gpu,
             live_atlas_keys: 0,
         };
 
@@ -511,26 +575,33 @@ impl WgpuAtlasTextures {
         bounds: Bounds<DevicePixels>,
         bytes: &[u8],
     ) {
-        let data = self
-            .storage
-            .get(id)
-            .map(|texture| swizzle_upload_data(bytes, texture.format).into_owned())
-            .unwrap_or_else(|| bytes.to_vec());
-
-        self.pending_uploads
-            .insert((id, tile_id.0), PendingUpload { bounds, data });
+        // The pixels are put in the texture's format as they're uploaded, which an atlas
+        // without a GPU doesn't know yet.
+        self.pending_uploads.insert(
+            (id, tile_id.0),
+            PendingUpload {
+                bounds,
+                data: bytes.to_vec(),
+            },
+        );
     }
 
     fn flush_uploads(&mut self) {
+        let Some(gpu) = &self.gpu else {
+            return;
+        };
         for ((id, _), upload) in self.pending_uploads.drain() {
             let Some(texture) = self.storage.get(id) else {
                 continue;
             };
+            let Some(texture_gpu) = &texture.gpu else {
+                continue;
+            };
             let bytes_per_pixel = texture.bytes_per_pixel();
 
-            self.queue.write_texture(
+            gpu.queue.write_texture(
                 wgpu::TexelCopyTextureInfo {
-                    texture: &texture.texture,
+                    texture: &texture_gpu.texture,
                     mip_level: 0,
                     origin: wgpu::Origin3d {
                         x: upload.bounds.origin.x.0 as u32,
@@ -539,7 +610,7 @@ impl WgpuAtlasTextures {
                     },
                     aspect: wgpu::TextureAspect::All,
                 },
-                &upload.data,
+                &swizzle_upload_data(&upload.data, texture.format),
                 wgpu::TexelCopyBufferLayout {
                     offset: 0,
                     bytes_per_row: Some(upload.bounds.size.width.0 as u32 * bytes_per_pixel as u32),
@@ -612,10 +683,38 @@ struct WgpuAtlasTexture {
     is_image: bool,
     byte_size: usize,
     allocator: AtlasAllocator,
+    format: wgpu::TextureFormat,
+    size: Size<DevicePixels>,
+    /// The texture on the GPU, once the atlas has one.
+    gpu: Option<TextureGpu>,
+    live_atlas_keys: u32,
+}
+
+struct TextureGpu {
     texture: wgpu::Texture,
     view: wgpu::TextureView,
-    format: wgpu::TextureFormat,
-    live_atlas_keys: u32,
+}
+
+impl TextureGpu {
+    fn new(device: &wgpu::Device, size: Size<DevicePixels>, format: wgpu::TextureFormat) -> Self {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("atlas"),
+            size: wgpu::Extent3d {
+                width: size.width.0 as u32,
+                height: size.height.0 as u32,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        Self { texture, view }
+    }
 }
 
 impl WgpuAtlasTexture {
@@ -887,8 +986,8 @@ mod tests {
                 .storage
                 .get(wide_tile.texture_id)
                 .context("wide texture should exist")?;
-            assert_eq!(wide_texture.texture.width(), 1400);
-            assert_eq!(wide_texture.texture.height(), 300);
+            assert_eq!(wide_texture.gpu.as_ref().unwrap().texture.width(), 1400);
+            assert_eq!(wide_texture.gpu.as_ref().unwrap().texture.height(), 300);
         }
 
         assert!(!atlas.take_dropped_textures());
