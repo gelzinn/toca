@@ -312,6 +312,21 @@ impl WgpuRenderer {
     where
         W: HasWindowHandle + HasDisplayHandle + std::fmt::Debug + Send + Sync + Clone + 'static,
     {
+        Self::new_with_atlas(gpu_context, window, config, compositor_gpu, None)
+    }
+
+    /// A renderer drawing with the atlas given, one made `WgpuAtlas::without_gpu` for a window
+    /// that was drawn into before the GPU was ready, or with a new one.
+    pub fn new_with_atlas<W>(
+        gpu_context: GpuContext,
+        window: &W,
+        config: WgpuSurfaceConfig,
+        compositor_gpu: Option<CompositorGpuHint>,
+        atlas: Option<Arc<WgpuAtlas>>,
+    ) -> anyhow::Result<Self>
+    where
+        W: HasWindowHandle + HasDisplayHandle + std::fmt::Debug + Send + Sync + Clone + 'static,
+    {
         let window_handle = window
             .window_handle()
             .map_err(|e| anyhow::anyhow!("Failed to get window handle: {e}"))?;
@@ -379,7 +394,13 @@ impl WgpuRenderer {
             }
         };
 
-        let atlas = Arc::new(WgpuAtlas::from_context(context));
+        let atlas = match atlas {
+            Some(atlas) => {
+                atlas.attach(context);
+                atlas
+            }
+            None => Arc::new(WgpuAtlas::from_context(context)),
+        };
 
         Self::new_internal(
             Some(Rc::clone(&gpu_context)),

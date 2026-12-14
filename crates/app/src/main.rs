@@ -90,7 +90,7 @@ fn main() -> ExitCode {
     let platform = gpui_platform::current_platform(false);
     let glyphs = drag_icon::Glyphs(platform.text_system());
     gpui::Application::with_platform(platform).run(move |cx: &mut App| {
-        cx.set_global(Theme::from_desktop());
+        Theme::from_desktop().install(cx);
         warm_fonts(&glyphs, cx);
         cx.set_global(glyphs);
         desktop_watch::start(cx);

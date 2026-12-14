@@ -2,7 +2,7 @@
 
 use std::{process::Command, sync::Arc};
 
-use gpui::{Global, Hsla, Pixels, SharedString, px, rgb};
+use gpui::{App, Global, Hsla, Pixels, SharedString, px, rgb};
 use toca_core::theme::{Hue, Palette, Rgb, mix, readable_on};
 
 use crate::ink::GlyphInk;
@@ -36,6 +36,13 @@ fn color(value: Rgb) -> Hsla {
 }
 
 impl Theme {
+    /// Makes this the theme every window is drawn in, and the colour new windows show until
+    /// their first frame is drawn.
+    pub fn install(self, cx: &mut App) {
+        gpui_platform_linux::set_window_placeholder(Some(self.bg.to_rgb()));
+        cx.set_global(self);
+    }
+
     pub fn new(palette: Palette, rounding: f32, font: SharedString) -> Self {
         let p = &palette;
         Self {

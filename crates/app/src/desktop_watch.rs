@@ -36,7 +36,7 @@ pub fn start(cx: &mut App) {
             watchers = watch_theme(&theme_dir, tx.clone());
             let theme = cx.background_spawn(async { Theme::from_desktop() }).await;
             cx.update(|cx| {
-                cx.set_global(theme);
+                theme.install(cx);
                 cx.refresh_windows();
             });
         }
