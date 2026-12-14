@@ -14,6 +14,20 @@ use crate::{
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // GPUI lays out the window as it opens, before showing it, and laying out text the
+        // first time matches its fonts against every font installed, tens of milliseconds the
+        // window would wait to show for. That first time is only the background, then; the
+        // workspace is drawn in the window's first frame, by when the fonts are matched.
+        if !std::mem::replace(&mut self.drawn, true) {
+            cx.defer_in(window, |_, _, cx| cx.notify());
+            return div().size_full().bg(cx.global::<Theme>().bg).into_any_element();
+        }
+        self.render_workspace(window, cx).into_any_element()
+    }
+}
+
+impl Workspace {
+    fn render_workspace(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<Theme>().clone();
         let browser = self.active_browser().clone();
         if std::mem::take(&mut self.focus_active) {

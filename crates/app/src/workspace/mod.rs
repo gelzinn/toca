@@ -43,6 +43,8 @@ pub struct Workspace {
     /// Set when the active tab changes; the next render moves keyboard focus to it, since
     /// the actions that switch tabs don't all have the window at hand.
     focus_active: bool,
+    /// Whether the window has been drawn with the workspace in it, which it isn't as it opens.
+    drawn: bool,
     places: Places,
     shortcuts: Option<(Entity<Shortcuts>, Subscription)>,
     /// The settings page, in place of the tabs while it's open.
@@ -125,6 +127,7 @@ impl Workspace {
             tabs: Vec::new(),
             active: 0,
             focus_active: false,
+            drawn: false,
             places: places::load(),
             shortcuts: None,
             sign_in: None,
