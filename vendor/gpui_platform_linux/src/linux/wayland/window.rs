@@ -591,7 +591,10 @@ impl WaylandWindowState {
                     width: DevicePixels(f32::from(bounds.size.width) as i32),
                     height: DevicePixels(f32::from(bounds.size.height) as i32),
                 },
-                transparent: true,
+                // GPUI asks for the compositor's decorations and an opaque window as soon as the
+                // window exists, unless the app asks otherwise, so where the compositor draws
+                // decorations the renderer starts opaque rather than build its pipelines twice.
+                transparent: surface_state.decoration().is_none(),
                 // Prefer Mailbox to avoid blocking. Falls back to FIFO if Mailbox is unsupported.
                 preferred_present_mode: Some(wgpu::PresentMode::Mailbox),
             };
