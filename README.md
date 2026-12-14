@@ -36,18 +36,18 @@ For Arch and Omarchy on x86_64. Each release has an archive with the binary and 
 script:
 
 ```sh
-curl -LO https://github.com/gelzinn/toca/releases/download/v0.2.0/toca-v0.2.0-linux-x86_64.tar.gz
-curl -LO https://github.com/gelzinn/toca/releases/download/v0.2.0/toca-v0.2.0-linux-x86_64.tar.gz.sha256
-sha256sum -c toca-v0.2.0-linux-x86_64.tar.gz.sha256
-tar xzf toca-v0.2.0-linux-x86_64.tar.gz
-toca-v0.2.0-linux-x86_64/install
+curl -LO https://github.com/gelzinn/toca/releases/download/v0.2.1/toca-v0.2.1-linux-x86_64.tar.xz
+curl -LO https://github.com/gelzinn/toca/releases/download/v0.2.1/toca-v0.2.1-linux-x86_64.tar.xz.sha256
+sha256sum -c toca-v0.2.1-linux-x86_64.tar.xz.sha256
+tar xf toca-v0.2.1-linux-x86_64.tar.xz
+toca-v0.2.1-linux-x86_64/install
 ```
 
 `install` puts `toca` in `~/.local/bin`, with its launcher entry and icon, so it's in the app
 launcher. Running a newer release's `install` updates it, and `install --remove` takes it out.
 
-The binary needs glibc 2.44 or later and libxkbcommon, as current Arch has them, a Wayland
-session, and a graphics driver for Vulkan or OpenGL.
+The binary needs glibc 2.39 or later and libxkbcommon, as Ubuntu 24.04 and current Arch have them, a
+Wayland session, and a graphics driver for Vulkan or OpenGL.
 
 ### From source
 

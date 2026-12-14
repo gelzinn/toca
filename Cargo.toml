@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/core", "crates/app"]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 rust-version = "1.100"
 repository = "https://github.com/gelzinn/toca"
@@ -15,7 +15,7 @@ publish = false
 image = { version = "0.25", default-features = false }
 jiff = "0.2"
 tempfile = "3"
-toca-core = { version = "0.2.0", path = "crates/core" }
+toca-core = { version = "0.2.1", path = "crates/core" }
 
 [workspace.lints.rust]
 # Nothing here needs it; the crates it depends on keep theirs to themselves.
