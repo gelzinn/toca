@@ -39,17 +39,17 @@ curl -fsSL https://raw.githubusercontent.com/gelzinn/toca/main/scripts/get | sh
 ```
 
 It downloads the latest release's archive, checks it against its checksum and runs the
-`install` inside. Run it again to update; `TOCA_VERSION=0.2.1` before `sh` picks a release, and
+`install` inside. Run it again to update; `TOCA_VERSION=0.2.2` before `sh` picks a release, and
 `sh -s -- --remove` takes toca out.
 
 Or by hand: each release has an archive with the binary and an install script.
 
 ```sh
-curl -LO https://github.com/gelzinn/toca/releases/download/v0.2.1/toca-v0.2.1-linux-x86_64.tar.xz
-curl -LO https://github.com/gelzinn/toca/releases/download/v0.2.1/toca-v0.2.1-linux-x86_64.tar.xz.sha256
-sha256sum -c toca-v0.2.1-linux-x86_64.tar.xz.sha256
-tar xf toca-v0.2.1-linux-x86_64.tar.xz
-toca-v0.2.1-linux-x86_64/install
+curl -LO https://github.com/gelzinn/toca/releases/download/v0.2.2/toca-v0.2.2-linux-x86_64.tar.xz
+curl -LO https://github.com/gelzinn/toca/releases/download/v0.2.2/toca-v0.2.2-linux-x86_64.tar.xz.sha256
+sha256sum -c toca-v0.2.2-linux-x86_64.tar.xz.sha256
+tar xf toca-v0.2.2-linux-x86_64.tar.xz
+toca-v0.2.2-linux-x86_64/install
 ```
 
 `install` puts `toca` in `~/.local/bin`, with its launcher entry and icon, so it's in the app
