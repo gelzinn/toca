@@ -46,8 +46,8 @@ toca-v0.2.1-linux-x86_64/install
 `install` puts `toca` in `~/.local/bin`, with its launcher entry and icon, so it's in the app
 launcher. Running a newer release's `install` updates it, and `install --remove` takes it out.
 
-The binary needs glibc 2.39 or later and libxkbcommon, as Ubuntu 24.04 and current Arch have them, a
-Wayland session, and a graphics driver for Vulkan or OpenGL.
+The binary needs glibc 2.39 or later and libxkbcommon, as Ubuntu 24.04 and current Arch have
+them, a Wayland session, and a graphics driver for Vulkan or OpenGL.
 
 ### From source
 
