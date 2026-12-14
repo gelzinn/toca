@@ -550,7 +550,7 @@ impl Render for CloudTrash {
                             .items_center()
                             .gap_3()
                             .text_size(px(15.))
-                            .child(icons::service_mark(&self.remote.kind, px(16.), &theme))
+                            .child(icons::service_mark(icons::mark(&self.remote), px(16.), &theme))
                             .child(div().flex_1().child(format!("{label}'s trash")))
                             .child(div().text_size(px(12.)).text_color(theme.muted).child(summary)),
                     )
