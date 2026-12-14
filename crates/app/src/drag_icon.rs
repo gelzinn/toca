@@ -10,6 +10,7 @@ use gpui_platform_linux::{DragIcon, set_drag_icon};
 use crate::theme::Theme;
 
 /// The text system GPUI draws with, so the chip's letters come out as the window's do.
+#[derive(Clone)]
 pub struct Glyphs(pub Arc<dyn PlatformTextSystem>);
 
 impl Global for Glyphs {}

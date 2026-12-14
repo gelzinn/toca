@@ -17,10 +17,15 @@ impl Render for Workspace {
         // GPUI lays out the window as it opens, before showing it, and laying out text the
         // first time matches its fonts against every font installed, tens of milliseconds the
         // window would wait to show for. That first time is only the background, then; the
-        // workspace is drawn in the window's first frame, by when the fonts are matched.
-        if !std::mem::replace(&mut self.drawn, true) {
+        // workspace is drawn in the window's first frame, by when the fonts are matched, and
+        // once the desktop's font is known (putting it in the theme redraws the window).
+        let first = !std::mem::replace(&mut self.drawn, true);
+        if first {
             cx.defer_in(window, |_, _, cx| cx.notify());
-            return div().size_full().bg(cx.global::<Theme>().bg).into_any_element();
+        }
+        let theme = cx.global::<Theme>();
+        if first || !theme.has_look {
+            return div().size_full().bg(theme.bg).into_any_element();
         }
         self.render_workspace(window, cx).into_any_element()
     }

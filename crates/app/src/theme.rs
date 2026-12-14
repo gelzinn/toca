@@ -1,11 +1,70 @@
 //! The window's colors, corners and type, taken from the desktop.
 
-use std::{process::Command, sync::Arc};
+use std::{
+    process::Command,
+    sync::{Arc, Mutex},
+    thread::JoinHandle,
+};
 
-use gpui::{App, Global, Hsla, Pixels, SharedString, px, rgb};
+use gpui::{App, AppContext as _, Global, Hsla, Pixels, SharedString, px, rgb};
 use toca_core::theme::{Hue, Palette, Rgb, mix, readable_on};
 
 use crate::ink::GlyphInk;
+
+/// The font Omarchy installs and uses unless it's been changed, which a window is drawn in
+/// until the one in use is known.
+const DEFAULT_FONT: &str = "JetBrainsMono Nerd Font";
+
+/// The desktop's look, from the thread `start_reading_look` starts.
+static EARLY_LOOK: Mutex<Option<JoinHandle<Look>>> = Mutex::new(None);
+
+/// What of the theme takes other programs to tell: Omarchy's font, with its icons measured,
+/// and Hyprland's rounding.
+struct Look {
+    font: SharedString,
+    ink: GlyphInk,
+    rounding: f32,
+}
+
+impl Look {
+    fn read() -> Self {
+        let font = omarchy_font();
+        let ink = GlyphInk::load(&font);
+        Self { font, ink, rounding: hyprland_rounding() }
+    }
+}
+
+/// Starts asking Omarchy for its font, measuring the font's icons and asking Hyprland for its
+/// rounding on a thread of its own: together they take a few tens of milliseconds, which the
+/// first window needn't wait for to show.
+pub fn start_reading_look() {
+    let thread = std::thread::Builder::new().name("look".into()).spawn(Look::read).ok();
+    if let Ok(mut early) = EARLY_LOOK.lock() {
+        *early = thread;
+    }
+}
+
+/// The look the thread `start_reading_look` started has read, or the desktop's now.
+fn early_look() -> Look {
+    let early = EARLY_LOOK.lock().ok().and_then(|mut early| early.take());
+    early.and_then(|thread| thread.join().ok()).unwrap_or_else(Look::read)
+}
+
+/// Puts the desktop's font and rounding in the theme once they're read, then calls `then`.
+/// Until then the window is drawn in the theme's colours alone: it shows only its background
+/// before they're read, the GPU taking longer to get ready.
+pub fn apply_look_when_read(cx: &mut App, then: impl FnOnce(&mut App) + 'static) {
+    let reading = cx.background_spawn(async { early_look() });
+    cx.spawn(async move |cx| {
+        let look = reading.await;
+        cx.update(|cx| {
+            cx.global::<Theme>().clone().with_look(look).install(cx);
+            cx.refresh_windows();
+            then(cx);
+        });
+    })
+    .detach();
+}
 
 #[derive(Clone)]
 pub struct Theme {
@@ -26,6 +85,9 @@ pub struct Theme {
     pub text_size: Pixels,
     /// Where the font draws its icons, to centre them by.
     pub ink: Arc<GlyphInk>,
+    /// Whether the font, its icons and the rounding are the desktop's, rather than the
+    /// defaults a window opens with before they're read.
+    pub has_look: bool,
     palette: Palette,
 }
 
@@ -60,15 +122,24 @@ impl Theme {
             font,
             text_size: px(13.),
             ink: Arc::default(),
+            has_look: false,
             palette,
         }
     }
 
     /// The desktop as it is now: the Omarchy palette, Hyprland's rounding and Omarchy's font.
     pub fn from_desktop() -> Self {
-        let font = omarchy_font();
-        let ink = Arc::new(GlyphInk::load(&font));
-        Self { ink, ..Self::new(toca_core::theme::load(), hyprland_rounding(), font) }
+        Self::colors_from_desktop().with_look(early_look())
+    }
+
+    /// The Omarchy palette, with Omarchy's default font and square corners until
+    /// `apply_look_when_read` puts the desktop's in.
+    pub fn colors_from_desktop() -> Self {
+        Self::new(toca_core::theme::load(), 0., DEFAULT_FONT.into())
+    }
+
+    fn with_look(self, look: Look) -> Self {
+        Self { radius: px(look.rounding), font: look.font, ink: Arc::new(look.ink), has_look: true, ..self }
     }
 
     /// Small things (rows, buttons) round less than the window, or they turn into pills when
@@ -105,6 +176,6 @@ fn omarchy_font() -> SharedString {
         .ok()
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
         .filter(|f| !f.is_empty())
-        .unwrap_or_else(|| "JetBrainsMono Nerd Font".into())
+        .unwrap_or_else(|| DEFAULT_FONT.into())
         .into()
 }

@@ -85,13 +85,17 @@ fn main() -> ExitCode {
         first => Start::Browse(first.map(PathBuf::from)),
     };
 
-    // The slowest thing to start, on a thread of its own while GPUI starts.
+    // The slowest things to start, each on a thread of its own while GPUI starts.
     gpui_renderer_wgpu::WgpuContext::start_vulkan_instance();
+    theme::start_reading_look();
     let platform = gpui_platform::current_platform(false);
     let glyphs = drag_icon::Glyphs(platform.text_system());
     gpui::Application::with_platform(platform).run(move |cx: &mut App| {
-        Theme::from_desktop().install(cx);
-        warm_fonts(&glyphs, cx);
+        Theme::colors_from_desktop().install(cx);
+        theme::apply_look_when_read(cx, {
+            let glyphs = glyphs.clone();
+            move |cx| warm_fonts(&glyphs, cx)
+        });
         cx.set_global(glyphs);
         desktop_watch::start(cx);
         mount_watch::start(cx);
