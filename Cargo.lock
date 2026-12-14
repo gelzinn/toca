@@ -5114,6 +5114,7 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "gpui_platform_linux",
+ "gpui_renderer_wgpu",
  "image",
  "jiff 0.2.46",
  "log",

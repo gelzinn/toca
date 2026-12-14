@@ -9,6 +9,23 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use wgpu::TextureFormat;
 
+/// The Vulkan instance a thread started early is making, for the first window to take.
+#[cfg(not(target_family = "wasm"))]
+static EARLY_VULKAN: Mutex<EarlyVulkan> = parking_lot::const_mutex(EarlyVulkan {
+    thread: None,
+    done: false,
+    waiting: Vec::new(),
+});
+
+#[cfg(not(target_family = "wasm"))]
+struct EarlyVulkan {
+    thread: Option<std::thread::JoinHandle<wgpu::Instance>>,
+    /// Whether the thread has made the instance, so taking it won't wait.
+    done: bool,
+    /// What's to be called once it has.
+    waiting: Vec<Box<dyn FnOnce() + Send>>,
+}
+
 #[derive(Clone)]
 pub struct WgpuContext {
     pub instance: wgpu::Instance,
@@ -488,6 +505,75 @@ impl WgpuContext {
         ))
     }
 
+    /// Starts making the Vulkan instance on a thread of its own. Loading the drivers takes tens
+    /// of milliseconds, NVIDIA's most of all, while the app has its own starting to do; the
+    /// first window then takes the instance from the thread instead of making one.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn start_vulkan_instance() {
+        let mut early = EARLY_VULKAN.lock();
+        if early.thread.is_none() {
+            early.done = false;
+            early.thread = std::thread::Builder::new()
+                .name("vulkan instance".into())
+                .spawn(|| {
+                    let instance = Self::make_vulkan_instance();
+                    let waiting = {
+                        let mut early = EARLY_VULKAN.lock();
+                        early.done = true;
+                        std::mem::take(&mut early.waiting)
+                    };
+                    for wake in waiting {
+                        wake();
+                    }
+                    instance
+                })
+                .ok();
+        }
+    }
+
+    /// Calls `wake` once taking the Vulkan instance (`vulkan_instance`) won't wait for the thread
+    /// making it: right away when there's none or it's done, or from the thread when it is.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn when_vulkan_instance_ready(wake: impl FnOnce() + Send + 'static) {
+        let mut early = EARLY_VULKAN.lock();
+        if early.thread.is_some() && !early.done {
+            early.waiting.push(Box::new(wake));
+        } else {
+            drop(early);
+            wake();
+        }
+    }
+
+    /// Whether taking the Vulkan instance (`vulkan_instance`) won't wait for the thread making it.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn vulkan_instance_ready() -> bool {
+        let early = EARLY_VULKAN.lock();
+        early.thread.is_none() || early.done
+    }
+
+    /// A Vulkan instance: the one started early, or a new one. Vulkan needs no display to make
+    /// it, only to make a surface, so its surfaces are given the window's display themselves.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn vulkan_instance() -> wgpu::Instance {
+        let early = EARLY_VULKAN.lock().thread.take();
+        early
+            .and_then(|thread| thread.join().ok())
+            .unwrap_or_else(Self::make_vulkan_instance)
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn make_vulkan_instance() -> wgpu::Instance {
+        wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::VULKAN,
+            flags: wgpu::InstanceFlags::default(),
+            backend_options: wgpu::BackendOptions::default(),
+            memory_budget_thresholds: wgpu::MemoryBudgetThresholds::default(),
+            display: None,
+        })
+    }
+
+    /// An instance with every backend GPUI draws with, Vulkan and OpenGL, for a window Vulkan
+    /// alone couldn't draw.
     #[cfg(not(target_family = "wasm"))]
     pub fn instance(display: Option<Box<dyn wgpu::wgt::WgpuHasDisplayHandle>>) -> wgpu::Instance {
         wgpu::Instance::new(wgpu::InstanceDescriptor {

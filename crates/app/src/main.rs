@@ -83,6 +83,8 @@ fn main() -> ExitCode {
         first => Start::Browse(first.map(PathBuf::from)),
     };
 
+    // The slowest thing to start, on a thread of its own while GPUI starts.
+    gpui_renderer_wgpu::WgpuContext::start_vulkan_instance();
     let platform = gpui_platform::current_platform(false);
     let glyphs = drag_icon::Glyphs(platform.text_system());
     gpui::Application::with_platform(platform).run(move |cx: &mut App| {
