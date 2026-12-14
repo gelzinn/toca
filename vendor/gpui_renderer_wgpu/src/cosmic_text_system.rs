@@ -46,8 +46,65 @@ struct LoadedFontKey {
     font: FontKey,
 }
 
+/// The system's fonts, which a thread of their own loads, as reading a few thousand takes tens
+/// of milliseconds the app has better things to do with as it starts. The first use waits for
+/// them.
+struct SystemFonts {
+    loaded: std::sync::OnceLock<FontSystem>,
+    loading: parking_lot::Mutex<Option<std::thread::JoinHandle<FontSystem>>>,
+}
+
+impl SystemFonts {
+    fn load(load: fn() -> FontSystem) -> Self {
+        let loading = std::thread::Builder::new()
+            .name("system fonts".into())
+            .spawn(load)
+            .ok();
+        let fonts = Self {
+            loaded: std::sync::OnceLock::new(),
+            loading: parking_lot::Mutex::new(loading),
+        };
+        if fonts.loading.lock().is_none() {
+            fonts.loaded.get_or_init(load);
+        }
+        fonts
+    }
+
+    fn loaded(font_system: FontSystem) -> Self {
+        Self {
+            loaded: font_system.into(),
+            loading: parking_lot::Mutex::new(None),
+        }
+    }
+
+    fn get(&self) -> &FontSystem {
+        self.loaded.get_or_init(|| {
+            let thread = self.loading.lock().take();
+            let thread = thread.expect("the fonts are loading until they're loaded");
+            thread
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+        })
+    }
+}
+
+impl std::ops::Deref for SystemFonts {
+    type Target = FontSystem;
+
+    fn deref(&self) -> &FontSystem {
+        self.get()
+    }
+}
+
+impl std::ops::DerefMut for SystemFonts {
+    fn deref_mut(&mut self) -> &mut FontSystem {
+        self.get();
+        self.loaded.get_mut().expect("loaded just now")
+    }
+}
+
 struct CosmicTextSystemState {
-    font_system: FontSystem,
+    font_system: SystemFonts,
     scratch: ShapeBuffer,
     swash_scale_context: ScaleContext,
     pending_glyph_images: FxHashMap<RenderGlyphParams, swash::scale::image::Image>,
@@ -129,7 +186,7 @@ impl CosmicTextSystem {
     }
 
     pub fn new(system_font_fallback: &str) -> Self {
-        let font_system = FontSystem::new();
+        let font_system = SystemFonts::load(FontSystem::new);
 
         Self(RwLock::new(CosmicTextSystemState {
             font_system,
@@ -145,10 +202,10 @@ impl CosmicTextSystem {
     }
 
     pub fn new_without_system_fonts(system_font_fallback: &str) -> Self {
-        let font_system = FontSystem::new_with_locale_and_db(
+        let font_system = SystemFonts::loaded(FontSystem::new_with_locale_and_db(
             "en-US".to_string(),
             cosmic_text::fontdb::Database::new(),
-        );
+        ));
 
         Self(RwLock::new(CosmicTextSystemState {
             font_system,
