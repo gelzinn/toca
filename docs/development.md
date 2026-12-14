@@ -78,6 +78,10 @@ the binary without its symbols, its launcher entry, icon and portal file, `insta
 and the license. Its files are in order, owned by no one and dated by the commit, so packing the
 same build again gives the same archive. Run it yourself to try an archive before a release.
 
+`scripts/get`, the README's one-line install, finds the latest release through the redirect
+of `releases/latest` and downloads `toca-<tag>-linux-<arch>.tar.xz` and its `.sha256` from it:
+renaming the archive breaks it for everyone who has the line.
+
 The README's install lines name the version and its archive: bring them up to date in the
 commit you tag. Archives are `.tar.xz` from the first release this workflow builds (0.2.0's was a
 `.tar.gz`), unpacked with `tar xf`.

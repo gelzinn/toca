@@ -32,8 +32,17 @@ it as it changes.
 
 ### From a release
 
-For Arch and Omarchy on x86_64. Each release has an archive with the binary and an install
-script:
+For Linux on x86_64, in one line:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/gelzinn/toca/main/scripts/get | sh
+```
+
+It downloads the latest release's archive, checks it against its checksum and runs the
+`install` inside. Run it again to update; `TOCA_VERSION=0.2.1` before `sh` picks a release, and
+`sh -s -- --remove` takes toca out.
+
+Or by hand: each release has an archive with the binary and an install script.
 
 ```sh
 curl -LO https://github.com/gelzinn/toca/releases/download/v0.2.1/toca-v0.2.1-linux-x86_64.tar.xz

@@ -1,0 +1,50 @@
+#!/bin/sh
+# Installs toca's latest release for this user, in one line:
+#
+#   curl -fsSL https://raw.githubusercontent.com/gelzinn/toca/main/scripts/get | sh
+#
+# It downloads the release's archive and its checksum, checks one against the other, and runs
+# the install that came in the archive, which puts toca in ~/.local/bin and the app launcher.
+# Run again, it updates to the latest release. TOCA_VERSION=0.2.1 picks a release instead,
+# from 0.2.1 on, and arguments go to install: `sh -s -- --remove` takes toca out again.
+#
+# It's sh rather than bash, as `| sh` runs it, and all of it is in a function called on the
+# last line, so a download cut short runs nothing.
+set -eu
+
+main() {
+  repo=https://github.com/gelzinn/toca
+  arch=$(uname -m)
+  if [ "$arch" != x86_64 ]; then
+    echo "toca has no release for $arch yet; scripts/install builds it from source." >&2
+    exit 1
+  fi
+  for tool in curl sha256sum tar xz; do
+    command -v "$tool" >/dev/null || { echo "Installing toca needs $tool." >&2; exit 1; }
+  done
+
+  if [ -n "${TOCA_VERSION:-}" ]; then
+    tag=v${TOCA_VERSION#v}
+  else
+    # The latest release's page redirects to its tag's, which ends in the version.
+    tag=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "$repo/releases/latest")
+    tag=${tag##*/}
+  fi
+  case $tag in
+  v[0-9]*) ;;
+  *) echo "Couldn't find toca's latest release at $repo/releases." >&2; exit 1 ;;
+  esac
+
+  name=toca-$tag-linux-$arch
+  dir=$(mktemp -d)
+  trap 'rm -rf "$dir"' EXIT
+  echo "Downloading toca ${tag#v}…"
+  for file in "$name.tar.xz" "$name.tar.xz.sha256"; do
+    curl -fsSL -o "$dir/$file" "$repo/releases/download/$tag/$file" ||
+      { echo "toca $tag has no $file at $repo/releases." >&2; exit 1; }
+  done
+  (cd "$dir" && sha256sum -c --quiet "$name.tar.xz.sha256" && tar xf "$name.tar.xz")
+  "$dir/$name/install" "$@"
+}
+
+main "$@"
