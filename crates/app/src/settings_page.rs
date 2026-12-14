@@ -434,8 +434,8 @@ impl SettingsPage {
         Line {
             row: Row::Account(remote.name.clone()),
             alarm: false,
-            icon: Some(icons::service(&remote.kind)),
-            service: Some(remote.kind.clone()),
+            icon: Some(icons::service(icons::mark(remote))),
+            service: Some(icons::mark(remote).to_string()),
             title: cloud::label(remote, all).into(),
             about: format!("{} · {state}{place}. {}", remote.name, cloud::reach(remote)).into(),
             control,

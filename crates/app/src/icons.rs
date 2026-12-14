@@ -148,14 +148,16 @@ const GOOGLE_DRIVE: &str = "\u{f02b6}";
 const ONEDRIVE: &str = "\u{f03ca}";
 const DROPBOX: &str = "\u{f01e3}";
 const BOX: &str = "\u{f00d4}";
+const CLOUDFLARE: &str = "\u{e792}";
 
-/// A cloud service's mark, by rclone's name for the service, or a cloud for one without.
+/// A cloud service's mark, by the name [`mark`] gives it, or a cloud for one without.
 pub fn service(kind: &str) -> &'static str {
     match kind {
         "drive" => GOOGLE_DRIVE,
         "onedrive" => ONEDRIVE,
         "dropbox" => DROPBOX,
         "box" => BOX,
+        "r2" => CLOUDFLARE,
         _ => CLOUD,
     }
 }
@@ -165,7 +167,16 @@ pub fn service_named(name: &str) -> &'static str {
     service(kind_named(name).unwrap_or_default())
 }
 
-/// rclone's name for the service of the account whose folder is called `name`.
+/// Which mark an account has: rclone's name for its service, or `r2` for Cloudflare's, which
+/// rclone names `s3` as it does every S3 storage.
+pub fn mark(remote: &toca_core::cloud::Remote) -> &str {
+    match (remote.kind.as_str(), remote.provider.as_deref()) {
+        ("s3", Some("Cloudflare")) => "r2",
+        (kind, _) => kind,
+    }
+}
+
+/// The [`mark`] of the account whose folder is called `name`.
 pub fn kind_named(name: &str) -> Option<&'static str> {
     let known = [
         ("Google Drive", "drive"),
@@ -173,6 +184,7 @@ pub fn kind_named(name: &str) -> Option<&'static str> {
         ("Dropbox", "dropbox"),
         ("Box", "box"),
         ("pCloud", "pcloud"),
+        ("Cloudflare R2", "r2"),
     ];
     known.into_iter().find(|(service, _)| name.starts_with(service)).map(|(_, kind)| kind)
 }
@@ -188,6 +200,7 @@ fn brand(kind: &str) -> Option<Hsla> {
         "onedrive" => 0x0a84de,
         "box" => 0x0061d5,
         "pcloud" => 0x17bed0,
+        "r2" => 0xf38020,
         _ => return None,
     };
     let [_, r, g, b] = u32::to_be_bytes(rgb);
