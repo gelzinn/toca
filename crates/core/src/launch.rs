@@ -20,7 +20,8 @@ pub fn open(path: &Path) -> io::Result<()> {
 /// gtk-launch. xdg-open would read the type from what's in the file instead, and finding no
 /// program for it, as for a file that came down empty from a cloud account, hands the file
 /// to a web browser, which downloads it rather than show it: a type with no program is an
-/// error here. xdg-open is left the files of no known type.
+/// error here. xdg-open is left the files of no known type. An AppImage, which is a program
+/// itself, runs when it's marked executable and no program is set for its type.
 pub fn open_as(path: &Path, kinds: &[String]) -> io::Result<()> {
     let Some(first) = kinds.first() else { return open(path) };
     if !on_path("gtk-launch") {
@@ -28,11 +29,34 @@ pub fn open_as(path: &Path, kinds: &[String]) -> io::Result<()> {
     }
     match program_for(kinds) {
         Some(program) => spawn_detached(Command::new("gtk-launch").arg(program).arg(path)),
+        None if runs_itself(path, kinds) => run(path),
         None => {
             let named = crate::mime::describe(first).unwrap_or_else(|| first.clone());
             Err(io::Error::other(format!("no program is set to open {named} files")))
         }
     }
+}
+
+/// The types of a program packed in a single file, run by opening it.
+const SELF_RUNNING: &[&str] = &["application/vnd.appimage", "application/x-iso9660-appimage"];
+
+/// Whether `path`, of `kinds`, is a program in a file of its own that may run: an AppImage
+/// marked executable. Other executables never run on opening, so a double click can't start
+/// whatever binary or script it lands on. A cloud account's files are never executable, as
+/// rclone mounts them, so none runs from there.
+fn runs_itself(path: &Path, kinds: &[String]) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    kinds.iter().any(|kind| SELF_RUNNING.contains(&kind.as_str()))
+        && std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
+/// Runs the program at `path`, in its own folder.
+fn run(path: &Path) -> io::Result<()> {
+    let mut command = Command::new(path);
+    if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
+        command.current_dir(dir);
+    }
+    spawn_detached(&mut command)
 }
 
 /// The desktop entry of the program mimeapps.list opens the first of `kinds` it names one
@@ -265,6 +289,39 @@ mod tests {
         assert_eq!(fallback[1], "--");
         assert_eq!(&fallback[2..], &held[..]);
         assert!(super::held(&[]).is_empty());
+    }
+
+    #[test]
+    fn only_an_executable_appimage_runs_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let appimage = vec!["application/vnd.appimage".to_string(), "application/x-executable".to_string()];
+        let binary = vec!["application/x-executable".to_string()];
+        program(dir.path(), "app.AppImage", 0o755);
+        program(dir.path(), "plain.AppImage", 0o644);
+        program(dir.path(), "tool", 0o755);
+        assert!(runs_itself(&dir.path().join("app.AppImage"), &appimage));
+        assert!(!runs_itself(&dir.path().join("plain.AppImage"), &appimage));
+        assert!(!runs_itself(&dir.path().join("tool"), &binary));
+        assert!(!runs_itself(&dir.path().join("gone.AppImage"), &appimage));
+        assert!(!runs_itself(dir.path(), &appimage));
+    }
+
+    #[test]
+    fn an_appimage_runs_in_its_own_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.AppImage");
+        std::fs::write(&path, "#!/bin/sh\npwd > ran\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        run(&path).unwrap();
+        let ran = dir.path().join("ran");
+        for _ in 0..100 {
+            if std::fs::read_to_string(&ran).is_ok_and(|text| !text.is_empty()) {
+                break;
+            }
+            thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let ran = std::fs::read_to_string(&ran).unwrap();
+        assert_eq!(Path::new(ran.trim()).canonicalize().unwrap(), dir.path().canonicalize().unwrap());
     }
 
     #[test]
