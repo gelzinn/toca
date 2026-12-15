@@ -3,7 +3,6 @@ mod clipboard;
 mod cursor;
 mod display;
 mod drag_icon;
-mod placeholder;
 mod popup;
 mod serial;
 mod window;
@@ -13,7 +12,6 @@ pub mod layer_shell;
 
 pub(crate) use client::*;
 pub use drag_icon::{DragIcon, set_drag_icon};
-pub use placeholder::set_window_placeholder;
 
 use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::Shape;
 

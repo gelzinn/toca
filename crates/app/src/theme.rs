@@ -51,8 +51,8 @@ fn early_look() -> Look {
 }
 
 /// Puts the desktop's font and rounding in the theme once they're read, then calls `then`.
-/// Until then the window is drawn in the theme's colours alone: it shows only its background
-/// before they're read, the GPU taking longer to get ready.
+/// Until then the window is drawn in the theme's colours alone, only its background; they're
+/// read well before the GPU is ready to draw the window's first frame.
 pub fn apply_look_when_read(cx: &mut App, then: impl FnOnce(&mut App) + 'static) {
     let reading = cx.background_spawn(async { early_look() });
     cx.spawn(async move |cx| {
@@ -98,10 +98,8 @@ fn color(value: Rgb) -> Hsla {
 }
 
 impl Theme {
-    /// Makes this the theme every window is drawn in, and the colour new windows show until
-    /// their first frame is drawn.
+    /// Makes this the theme every window is drawn in.
     pub fn install(self, cx: &mut App) {
-        gpui_platform_linux::set_window_placeholder(Some(self.bg.to_rgb()));
         cx.set_global(self);
     }
 
