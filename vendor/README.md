@@ -26,8 +26,8 @@ GPUI's renderer for Linux (0.3.0), changed so that a window draws sooner and wit
   on a thread of its own.
 - `src/wgpu_atlas.rs`: `WgpuAtlas::without_gpu` makes an atlas that takes tiles before there's
   a GPU, uploading them once `attach` gives it one, and `WgpuRenderer::new_with_atlas` draws
-  with it. GPUI lays out and paints a window as it opens, so a window shown before the GPU is
-  ready paints into such an atlas.
+  with it. GPUI lays out and paints a window as it opens, so a window that opens before the GPU
+  is ready paints into such an atlas.
 - `src/cosmic_text_system.rs`: the system's fonts are loaded on a thread of their own (about
   20 ms with a few thousand installed), the first use of the text system waiting for them.
 
@@ -47,18 +47,12 @@ GPUI's Linux platform (0.3.0), changed in `src/linux/wayland/client.rs` and
   `crates/app/src/drag_icon.rs`), and the drag puts it on the surface `start_drag` takes for
   its icon, letting it go with the drag. `linux.rs`, `wayland.rs` and `gpui_platform_linux.rs`
   each gain a line to make `set_drag_icon` and `DragIcon` public.
-- A window shows as soon as the compositor first configures it, in the colour the app sets
-  with `set_window_placeholder` (toca sets its theme's background), rather than once the GPU
-  has drawn its first frame, which can take a hundred milliseconds the first time. The new
-  `src/linux/wayland/placeholder.rs` puts a single-pixel buffer (`wp_single_pixel_buffer_v1`)
-  on the surface, scaled to the window by the viewporter, and `window.rs` makes the first
-  window's renderer only after that, as Vulkan and EGL take the surface over then and, with
-  explicit sync, a buffer of the app's own is a protocol error from there on. Until the GPU is
-  ready the window keeps handling events, showing the colour at the size each configure gives.
-  Only an opaque window whose decorations the compositor draws is shown early; any other, and
-  any window on a compositor without either protocol, shows when its first frame is drawn, as
-  before. `linux.rs`, `wayland.rs` and `gpui_platform_linux.rs` each make
-  `set_window_placeholder` public.
+- The first window's renderer is made once the compositor first configures the window and the
+  GPU is ready (`WgpuContext::when_vulkan_instance_ready`), rather than as the window is made,
+  which can take a hundred milliseconds the first time. Meanwhile the window keeps handling
+  events and the app lays it out and paints it, so the work runs alongside the GPU's. The
+  window shows with its first frame, never empty. Only a window whose decorations the
+  compositor draws waits like this; any other gets its renderer as before.
 - A window whose decorations the compositor draws starts its renderer opaque. GPUI asks for
   those decorations and an opaque background as soon as the window exists; starting see-through
   built the renderer's pipelines a second time when it did.

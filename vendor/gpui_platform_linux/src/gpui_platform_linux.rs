@@ -3,4 +3,4 @@ mod linux;
 
 pub use linux::{current_platform, linux_platform};
 #[cfg(feature = "wayland")]
-pub use linux::{DragIcon, set_drag_icon, set_window_placeholder};
+pub use linux::{DragIcon, set_drag_icon};

@@ -587,17 +587,13 @@ impl WaylandWindowState {
                 .size
                 .map(|dimension| px(f32::from(dimension).max(1.0)));
         }
-        // The first window of an app that set a placeholder colour is shown in it as soon as the
-        // compositor configures it, and its renderer made after, as the GPU can take a hundred
-        // milliseconds or more to get ready the first time. Vulkan and EGL put their own buffers
-        // on the surface once the renderer exists, so the placeholder has to come first.
+        // The first window's renderer is made once the compositor configures the window, and
+        // the GPU is ready, rather than here: the GPU can take a hundred milliseconds or more to
+        // get ready the first time, and the app lays out and paints the window meanwhile. The
+        // window shows with its first frame, so it never shows empty.
         let defer = gpu_context.borrow().is_none()
             && parent.is_none()
-            && surface_state.decoration().is_some()
-            && super::placeholder::can_show(
-                viewport.as_ref(),
-                globals.single_pixel_buffer.as_ref(),
-            );
+            && surface_state.decoration().is_some();
         let (renderer, deferred_renderer) = if defer {
             (None, Some((gpu_context, compositor_gpu)))
         } else {
@@ -686,10 +682,6 @@ impl WaylandWindowState {
             return Ok(());
         };
         self.waiting_for_gpu = false;
-        // Sends the placeholder to the compositor before the GPU work.
-        if let Some(backend) = self.surface.backend().upgrade() {
-            backend.flush().ok();
-        }
         let config = WgpuSurfaceConfig {
             size: self.bounds.to_device_pixels(self.scale).size,
             transparent: self.is_transparent(),
@@ -1163,9 +1155,8 @@ impl WaylandWindowStatePtr {
     }
 
     /// Draws the window's first frame once it's configured: right away when it has its renderer
-    /// or the GPU is ready to make it, or once the GPU is, the window showing its placeholder
-    /// until then and keeping it the size each configure gives. A window that can't be drawn
-    /// is closed.
+    /// or the GPU is ready to make it, or once the GPU is, at the size the last configure gave.
+    /// A window that can't be drawn is closed.
     fn start_drawing(&self) {
         let ready = {
             let mut state = self.state.borrow_mut();
@@ -1191,27 +1182,6 @@ impl WaylandWindowStatePtr {
         if ready {
             self.frame(None, FrameRequestSource::NativeCallback);
         }
-    }
-
-    /// Shows the window in the colour the app set for it, while the window waits for the GPU
-    /// to make its renderer and the window has no see-through parts. Never once the renderer
-    /// exists: the surface is Vulkan's or EGL's then.
-    fn show_placeholder(&self) {
-        let state = self.state.borrow();
-        if state.deferred_renderer.is_none()
-            || state.background_appearance != WindowBackgroundAppearance::Opaque
-            || state.decorations != WindowDecorations::Server
-        {
-            return;
-        }
-        let size = state.bounds.size.map(|value| f32::from(value) as i32);
-        super::placeholder::show(
-            &state.surface,
-            state.viewport.as_ref(),
-            state.globals.single_pixel_buffer.as_ref(),
-            &state.globals.qh,
-            (size.width, size.height),
-        );
     }
 
     pub fn handle_xdg_surface_event(&self, event: xdg_surface::Event) {
@@ -1307,7 +1277,6 @@ impl WaylandWindowStatePtr {
             let initial_configure = self.frame_loop.get() == FrameLoop::Unconfigured;
             update_window(state);
             if initial_configure {
-                self.show_placeholder();
                 self.start_drawing();
             } else {
                 self.request_redraw();

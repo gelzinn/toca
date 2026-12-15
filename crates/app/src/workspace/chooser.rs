@@ -72,7 +72,7 @@ pub fn open_window(exchange: PathBuf, cx: &mut App) {
     })
     .detach();
     // An answer or a cancel ends the process before the window goes (`leave`), so a window
-    // that closes on its own is one that couldn't be drawn, shown before the GPU was ready:
+    // that closes on its own is one that couldn't be drawn, opened before the GPU was ready:
     // that's a failure too.
     cx.on_window_closed(|_, _| {
         eprintln!("toca: the chooser's window couldn't be drawn");
