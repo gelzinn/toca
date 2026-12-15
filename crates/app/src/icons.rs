@@ -38,6 +38,8 @@ pub const COMPUTER: &str = "\u{f108}";
 pub const CLOUD: &str = "\u{f0c2}";
 pub const PLUS: &str = "\u{f067}";
 pub const BRANCH: &str = "\u{e725}";
+/// An encrypted drive, locked until its passphrase unlocks it.
+pub const LOCKED: &str = "\u{f023}";
 const HARDDISK: &str = "\u{f02ca}";
 const USB_DRIVE: &str = "\u{f287}";
 const FOLDER_LINK: &str = "\u{f482}";

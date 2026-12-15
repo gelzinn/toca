@@ -45,6 +45,11 @@ impl Workspace {
                 (None, None) => {}
             }
         }
+        if std::mem::take(&mut self.focus_unlock)
+            && let Some(prompt) = &self.unlock
+        {
+            prompt.input.read(cx).focus_handle(cx).focus(window, cx);
+        }
         let settings = self.settings.as_ref().map(|(page, _)| page.clone());
         // On the settings page, no place in the sidebar is where the view is.
         let computer = settings.is_none() && browser.read(cx).showing_computer();
@@ -146,5 +151,6 @@ impl Workspace {
             .when_some(self.cloud_trash.as_ref(), |root, (sheet, _)| {
                 root.child(div().absolute().inset_0().child(sheet.clone()))
             })
+            .children(self.render_unlock(cx))
     }
 }

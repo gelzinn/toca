@@ -511,7 +511,7 @@ impl SettingsPage {
             .map(|drive| Line {
                 row: Row::Hidden(List::Drives, drive.key.clone()),
                 alarm: false,
-                icon: Some(icons::place(PlaceKind::Drive)),
+                icon: Some(if drive.locked { icons::LOCKED } else { icons::place(PlaceKind::Drive) }),
                 service: None,
                 title: drive.label.clone().into(),
                 about: format!("{} · {}", drives::describe_fs(&drive.fs_type), fmt::size(drive.size)).into(),

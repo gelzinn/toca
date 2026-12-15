@@ -25,7 +25,7 @@ it as it changes.
   with the file selected.
 - **Careful with files.** Deleting goes to the trash, a copy never replaces a file, and Ctrl+Z
   takes back a trash, rename, copy or move.
-- **Drives.** A Computer view with how full each one is; mount and unmount from the sidebar.
+- **Drives.** A Computer view with how full each one is; mount and unmount from the sidebar, unlocking encrypted ones (LUKS, BitLocker) with their passphrase or recovery key.
 - **The keyboard for everything.** `?` or F1 lists every key in the window.
 
 ## Install

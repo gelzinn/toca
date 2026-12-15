@@ -131,6 +131,21 @@ for program in udisksctl umount gtk-launch; do
   printf '#!/bin/sh\necho "%s $*" >>"%s"\n' "$program" "$launched" >"$run/bin/$program"
   chmod +x "$run/bin/$program"
 done
+# Unlocking reads the passphrase on its standard input, which is only noted as given, never
+# written down; LOOK_UNLOCK=wrong turns it down as cryptsetup does, =fails as polkit does.
+cat >>"$run/bin/udisksctl" <<'UNLOCK'
+if [ "$1" = unlock ]; then
+  given=$(cat)
+  [ -n "$given" ] && echo "  a passphrase on stdin" >>"@LAUNCHED@"
+  case "${LOOK_UNLOCK:-}" in
+  wrong) echo "Error unlocking $3: GDBus.Error:org.freedesktop.UDisks2.Error.Failed: Error unlocking $3: Failed to activate device: Operation not permitted" >&2; exit 1 ;;
+  fails) echo "Error unlocking $3: GDBus.Error:org.freedesktop.UDisks2.Error.NotAuthorizedCanObtain: Not authorized to perform operation" >&2; exit 1 ;;
+  esac
+  sleep 0.5
+  echo "Unlocked $3 as /dev/dm-99."
+fi
+UNLOCK
+sed -i "s|@LAUNCHED@|$launched|" "$run/bin/udisksctl"
 # Nor does a terminal open: Ghostty's window would, through the session's bus, on the user's
 # screen. Asked which terminal is the desktop's, xdg-terminal-exec's stand-in names
 # $LOOK_TERMINAL_ID, and Ghostty's fails when $LOOK_GHOSTTY_FAILS is set, to follow toca's way
@@ -470,6 +485,7 @@ cat <<'JSON'
   {"path": "/dev/sdy1", "type": "part", "fstype": "vfat", "parttype": "c12a7328-f81f-11d2-ba4b-00a0c93ec93b", "label": null, "partlabel": "EFI system partition", "uuid": "AB12-CD34", "size": 104857600, "mountpoints": [null]},
   {"path": "/dev/sdy2", "type": "part", "fstype": "ext4", "parttype": "0fc63daf-8483-4772-8e79-3d69d8477de4", "label": "Photos 2019", "partlabel": null, "uuid": "8f1c2e7a-0000-4000-8000-000000000001", "size": 500107862016, "mountpoints": [null]},
   {"path": "/dev/sdy3", "type": "part", "fstype": "swap", "parttype": "0657fd6d-a4ab-43c4-84e5-0933c84b4f4f", "label": null, "partlabel": null, "uuid": "8f1c2e7a-0000-4000-8000-000000000002", "size": 8589934592, "mountpoints": [null]},
+  {"path": "/dev/sdx3", "type": "part", "fstype": "BitLocker", "parttype": "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7", "label": null, "partlabel": "Basic data partition", "uuid": null, "size": 2000398934016, "pkname": "sdx", "mountpoints": [null]},
   {"path": "/dev/sdy4", "type": "part", "fstype": "crypto_LUKS", "parttype": "0fc63daf-8483-4772-8e79-3d69d8477de4", "label": "Cofre", "partlabel": null, "uuid": "8f1c2e7a-0000-4000-8000-000000000003", "size": 250059350016, "mountpoints": [null]},
   {"path": "/dev/sdz1", "type": "part", "fstype": "btrfs", "parttype": "0fc63daf-8483-4772-8e79-3d69d8477de4", "label": null, "partlabel": null, "uuid": "8f1c2e7a-0000-4000-8000-000000000004", "size": 1000204886016, "mountpoints": ["/"]}
 ]}

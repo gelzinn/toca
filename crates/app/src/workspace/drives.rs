@@ -39,10 +39,14 @@ impl Workspace {
         }));
     }
 
-    /// Mounts a drive, and opens it in the tab in front when `open`.
+    /// Mounts a drive, and opens it in the tab in front when `open`. An encrypted one is
+    /// unlocked first, with the passphrase it asks for.
     pub(super) fn mount(&mut self, drive: Unmounted, open: bool, cx: &mut Context<Self>) {
-        if self.drives.mounting.is_some() {
+        if self.drives.mounting.is_some() || self.unlock.is_some() {
             return;
+        }
+        if drive.locked {
+            return self.ask_passphrase(drive, open, false, cx);
         }
         self.drives.mounting = Some(drive.device.clone());
         let label = drive.label;
@@ -67,8 +71,8 @@ impl Workspace {
         .detach();
     }
 
-    /// Unmounts the drive at `point`. The views inside it go to the Computer view first, as an
-    /// open folder keeps a drive busy.
+    /// Unmounts the drive at `point`, and locks it again when it was an encrypted one unlocked.
+    /// The views inside it go to the Computer view first, as an open folder keeps a drive busy.
     pub(super) fn unmount(&mut self, point: PathBuf, label: String, cx: &mut Context<Self>) {
         for tab in &self.tabs {
             tab.browser.update(cx, |browser, cx| {
@@ -80,8 +84,17 @@ impl Workspace {
         self.flash(format!("Unmounting {label}…"), cx);
         let timer = cx.background_executor().timer(LET_GO);
         let run = cx.background_spawn(async move {
+            let lock = drives::lock_after_unmount(&point);
             timer.await;
-            run(drives::unmount_command(&point))
+            run(drives::unmount_command(&point))?;
+            // Unmounted, it can't be locked only when something else still holds it open; it's
+            // unmounted either way, as asked.
+            if let Some(lock) = lock
+                && let Err(why) = run(lock)
+            {
+                log::warn!("couldn't lock {} again: {why}", point.display());
+            }
+            Ok::<(), String>(())
         });
         cx.spawn(async move |this, cx| {
             let result = run.await;
@@ -102,7 +115,7 @@ impl Workspace {
     }
 
     /// A line in the status bar of the tab in front.
-    fn flash(&self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+    pub(super) fn flash(&self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         let text = text.into();
         self.active_browser().update(cx, |browser, cx| browser.flash(text, cx));
     }

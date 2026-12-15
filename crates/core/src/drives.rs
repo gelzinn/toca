@@ -1,12 +1,13 @@
 //! The drives the Computer view lists, and how full each one is.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     ffi::OsString,
-    fs, io,
+    fs,
+    io::{self, Write},
     os::fd::AsFd,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
     sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, PoisonError},
     thread,
     time::Duration,
@@ -261,6 +262,8 @@ pub struct Unmounted {
     pub key: OsString,
     pub fs_type: String,
     pub size: u64,
+    /// Encrypted (LUKS, BitLocker): it's unlocked with its passphrase before it's mounted.
+    pub locked: bool,
 }
 
 /// Filesystems a drive is mounted with to read and write files on it; not swap, encrypted
@@ -269,6 +272,9 @@ const MOUNTABLE: [&str; 15] = [
     "ext2", "ext3", "ext4", "btrfs", "xfs", "f2fs", "bcachefs", "ntfs", "ntfs3", "exfat", "vfat", "hfsplus", "iso9660",
     "udf", "jfs",
 ];
+
+/// Encrypted containers udisks unlocks, as blkid names them, each holding a filesystem.
+const ENCRYPTED: [&str; 2] = ["crypto_LUKS", "BitLocker"];
 
 /// Partition types that hold a system's own workings rather than files: EFI, Microsoft's
 /// reserved and recovery partitions, and BIOS boot, as GPT and MBR write them.
@@ -300,6 +306,8 @@ struct Block {
     partlabel: Option<String>,
     uuid: Option<String>,
     size: Option<u64>,
+    /// The kernel's name for the device this one sits on, as `sdb1` for an unlocked container.
+    pkname: Option<String>,
     #[serde(default)]
     mountpoints: Vec<Option<String>>,
 }
@@ -309,7 +317,7 @@ struct Block {
 pub fn unmounted() -> Vec<Unmounted> {
     let output = Command::new("lsblk")
         .args(["--json", "--list", "--bytes", "--output"])
-        .arg("PATH,TYPE,FSTYPE,PARTTYPE,LABEL,PARTLABEL,UUID,SIZE,MOUNTPOINTS")
+        .arg("PATH,TYPE,FSTYPE,PARTTYPE,LABEL,PARTLABEL,UUID,SIZE,PKNAME,MOUNTPOINTS")
         .output();
     match output {
         Ok(output) if output.status.success() => parse_lsblk(&String::from_utf8_lossy(&output.stdout)),
@@ -319,12 +327,25 @@ pub fn unmounted() -> Vec<Unmounted> {
 
 fn parse_lsblk(json: &str) -> Vec<Unmounted> {
     let Ok(lsblk) = serde_json::from_str::<Lsblk>(json) else { return Vec::new() };
+    // Containers already unlocked: their filesystem is listed as a device of its own, and the
+    // system's own encrypted root is one of them.
+    let unlocked: HashSet<String> = (lsblk.blockdevices.iter())
+        .filter(|block| block.kind.as_deref() == Some("crypt"))
+        .filter_map(|block| block.pkname.clone())
+        .collect();
     lsblk
         .blockdevices
         .into_iter()
         .filter_map(|block| {
             let device = block.path?;
-            let fs_type = block.fstype.filter(|fs_type| MOUNTABLE.contains(&fs_type.as_str()))?;
+            let fs_type = block
+                .fstype
+                .filter(|fs_type| MOUNTABLE.contains(&fs_type.as_str()) || ENCRYPTED.contains(&fs_type.as_str()))?;
+            let locked = ENCRYPTED.contains(&fs_type.as_str());
+            let name = Path::new(&device).file_name().map(|name| name.to_string_lossy().into_owned());
+            if locked && name.is_some_and(|name| unlocked.contains(&name)) {
+                return None;
+            }
             let mounted = block.mountpoints.iter().flatten().any(|point| !point.is_empty());
             let system = block.parttype.is_some_and(|kind| SYSTEM_PARTITIONS.contains(&kind.to_lowercase().as_str()));
             if mounted || system || block.kind.as_deref() == Some("loop") {
@@ -336,7 +357,7 @@ fn parse_lsblk(json: &str) -> Vec<Unmounted> {
                 .or_else(|| named(&block.partlabel).filter(|name| !GENERIC_NAMES.contains(&name.as_str())))
                 .unwrap_or_else(|| format!("{} Drive", crate::fmt::size(size)));
             let key = block.uuid.filter(|uuid| !uuid.is_empty()).unwrap_or_else(|| device.clone()).into();
-            Some(Unmounted { device: device.into(), label, key, fs_type, size })
+            Some(Unmounted { device: device.into(), label, key, fs_type, size, locked })
         })
         .collect()
 }
@@ -347,6 +368,91 @@ pub fn mount_command(device: &Path) -> Command {
     let mut command = Command::new("udisksctl");
     command.args(["mount", "--block-device"]).arg(device);
     command
+}
+
+/// Why an encrypted drive didn't unlock.
+#[derive(Debug, PartialEq, Eq)]
+pub enum UnlockError {
+    /// The passphrase or recovery key given doesn't open it.
+    WrongPassphrase,
+    /// Anything else, in words: no udisks, the desktop refused, a kind it can't open.
+    Failed(String),
+}
+
+/// Unlocks the encrypted drive at `device` with `passphrase` through udisks, and returns the
+/// device its filesystem shows up as, to be mounted. The passphrase goes on udisksctl's
+/// standard input, read as a key file byte for byte, never on its command line.
+pub fn unlock(device: &Path, passphrase: &str) -> Result<PathBuf, UnlockError> {
+    let mut child = Command::new("udisksctl")
+        .args(["unlock", "--block-device"])
+        .arg(device)
+        .args(["--key-file", "/dev/stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| match error.kind() {
+            io::ErrorKind::NotFound => UnlockError::Failed("udisksctl isn't installed".into()),
+            _ => UnlockError::Failed(error.to_string()),
+        })?;
+    if let Some(mut stdin) = child.stdin.take() {
+        // Closing it is the end of the key; a failed write shows up as udisks' own error.
+        stdin.write_all(passphrase.as_bytes()).ok();
+    }
+    let output = child.wait_with_output().map_err(|error| UnlockError::Failed(error.to_string()))?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if !output.status.success() {
+        return Err(unlock_failure(&stderr));
+    }
+    unlocked_as(&stdout).ok_or_else(|| UnlockError::Failed("udisks didn't say where it unlocked it".into()))
+}
+
+/// The device udisksctl says it unlocked a drive as: "Unlocked /dev/sdb1 as /dev/dm-3."
+fn unlocked_as(stdout: &str) -> Option<PathBuf> {
+    let line = stdout.lines().find(|line| line.starts_with("Unlocked "))?;
+    let device = line.rsplit(" as ").next()?.trim().trim_end_matches('.');
+    device.starts_with("/dev/").then(|| device.into())
+}
+
+/// A wrong passphrase, told from the rest by what cryptsetup answers through udisks:
+/// "Failed to activate device: Operation not permitted", or a key that wasn't accepted.
+fn unlock_failure(stderr: &str) -> UnlockError {
+    let lower = stderr.to_lowercase();
+    let wrong = ["operation not permitted", "no key available", "incorrect passphrase", "wrong passphrase"];
+    if wrong.iter().any(|sign| lower.contains(sign)) {
+        UnlockError::WrongPassphrase
+    } else {
+        UnlockError::Failed(failure(stderr))
+    }
+}
+
+/// What locks the encrypted drive behind the filesystem mounted at `point` again, once it's
+/// unmounted: none when it's no unlocked container's filesystem. Asked before unmounting, while
+/// the mount still says which device it is.
+pub fn lock_after_unmount(point: &Path) -> Option<Command> {
+    let table = crate::mounts::Table::read();
+    let mount = table.at(point).filter(|mount| mount.point == point)?;
+    let device = fs::canonicalize(&mount.source).ok()?;
+    let backing = encrypted_backing(Path::new("/sys/class/block"), &device)?;
+    let mut command = Command::new("udisksctl");
+    command.args(["lock", "--block-device"]).arg(backing);
+    Some(command)
+}
+
+/// The encrypted device a device-mapper device like `/dev/dm-3` unlocks, from sysfs (`blocks`
+/// is `/sys/class/block`): device-mapper names what cryptsetup makes `CRYPT-…`, and the device
+/// underneath is its one slave.
+fn encrypted_backing(blocks: &Path, device: &Path) -> Option<PathBuf> {
+    let name = device.file_name()?;
+    let dm = blocks.join(name);
+    let uuid = fs::read_to_string(dm.join("dm/uuid")).ok()?;
+    if !uuid.starts_with("CRYPT-") {
+        return None;
+    }
+    let mut slaves = fs::read_dir(dm.join("slaves")).ok()?.flatten();
+    let slave = slaves.next()?.file_name();
+    slaves.next().is_none().then(|| Path::new("/dev").join(slave))
 }
 
 /// Where the drive at `device` is mounted now, once a mount has finished.
@@ -405,6 +511,7 @@ pub fn describe_fs(fs_type: &str) -> String {
         "btrfs" => "Btrfs".into(),
         "xfs" => "XFS".into(),
         "nfs" | "nfs4" => "NFS".into(),
+        "crypto_LUKS" => "LUKS".into(),
         "cifs" | "smb3" => "SMB".into(),
         fs_type if crate::mounts::is_cloud(fs_type) => "Cloud".into(),
         other => other.into(),
@@ -459,6 +566,11 @@ mod tests {
           {"path": "/dev/sda", "type": "disk", "fstype": null, "parttype": null, "label": null, "partlabel": null, "uuid": null, "size": 960197124096, "mountpoints": [null]},
           {"path": "/dev/sda1", "type": "part", "fstype": "exfat", "parttype": "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7", "label": "SSD-960GB", "partlabel": "SSD 960GB", "uuid": "1A2B-3C4D", "size": 960196058624, "mountpoints": [null]},
           {"path": "/dev/sdb1", "type": "part", "fstype": "crypto_LUKS", "parttype": null, "label": "Backup", "partlabel": null, "uuid": "u2", "size": 1, "mountpoints": [null]},
+          {"path": "/dev/nvme1n1p2", "type": "part", "fstype": "crypto_LUKS", "parttype": null, "label": null, "partlabel": null, "uuid": "u8", "size": 1, "pkname": "nvme1n1", "mountpoints": [null]},
+          {"path": "/dev/mapper/root", "type": "crypt", "fstype": "btrfs", "parttype": null, "label": null, "partlabel": null, "uuid": "u9", "size": 1, "pkname": "nvme1n1p2", "mountpoints": ["/", "/home"]},
+          {"path": "/dev/nvme2n1p3", "type": "part", "fstype": "BitLocker", "parttype": "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7", "label": null, "partlabel": "Basic data partition", "uuid": null, "size": 2000000000000, "pkname": "nvme2n1", "mountpoints": [null]},
+          {"path": "/dev/sde1", "type": "part", "fstype": "crypto_LUKS", "parttype": null, "label": "Open", "partlabel": null, "uuid": "u10", "size": 1, "pkname": "sde", "mountpoints": [null]},
+          {"path": "/dev/mapper/luks-u10", "type": "crypt", "fstype": "ext4", "parttype": null, "label": "Inside", "partlabel": null, "uuid": "u11", "size": 1, "pkname": "sde1", "mountpoints": [null]},
           {"path": "/dev/sdc2", "type": "part", "fstype": "ntfs", "parttype": null, "label": "HD", "partlabel": null, "uuid": "u3", "size": 1, "mountpoints": ["/run/media/u/HD"]},
           {"path": "/dev/nvme0n1p1", "type": "part", "fstype": "vfat", "parttype": "C12A7328-F81F-11D2-BA4B-00A0C93EC93B", "label": null, "partlabel": null, "uuid": "u4", "size": 1, "mountpoints": [null]},
           {"path": "/dev/nvme0n1p4", "type": "part", "fstype": "ntfs", "parttype": "de94bba4-06d1-4d40-a16a-bfd50179d6ac", "label": null, "partlabel": null, "uuid": "u5", "size": 1, "mountpoints": [null]},
@@ -469,8 +581,50 @@ mod tests {
         let drives = parse_lsblk(json);
         let found: Vec<(&str, &str, &str)> =
             drives.iter().map(|d| (d.device.to_str().unwrap(), d.label.as_str(), d.key.to_str().unwrap())).collect();
-        assert_eq!(found, [("/dev/sda1", "SSD-960GB", "1A2B-3C4D"), ("/dev/sdd1", "500 GB Drive", "/dev/sdd1")]);
+        assert_eq!(
+            found,
+            [
+                ("/dev/sda1", "SSD-960GB", "1A2B-3C4D"),
+                ("/dev/sdb1", "Backup", "u2"),
+                ("/dev/nvme2n1p3", "2.0 TB Drive", "/dev/nvme2n1p3"),
+                ("/dev/mapper/luks-u10", "Inside", "u11"),
+                ("/dev/sdd1", "500 GB Drive", "/dev/sdd1"),
+            ]
+        );
+        let locked: Vec<bool> = drives.iter().map(|d| d.locked).collect();
+        assert_eq!(locked, [false, true, true, false, false]);
         assert!(parse_lsblk("not json").is_empty());
+    }
+
+    #[test]
+    fn reads_where_a_drive_was_unlocked() {
+        assert_eq!(unlocked_as("Unlocked /dev/sdb1 as /dev/dm-3.\n"), Some("/dev/dm-3".into()));
+        assert_eq!(unlocked_as("nothing useful\n"), None);
+    }
+
+    #[test]
+    fn tells_a_wrong_passphrase_from_other_failures() {
+        let wrong = "Error unlocking /dev/sdb1: GDBus.Error:org.freedesktop.UDisks2.Error.Failed: Error unlocking /dev/sdb1: Failed to activate device: Operation not permitted";
+        assert_eq!(unlock_failure(wrong), UnlockError::WrongPassphrase);
+        let refused = "Error unlocking /dev/sdb1: GDBus.Error:org.freedesktop.UDisks2.Error.NotAuthorizedCanObtain: Not authorized to perform operation";
+        assert_eq!(unlock_failure(refused), UnlockError::Failed("Not authorized to perform operation".into()));
+    }
+
+    #[test]
+    fn finds_the_encrypted_device_behind_an_unlocked_one() {
+        let blocks = std::env::temp_dir().join(format!("toca-blocks-{}", std::process::id()));
+        let crypt = blocks.join("dm-3");
+        fs::create_dir_all(crypt.join("dm")).unwrap();
+        fs::create_dir_all(crypt.join("slaves/sdb1")).unwrap();
+        fs::write(crypt.join("dm/uuid"), "CRYPT-LUKS2-abc-luks-abc\n").unwrap();
+        let other = blocks.join("dm-4");
+        fs::create_dir_all(other.join("dm")).unwrap();
+        fs::create_dir_all(other.join("slaves/sdc1")).unwrap();
+        fs::write(other.join("dm/uuid"), "LVM-xyz\n").unwrap();
+        assert_eq!(encrypted_backing(&blocks, Path::new("/dev/dm-3")), Some("/dev/sdb1".into()));
+        assert_eq!(encrypted_backing(&blocks, Path::new("/dev/dm-4")), None);
+        assert_eq!(encrypted_backing(&blocks, Path::new("/dev/sda1")), None);
+        fs::remove_dir_all(&blocks).ok();
     }
 
     #[test]
