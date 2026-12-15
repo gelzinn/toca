@@ -11,6 +11,9 @@ cargo fmt                   # before every commit; the tree is kept formatted
 scripts/install             # a release build in ~/.local/bin, with its launcher entry
 ```
 
+Every pull request runs `.github/workflows/ci.yml` on Ubuntu 24.04: `cargo fmt --check`, the tests
+and a build.
+
 ## Seeing a change without opening it on your screen
 
 `scripts/fixture` builds a made-up project in `target/fixture`: pictures, a video, a PDF, and
