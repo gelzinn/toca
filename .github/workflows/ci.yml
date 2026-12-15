@@ -1,0 +1,55 @@
+name: CI
+
+# Every pull request and every push to main: the code is formatted, the tests pass and toca
+# builds. Packing a release is release.yml's job.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    # Named, the shell also stops at a failure inside a pipe.
+    shell: bash
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: Format, test, build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # bsdtar takes archives apart in the archive tests.
+      - name: Install what the build links against and the tests run
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libxkbcommon-dev libwayland-dev \
+            libfontconfig-dev libfreetype-dev libarchive-tools
+
+      - name: Install the Rust the workspace asks for
+        run: |
+          rust=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          rustup toolchain install "$rust" --profile minimal --component rustfmt
+          rustup default "$rust"
+          rustc --version
+
+      - name: Formatted
+        run: cargo fmt --all --check
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Tests
+        run: cargo test --workspace --locked
+
+      - name: Builds
+        run: cargo build --workspace --locked
