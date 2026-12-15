@@ -38,7 +38,7 @@ window, it moves to the core.
 | Where | What |
 | --- | --- |
 | `main.rs` | Starting up: the window, the chooser or the portal service; the key bindings |
-| `workspace/` | The window: the sidebar, the tabs, the preview pane, the settings page, the chooser's bar, mounting and unmounting drives |
+| `workspace/` | The window: the sidebar, the tabs, the preview pane, the settings page, the chooser's bar, mounting and unmounting drives, unlocking encrypted ones |
 | `browser/` | One folder view, one per tab: the toolbar, the list in its three views, selection, menus, drag and drop, search, properties |
 | `settings_page.rs`, `shortcuts.rs`, `add_account.rs`, `cloud_trash.rs` | The settings page, with the cloud accounts; the F1 sheet; the sheet adding an account or signing one in again; the sheet showing an account's trash |
 | `text_input.rs`, `context_menu.rs`, `scrollbar.rs` | Widgets used across the window |

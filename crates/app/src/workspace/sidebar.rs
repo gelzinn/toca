@@ -327,12 +327,14 @@ impl Workspace {
             }))
     }
 
-    /// A drive that isn't mounted, dimmed: a click mounts it and opens it.
+    /// A drive that isn't mounted, dimmed: a click mounts it and opens it, asking an encrypted
+    /// one's passphrase first.
     fn render_unmounted_row(&self, i: usize, drive: Unmounted, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<Theme>().clone();
         let icon_column = self.icon_column(&theme);
         let menu_drive = drive.clone();
         let label = drive.label.clone();
+        let icon = if drive.locked { icons::LOCKED } else { icons::place(PlaceKind::Drive) };
         div()
             .id(("unmounted", i))
             .h(px(28.))
@@ -355,7 +357,7 @@ impl Workspace {
                 }),
             )
             .child(div().w(icon_column).flex().flex_shrink_0().justify_center().opacity(0.6).child(icons::glyph(
-                icons::place(PlaceKind::Drive),
+                icon,
                 theme.text_size,
                 &theme,
             )))

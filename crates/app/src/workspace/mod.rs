@@ -7,6 +7,7 @@ mod render;
 mod resize;
 mod sidebar;
 mod tabs;
+mod unlock;
 
 use std::{path::PathBuf, time::Duration};
 
@@ -58,6 +59,9 @@ pub struct Workspace {
     /// keyboard, or the settings page once it's closed over it.
     cloud_trash: Option<(Entity<CloudTrash>, Subscription)>,
     focus_cloud_trash: bool,
+    /// An encrypted drive's passphrase, asked for to mount it.
+    unlock: Option<unlock::UnlockPrompt>,
+    focus_unlock: bool,
     gear: Gear,
     /// Set in the window `toca --choose` opens: the file chooser.
     chooser: Option<chooser::Chooser>,
@@ -133,6 +137,8 @@ impl Workspace {
             sign_in: None,
             cloud_trash: None,
             focus_cloud_trash: false,
+            unlock: None,
+            focus_unlock: false,
             settings: None,
             settings_ahead: None,
             gear: Gear::default(),
